@@ -4,6 +4,7 @@ import {
   getSeasonalScheduleStatus,
   resolveEffectiveCornerStyle,
   resolveEffectiveGarlandStyle,
+  resolveEffectiveParticleStyle,
 } from '../utils/festivalUtils';
 import {
   AdminPreview3DCanvas,
@@ -20,6 +21,7 @@ interface FestivalDecorationsProps {
 export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
   config = DEFAULT_FESTIVAL_CONFIG,
   previewMode = false,
+  animated = true,
 }) => {
   const schedule = getSeasonalScheduleStatus(config);
   const seasonalDecorOn = config.enabled && config.theme !== 'none';
@@ -30,6 +32,7 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
   const effectiveGarland = resolveEffectiveGarlandStyle(config.garlandStyle, config.theme);
   const effectiveLeftCorner = resolveEffectiveCornerStyle(config.cornerLeftStyle, config.theme);
   const effectiveRightCorner = resolveEffectiveCornerStyle(config.cornerRightStyle, config.theme);
+  const effectiveParticle = resolveEffectiveParticleStyle(config.particleStyle, config.theme);
 
   const resolvedBanner = config.bannerText.trim();
   const resolvedSubtext = config.bannerSubtext.trim();
@@ -40,6 +43,7 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
   const hasCorners3D =
     config.showCornerOrnaments &&
     (effectiveLeftCorner !== 'none' || effectiveRightCorner !== 'none');
+  const hasParticles3D = Boolean(config.showFloatingParticles && config.particleCount > 0);
 
   if (previewMode) {
     return (
@@ -48,10 +52,6 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
           aria-hidden="true"
           className="relative z-20 w-full overflow-hidden pointer-events-none select-none"
         >
-          {config.showAmbientLights && (
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-amber-300/20 via-amber-200/5 to-transparent" />
-          )}
-
           {showBannerStrip && (
             <div
               className={`text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.14em] py-1.5 px-4 text-center shadow-sm flex flex-wrap items-center justify-center gap-x-3 gap-y-1 ${
@@ -70,7 +70,7 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
           )}
         </div>
 
-        {(hasGarland3D || hasCorners3D) && (
+        {(hasGarland3D || hasCorners3D || hasParticles3D) && (
           <AdminPreview3DCanvas
             showGarland={hasGarland3D}
             garlandStyle={effectiveGarland}
@@ -78,6 +78,13 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
             showCorners={hasCorners3D}
             leftCornerStyle={effectiveLeftCorner}
             rightCornerStyle={effectiveRightCorner}
+            showParticles={hasParticles3D}
+            particleStyle={effectiveParticle}
+            particleCount={config.particleCount}
+            particleSpeed={config.particleSpeed}
+            particleSize={config.particleSize}
+            particleOpacity={config.particleOpacity}
+            animated={animated}
           />
         )}
       </>
@@ -86,12 +93,8 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
 
   return (
     <>
-      {/* Top Static Festive Ribbon + Ambient Glow + Static 3D Garland Strip */}
+      {/* Top Festive Ribbon + Animated 3D Garland Strip */}
       <div aria-hidden="true" className="relative z-20 w-full overflow-hidden">
-        {config.showAmbientLights && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-amber-300/20 via-amber-200/5 to-transparent" />
-        )}
-
         {showBannerStrip && (
           <div
             className={`text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.14em] py-1.5 px-4 text-center shadow-sm flex flex-wrap items-center justify-center gap-x-3 gap-y-1 ${
@@ -123,18 +126,26 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
           <Garland3DCanvas
             styleMode={effectiveGarland}
             opacityPct={config.garlandOpacity}
+            animated={animated}
             className="h-14 sm:h-16 -mt-px"
           />
         )}
       </div>
 
-      {/* Unified Full-Viewport Static 3D Corner Modules */}
-      {hasCorners3D && (
+      {/* Unified Full-Viewport 3D Corner Modules & Floating Seasonal Particles */}
+      {(hasCorners3D || hasParticles3D) && (
         <ViewportOverlay3DCanvas
           showCorners={hasCorners3D}
           cornerShowOnMobile={config.cornerShowOnMobile}
           leftCornerStyle={effectiveLeftCorner}
           rightCornerStyle={effectiveRightCorner}
+          showParticles={hasParticles3D}
+          particleStyle={effectiveParticle}
+          particleCount={config.particleCount}
+          particleSpeed={config.particleSpeed}
+          particleSize={config.particleSize}
+          particleOpacity={config.particleOpacity}
+          animated={animated}
         />
       )}
     </>

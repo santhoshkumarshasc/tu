@@ -15,10 +15,11 @@ import {
   DEFAULT_SMP_CONFIG,
   type SiteCustomization,
 } from '../../types';
-import { resolveFestivalConfig } from '../../utils/festivalUtils';
+import { resolveFestivalConfig, shouldRenderWeatherOverlay } from '../../utils/festivalUtils';
 import { getCountdownBreakdown, padCountdownUnit } from '../../utils/smpFeatures';
 import { BrandLogo } from '../BrandLogo';
 import { FestivalDecorations } from '../FestivalDecorations';
+import { WeatherAnimationOverlay } from '../WeatherAnimationOverlay';
 
 type PreviewViewport = 'desktop' | 'mobile';
 type PreviewFocus = 'hero' | 'festival' | 'cards';
@@ -65,6 +66,7 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
   }, [expanded, animated]);
 
   const festival = useMemo(() => resolveFestivalConfig(draft), [draft]);
+  const weatherPreview = useMemo(() => shouldRenderWeatherOverlay(festival, true), [festival]);
   const smp = useMemo(
     () => ({ ...DEFAULT_SMP_CONFIG, ...(draft.smpConfig || {}) }),
     [draft.smpConfig]
@@ -292,8 +294,19 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                 </span>
               </div>
 
-              {/* Real Three.js 3D Festival Overlay */}
+              {/* Real Three.js 3D Festival Overlay + Contained Weather Preview */}
               <FestivalDecorations config={festival} previewMode animated={animated} />
+              <WeatherAnimationOverlay
+                mode={weatherPreview.mode}
+                intensity={festival.weatherIntensity}
+                wind={festival.weatherWind}
+                opacity={festival.weatherOpacity}
+                showClouds={festival.showWeatherClouds}
+                showLightning={festival.showLightningFlashes}
+                enabled={weatherPreview.active}
+                contained
+                animated={animated}
+              />
 
               {/* Hero Content */}
               {focus === 'festival' ? (
@@ -313,6 +326,7 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                     {festival.enabled && festival.theme !== 'none'
                       ? `Theme: ${festival.theme.replace('_', ' ').toUpperCase()}`
                       : 'Festival decorations are currently turned off — configure them in Seasons & Festivals.'}
+                    {weatherPreview.active ? ` · Weather: ${weatherPreview.mode.toUpperCase()}` : ''}
                   </p>
                 </div>
               ) : (

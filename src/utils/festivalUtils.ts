@@ -39,7 +39,22 @@ export function resolveFestivalConfig(
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : legacyEnabled,
     theme: raw.theme || legacyTheme,
     bannerText: typeof raw.bannerText === 'string' ? raw.bannerText : legacyBanner,
+    showAmbientLights: false,
+    showHeroSeasonalBadge:
+      typeof raw.showHeroSeasonalBadge === 'boolean'
+        ? raw.showHeroSeasonalBadge
+        : DEFAULT_FESTIVAL_CONFIG.showHeroSeasonalBadge,
+    showBanner:
+      typeof raw.showBanner === 'boolean' ? raw.showBanner : DEFAULT_FESTIVAL_CONFIG.showBanner,
+    showTopGarland:
+      typeof raw.showTopGarland === 'boolean'
+        ? raw.showTopGarland
+        : DEFAULT_FESTIVAL_CONFIG.showTopGarland,
     garlandOpacity: clampNumber(raw.garlandOpacity, 20, 100, DEFAULT_FESTIVAL_CONFIG.garlandOpacity),
+    showFloatingParticles:
+      typeof raw.showFloatingParticles === 'boolean'
+        ? raw.showFloatingParticles
+        : DEFAULT_FESTIVAL_CONFIG.showFloatingParticles,
     particleCount: clampNumber(raw.particleCount, 0, 32, DEFAULT_FESTIVAL_CONFIG.particleCount),
     particleOpacity: clampNumber(
       raw.particleOpacity,
@@ -47,6 +62,31 @@ export function resolveFestivalConfig(
       100,
       DEFAULT_FESTIVAL_CONFIG.particleOpacity
     ),
+    showCornerOrnaments:
+      typeof raw.showCornerOrnaments === 'boolean'
+        ? raw.showCornerOrnaments
+        : DEFAULT_FESTIVAL_CONFIG.showCornerOrnaments,
+    cornerShowOnMobile:
+      typeof raw.cornerShowOnMobile === 'boolean'
+        ? raw.cornerShowOnMobile
+        : DEFAULT_FESTIVAL_CONFIG.cornerShowOnMobile,
+    weatherMode: raw.weatherMode || DEFAULT_FESTIVAL_CONFIG.weatherMode || 'clear',
+    weatherIntensity: raw.weatherIntensity || DEFAULT_FESTIVAL_CONFIG.weatherIntensity || 'moderate',
+    weatherWind: raw.weatherWind || DEFAULT_FESTIVAL_CONFIG.weatherWind || 'breeze',
+    weatherOpacity: clampNumber(
+      raw.weatherOpacity,
+      20,
+      100,
+      DEFAULT_FESTIVAL_CONFIG.weatherOpacity ?? 82
+    ),
+    showWeatherClouds:
+      typeof raw.showWeatherClouds === 'boolean'
+        ? raw.showWeatherClouds
+        : Boolean(DEFAULT_FESTIVAL_CONFIG.showWeatherClouds),
+    showLightningFlashes:
+      typeof raw.showLightningFlashes === 'boolean'
+        ? raw.showLightningFlashes
+        : Boolean(DEFAULT_FESTIVAL_CONFIG.showLightningFlashes),
   };
 }
 
@@ -161,13 +201,67 @@ export function resolveEffectiveCornerStyle(
     case 'new_year':
     case 'monsoon':
       return 'lantern_pair';
-    case 'summer':
-      return 'none';
     case 'winter':
+      return 'gift_stack';
+    case 'summer':
     case 'none':
     default:
       return 'none';
   }
+}
+
+export function resolveEffectiveWeatherMode(
+  mode: WeatherAnimationMode | undefined,
+  theme: FestivalThemeMode
+): Exclude<WeatherAnimationMode, 'auto'> {
+  const safeMode = mode || 'clear';
+  if (safeMode !== 'auto') return safeMode;
+  switch (theme) {
+    case 'winter':
+      return 'snow';
+    case 'monsoon':
+      return 'rain';
+    case 'diwali':
+    case 'new_year':
+      return 'fireflies';
+    case 'spring':
+    case 'pongal':
+    case 'summer':
+      return 'sunbeams';
+    case 'none':
+    default:
+      return 'clear';
+  }
+}
+
+export function shouldRenderWeatherOverlay(
+  cfg: SeasonalFestivalConfig,
+  previewMode = false
+): { active: boolean; mode: Exclude<WeatherAnimationMode, 'auto'> } {
+  const rawMode = cfg.weatherMode || 'clear';
+  const effectiveMode = resolveEffectiveWeatherMode(rawMode, cfg.theme);
+  if (effectiveMode === 'clear') {
+    return { active: false, mode: 'clear' };
+  }
+  if (previewMode) {
+    // In admin preview, show auto weather only if festival decor is on; show explicit weather always
+    if (rawMode === 'auto') {
+      return {
+        active: cfg.enabled && cfg.theme !== 'none',
+        mode: effectiveMode,
+      };
+    }
+    return { active: true, mode: effectiveMode };
+  }
+  const schedule = getSeasonalScheduleStatus(cfg);
+  if (rawMode === 'auto') {
+    return {
+      active: schedule.isActive && cfg.enabled && cfg.theme !== 'none',
+      mode: effectiveMode,
+    };
+  }
+  // Explicit weather mode works site-wide whenever enabled or when theme is set to none
+  return { active: true, mode: effectiveMode };
 }
 
 export const FESTIVAL_THEME_OPTIONS: Array<{
@@ -175,7 +269,7 @@ export const FESTIVAL_THEME_OPTIONS: Array<{
   label: string;
   description: string;
 }> = [
-  { value: 'winter', label: 'Winter Holiday', description: 'Glass baubles & winter holiday palette' },
+  { value: 'winter', label: 'Winter Holiday', description: 'Glass baubles, gift boxes & winter palette' },
   { value: 'monsoon', label: 'Monsoon Palette', description: 'Festoon bulbs & lantern pair decor' },
   { value: 'pongal', label: 'Pongal Harvest', description: 'Marigold chain & brass Pongal pots' },
   { value: 'diwali', label: 'Deepavali Glow', description: 'Lanterns & glowing diya lamps' },
@@ -216,12 +310,14 @@ export const CORNER_STYLE_OPTIONS: Array<{ value: FestivalCornerStyle; label: st
 ];
 
 export const WEATHER_MODE_OPTIONS: Array<{ value: WeatherAnimationMode; label: string; description: string }> = [
-  { value: 'clear', label: 'Clear Skies (No Weather)', description: 'Clean sky without extra particles' },
+  { value: 'clear', label: 'Clear Skies (No Weather)', description: 'Clean sky without weather particles' },
+  { value: 'auto', label: 'Auto (Match Selected Festival)', description: 'Automatically match weather to the festival theme' },
   { value: 'snow', label: 'Falling Snow', description: 'Gentle drifting winter snowflakes' },
   { value: 'rain', label: 'Gentle Rain', description: 'Refreshing falling rain showers' },
-  { value: 'thunderstorm', label: 'Thunderstorm & Lightning', description: 'Heavy rain with dramatic sky flashes' },
+  { value: 'thunderstorm', label: 'Thunderstorm & Lightning', description: 'Heavy rain with optional sky flashes' },
   { value: 'sunbeams', label: 'Warm Sunbeams & Dust Motes', description: 'Golden sun rays and floating dust' },
-  { value: 'mist', label: 'Drifting Mist / Fog', description: 'Atmospheric cool fog layers' },
+  { value: 'mist', label: 'Drifting Mist / Fog', description: 'Atmospheric cool fog bands' },
   { value: 'fireflies', label: 'Magical Fireflies', description: 'Glowing amber fireflies floating around' },
 ];
+
 

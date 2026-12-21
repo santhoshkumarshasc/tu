@@ -1375,13 +1375,13 @@ export const DEFAULT_FESTIVAL_CONFIG: SeasonalFestivalConfig = {
   bannerLinkUrl: '',
   bannerBgColor: '',
   bannerTextColor: '#FFFFFF',
-  showAmbientLights: true,
+  showAmbientLights: false,
   showTopGarland: true,
   garlandStyle: 'auto',
   garlandOpacity: 95,
   showFloatingParticles: false,
   particleStyle: 'auto',
-  particleCount: 0,
+  particleCount: 14,
   particleSpeed: 'normal',
   particleSize: 'medium',
   particleOpacity: 90,
@@ -1394,7 +1394,7 @@ export const DEFAULT_FESTIVAL_CONFIG: SeasonalFestivalConfig = {
   weatherWind: 'breeze',
   weatherOpacity: 82,
   showWeatherClouds: false,
-  showLightningFlashes: false,
+  showLightningFlashes: true,
 };
 
 export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
