@@ -331,11 +331,16 @@ export function App() {
     }
   }, [darkMode]);
 
-  // Toggle button shine/sheen animation across the entire website
+  // Toggle button shine/sheen animation & speed across the entire website
   const enableButtonShine = config.siteCustomization.enableButtonShine !== false;
+  const buttonShineSpeed = config.siteCustomization.buttonShineSpeed || 'normal';
   useEffect(() => {
-    document.documentElement.classList.toggle('admin-shine-disabled', !enableButtonShine);
-  }, [enableButtonShine]);
+    const root = document.documentElement;
+    root.classList.toggle('admin-shine-disabled', !enableButtonShine);
+    const duration =
+      buttonShineSpeed === 'slow' ? '5.2s' : buttonShineSpeed === 'fast' ? '1.8s' : '3.2s';
+    root.style.setProperty('--shine-duration', duration);
+  }, [enableButtonShine, buttonShineSpeed]);
 
   // Block DevTools (F12, Ctrl+Shift+I/J/C, Ctrl+U/S) and right-click context menu
   const disableDevTools = config.siteCustomization.disableDevTools !== false;

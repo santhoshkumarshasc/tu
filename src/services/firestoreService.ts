@@ -2471,6 +2471,16 @@ function mergeSiteCustomization(raw: unknown): SiteCustomization {
     ...DEFAULT_SITE_CUSTOMIZATION,
     ...(obj as Partial<SiteCustomization>),
     showBackgroundGrid: Boolean(obj.showBackgroundGrid),
+    enableButtonShine:
+      typeof obj.enableButtonShine === 'boolean'
+        ? obj.enableButtonShine
+        : DEFAULT_SITE_CUSTOMIZATION.enableButtonShine,
+    buttonShineSpeed:
+      obj.buttonShineSpeed === 'slow' ||
+      obj.buttonShineSpeed === 'fast' ||
+      obj.buttonShineSpeed === 'normal'
+        ? obj.buttonShineSpeed
+        : DEFAULT_SITE_CUSTOMIZATION.buttonShineSpeed,
     festivalDecorationsEnabled: resolvedFestival.enabled,
     festivalTheme: resolvedFestival.theme,
     festivalBannerText: resolvedFestival.bannerText,

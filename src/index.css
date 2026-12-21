@@ -267,19 +267,34 @@
   will-change: transform;
 }
 
+.admin-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
 .admin-sheen::after {
   content: "";
   position: absolute;
   inset: 0;
   width: 45%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
-  animation: admin-sheen 3.2s ease-in-out infinite;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--hero-start, #86efac) 30%, rgba(255, 255, 255, 0.52)),
+    transparent
+  );
+  animation: admin-sheen var(--shine-duration, 3.2s) ease-in-out infinite;
   pointer-events: none;
 }
 
 .admin-shine-disabled .admin-sheen::after {
   animation: none !important;
   display: none !important;
+}
+
+.admin-shine-disabled .admin-shine-force .admin-sheen::after {
+  display: block !important;
+  animation: admin-sheen var(--shine-duration, 3.2s) ease-in-out infinite !important;
 }
 
 @keyframes hero-glow-breathe {

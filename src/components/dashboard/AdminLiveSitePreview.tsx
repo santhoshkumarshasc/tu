@@ -217,7 +217,7 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
           <div
             className={`transition-all duration-300 mx-auto rounded-2xl border-[3px] overflow-hidden shadow-xl relative ${
               viewport === 'mobile' ? 'max-w-[380px]' : 'w-full'
-            }`}
+            } ${animated && draft.enableButtonShine !== false ? 'admin-shine-force' : ''}`}
             style={{ borderColor: ink, backgroundColor: pageBg }}
           >
             {/* Miniature Site Header Navbar */}
@@ -255,7 +255,18 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                 className={`relative overflow-hidden px-2.5 py-1 text-[10px] font-extrabold uppercase text-white border border-black/30 shrink-0 ${
                   animated && draft.enableButtonShine !== false ? 'admin-sheen' : ''
                 }`}
-                style={{ backgroundColor: accent, borderRadius: `${btnRadiusPx}px` }}
+                style={
+                  {
+                    backgroundColor: accent,
+                    borderRadius: `${btnRadiusPx}px`,
+                    '--shine-duration':
+                      draft.buttonShineSpeed === 'slow'
+                        ? '5.2s'
+                        : draft.buttonShineSpeed === 'fast'
+                        ? '1.8s'
+                        : '3.2s',
+                  } as React.CSSProperties
+                }
               >
                 {interpolateChannel(draft.navTrackLabel || 'Track Status', channelName)}
               </span>
@@ -374,7 +385,18 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                         className={`relative overflow-hidden px-3 py-1.5 text-[10px] font-extrabold uppercase text-white border border-black/30 shadow-sm ${
                           animated && draft.enableButtonShine !== false ? 'admin-sheen' : ''
                         }`}
-                        style={{ backgroundColor: accent, borderRadius: `${btnRadiusPx}px` }}
+                        style={
+                          {
+                            backgroundColor: accent,
+                            borderRadius: `${btnRadiusPx}px`,
+                            '--shine-duration':
+                              draft.buttonShineSpeed === 'slow'
+                                ? '5.2s'
+                                : draft.buttonShineSpeed === 'fast'
+                                ? '1.8s'
+                                : '3.2s',
+                          } as React.CSSProperties
+                        }
                       >
                         {interpolateChannel(draft.heroPrimaryCta, channelName)}
                       </span>

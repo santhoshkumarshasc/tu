@@ -787,25 +787,56 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               </div>
             </div>
 
-            <div className="pt-3 border-t-2 border-zinc-900/15 dark:border-zinc-700 flex flex-wrap gap-6">
-              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.showBackgroundGrid}
-                  onChange={(e) => updateField('showBackgroundGrid', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-                />
-                Show Subtle Grid Background Pattern
-              </label>
-              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.allowApplicantDm !== false}
-                  onChange={(e) => updateField('allowApplicantDm', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-                />
-                Allow Applicants to Use 1-on-1 Portal Direct Messages (DM)
-              </label>
+            <div className="pt-3 border-t-2 border-zinc-900/15 dark:border-zinc-700 grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+              <div>
+                <label className={labelClass}>Shine Animation (Full Website)</label>
+                <select
+                  value={
+                    draft.enableButtonShine === false
+                      ? 'off'
+                      : draft.buttonShineSpeed || 'normal'
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'off') {
+                      updateField('enableButtonShine', false);
+                    } else {
+                      updateField('enableButtonShine', true);
+                      updateField(
+                        'buttonShineSpeed',
+                        val as 'slow' | 'normal' | 'fast'
+                      );
+                    }
+                  }}
+                  className={inputClass}
+                >
+                  <option value="off">Off (No Shine Animation)</option>
+                  <option value="slow">Slow &amp; Gentle (5.2s sweep)</option>
+                  <option value="normal">Normal (3.2s sweep — Default)</option>
+                  <option value="fast">Fast &amp; Energetic (1.8s sweep)</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap gap-5 pt-2 md:pt-5">
+                <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.showBackgroundGrid}
+                    onChange={(e) => updateField('showBackgroundGrid', e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                  />
+                  Show Subtle Grid Background Pattern
+                </label>
+                <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.allowApplicantDm !== false}
+                    onChange={(e) => updateField('allowApplicantDm', e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                  />
+                  Allow Applicants to Use 1-on-1 Portal Direct Messages (DM)
+                </label>
+              </div>
             </div>
           </div>
 
@@ -911,19 +942,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
                 />
                 Show Festival Garlands &amp; Corner Decorations
-              </label>
-
-              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.enableButtonShine !== false}
-                  onChange={(e) => updateField('enableButtonShine', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-                />
-                <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 site-accent-text" />
-                  Enable Button Shine / Sheen Effect Site-Wide
-                </span>
               </label>
 
               <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">

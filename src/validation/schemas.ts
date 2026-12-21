@@ -503,6 +503,7 @@ export const siteCustomizationSchema = z.object({
     .optional(),
   disableDevTools: z.boolean().optional(),
   enableButtonShine: z.boolean().optional(),
+  buttonShineSpeed: z.enum(['slow', 'normal', 'fast']).optional(),
 
   logoUrl: z
     .string()
