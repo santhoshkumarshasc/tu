@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   CalendarPlus,
   Check,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Smartphone,
   Terminal,
+  Users,
 } from 'lucide-react';
 import {
   DEFAULT_SMP_COMMANDS,
@@ -134,28 +136,73 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
     }
   };
 
-  const handleCheckStatus = async (editionOverride?: 'java' | 'bedrock') => {
+  const fetchStatus = useCallback(
+    async (
+      edition: 'java' | 'bedrock',
+      options: { showSpinner?: boolean; signal?: AbortSignal } = {}
+    ) => {
+      const { showSpinner = true, signal } = options;
+      const targetHost =
+        (smp.statusQueryHost || '').trim() ||
+        (edition === 'bedrock' ? `${smp.bedrockIp}:${smp.bedrockPort}` : smp.javaIp);
+      if (showSpinner) {
+        setStatusLoading(true);
+      }
+      try {
+        const resp = await fetch(
+          `/api/smp/status?address=${encodeURIComponent(targetHost)}&edition=${edition}`,
+          { signal }
+        );
+        const data = (await resp.json()) as LiveStatusResponse;
+        if (!signal?.aborted) {
+          setStatusResult(data);
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) {
+          return;
+        }
+        setStatusResult({
+          ok: false,
+          error: 'Unable to reach the status endpoint right now. Please try again.',
+        });
+      } finally {
+        if (showSpinner && !signal?.aborted) {
+          setStatusLoading(false);
+        }
+      }
+    },
+    [smp.bedrockIp, smp.bedrockPort, smp.javaIp, smp.statusQueryHost]
+  );
+
+  const handleCheckStatus = (editionOverride?: 'java' | 'bedrock') => {
     const edition = editionOverride || statusEdition;
     setStatusEdition(edition);
-    const targetHost =
-      (smp.statusQueryHost || '').trim() ||
-      (edition === 'bedrock' ? `${smp.bedrockIp}:${smp.bedrockPort}` : smp.javaIp);
-    setStatusLoading(true);
-    try {
-      const resp = await fetch(
-        `/api/smp/status?address=${encodeURIComponent(targetHost)}&edition=${edition}`
-      );
-      const data = (await resp.json()) as LiveStatusResponse;
-      setStatusResult(data);
-    } catch {
-      setStatusResult({
-        ok: false,
-        error: 'Unable to reach the status endpoint right now. Please try again.',
-      });
-    } finally {
-      setStatusLoading(false);
-    }
+    void fetchStatus(edition, { showSpinner: true });
   };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchStatus(statusEdition, { showSpinner: true, signal: controller.signal });
+
+    const poll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void fetchStatus(statusEdition, { showSpinner: false, signal: controller.signal });
+    };
+
+    const intervalId = window.setInterval(poll, 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchStatus(statusEdition, { showSpinner: false, signal: controller.signal });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      controller.abort();
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [fetchStatus, statusEdition]);
 
   const resolvedWarps = config.siteCustomization.smpWarps || [];
   const resolvedEvents = config.siteCustomization.smpEvents || [];
@@ -262,11 +309,124 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
           </div>
         </section>
 
-        {/* Server Join & Real Status Lookup */}
+        {/* Live Status Banner (Separate top card above IP section) */}
+        <section>
+          <div className="site-banner-bg text-white rounded-3xl p-5 sm:p-8 lg:p-10 shadow-[0_18px_40px_rgba(0,0,0,0.18)] grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
+            <div className="lg:col-span-5">
+              <div className="aspect-[16/10] w-full rounded-2xl overflow-hidden site-header-bg shadow-inner flex flex-col items-center justify-center gap-2.5 p-6 text-center">
+                <div className="relative inline-flex items-center justify-center">
+                  <Activity className="w-12 h-12 site-on-dark-accent" />
+                  <span
+                    className={`absolute -top-0.5 -right-1 w-3 h-3 rounded-full ring-2 ring-black/25 ${
+                      statusResult?.online ? 'bg-green-400 animate-pulse' : 'bg-zinc-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </div>
+                <p className="font-poster text-2xl sm:text-3xl font-extrabold uppercase tracking-wide text-white leading-none">
+                  {!statusResult
+                    ? 'CHECKING...'
+                    : statusResult.online
+                    ? `${config.channelName} ONLINE`
+                    : `${config.channelName} OFFLINE`}
+                </p>
+                <p className="text-xs font-medium site-on-dark-muted tabular-nums">
+                  {statusResult?.online
+                    ? `${statusResult.playersOnline ?? 0} / ${statusResult.playersMax ?? 0} Online · ${statusEdition.toUpperCase()}`
+                    : `${statusEdition.toUpperCase()} · ${smp.version}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <h2 className="font-poster text-4xl sm:text-5xl font-extrabold uppercase leading-none text-white">
+                  LIVE STATUS
+                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={statusLoading}
+                    onClick={() => handleCheckStatus('java')}
+                    className={`cursor-pointer rounded-full inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition-all disabled:opacity-60 ${
+                      statusEdition === 'java'
+                        ? 'bg-white site-ink-text shadow-sm'
+                        : 'bg-white/15 text-white hover:bg-white/25'
+                    }`}
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${
+                        statusLoading && statusEdition === 'java' ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>Java</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={statusLoading}
+                    onClick={() => handleCheckStatus('bedrock')}
+                    className={`cursor-pointer rounded-full inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition-all disabled:opacity-60 ${
+                      statusEdition === 'bedrock'
+                        ? 'bg-white site-ink-text shadow-sm'
+                        : 'bg-white/15 text-white hover:bg-white/25'
+                    }`}
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${
+                        statusLoading && statusEdition === 'bedrock' ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>Bedrock</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 pt-1 max-w-md">
+                <div className="text-center space-y-1.5">
+                  <Users className="w-7 h-7 mx-auto site-on-dark-accent" />
+                  <p className="text-xs sm:text-sm font-extrabold uppercase text-white tabular-nums leading-tight">
+                    {statusResult?.online
+                      ? `${statusResult.playersOnline ?? 0}/${statusResult.playersMax ?? 0}`
+                      : '0/0'}
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider site-on-dark-muted leading-tight">
+                    PLAYERS
+                  </p>
+                </div>
+
+                <div className="text-center space-y-1.5">
+                  {statusEdition === 'bedrock' ? (
+                    <Smartphone className="w-7 h-7 mx-auto site-on-dark-accent" />
+                  ) : (
+                    <Server className="w-7 h-7 mx-auto site-on-dark-accent" />
+                  )}
+                  <p className="text-xs sm:text-sm font-extrabold uppercase text-white leading-tight">
+                    {statusEdition.toUpperCase()}
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider site-on-dark-muted leading-tight">
+                    EDITION
+                  </p>
+                </div>
+
+                <div className="text-center space-y-1.5">
+                  <ShieldCheck className="w-7 h-7 mx-auto site-on-dark-accent" />
+                  <p className="text-xs sm:text-sm font-extrabold uppercase text-white truncate px-1 leading-tight">
+                    {statusResult?.version || smp.version}
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider site-on-dark-muted leading-tight">
+                    VERSION
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Server Join IP Cards */}
         <section className="rounded-3xl border site-ink-soft-border bg-white p-5 sm:p-8 shadow-[0_12px_30px_rgba(0,0,0,0.08)]">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             {/* Java Join */}
-            <div className="rounded-2xl site-page-bg p-5 lg:col-span-4">
+            <div className="rounded-2xl site-page-bg p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold uppercase tracking-[0.1em] site-accent-text">
                   Java Edition (PC)
@@ -276,7 +436,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               <div className="mt-2 font-mono text-lg font-bold site-ink-text tabular-nums break-all">
                 {smp.javaIp}
               </div>
-              <div className="mt-1 text-xs text-zinc-600 tabular-nums">
+              <div className="mt-1 text-xs site-ink-muted tabular-nums">
                 Port {smp.javaPort} · Version {smp.version}
               </div>
               <button
@@ -299,7 +459,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             </div>
 
             {/* Bedrock Join */}
-            <div className="rounded-2xl site-page-bg p-5 lg:col-span-4">
+            <div className="rounded-2xl site-page-bg p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold uppercase tracking-[0.1em] site-accent-text">
                   Bedrock / MCPE (Mobile)
@@ -336,68 +496,6 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                     <Copy className="h-3.5 w-3.5" />
                   )}
                   <span>{copiedKey === 'port' ? 'Copied Port' : `Port ${smp.bedrockPort}`}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Real On-Demand Status Check */}
-            <div className="flex flex-col justify-between rounded-2xl border site-ink-soft-border bg-white p-5 lg:col-span-4">
-              <div>
-                <div className="text-xs font-extrabold uppercase tracking-[0.1em] site-accent-text">
-                  Live Server Check
-                </div>
-                <p className="mt-1 text-xs leading-relaxed site-ink-muted">
-                  Query <span className="font-mono font-bold site-ink-text">{smp.statusQueryHost || smp.javaIp}</span>{' '}
-                  directly for live reachability and player count.
-                </p>
-                {statusResult && (
-                  <div className="mt-3 rounded-xl site-page-bg p-3 text-xs">
-                    {!statusResult.ok ? (
-                      <p className="font-bold text-red-800">{statusResult.error}</p>
-                    ) : statusResult.online ? (
-                      <div className="space-y-1 site-ink-text">
-                        <div className="font-extrabold site-accent-text">
-                          Online ·{' '}
-                          <span className="tabular-nums">
-                            {statusResult.playersOnline ?? 0}/{statusResult.playersMax ?? 0}
-                          </span>{' '}
-                          players
-                        </div>
-                        {statusResult.version && (
-                          <div className="site-ink-muted">Version: {statusResult.version}</div>
-                        )}
-                        {statusResult.motd && (
-                          <div className="site-ink-muted line-clamp-2">{statusResult.motd}</div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="font-bold site-ink-muted">
-                        Server reported offline or unreachable for{' '}
-                        <span className="font-mono">{statusResult.host}</span>.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={statusLoading}
-                  onClick={() => handleCheckStatus('java')}
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 site-header-bg px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 disabled:opacity-60 transition-opacity"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${statusLoading && statusEdition === 'java' ? 'animate-spin' : ''}`} />
-                  <span>Check Java</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={statusLoading}
-                  onClick={() => handleCheckStatus('bedrock')}
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border site-ink-soft-border site-page-bg px-4 py-2 text-xs font-extrabold uppercase tracking-wider site-ink-text hover:opacity-85 disabled:opacity-60 transition-opacity"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${statusLoading && statusEdition === 'bedrock' ? 'animate-spin' : ''}`} />
-                  <span>Check Bedrock</span>
                 </button>
               </div>
             </div>

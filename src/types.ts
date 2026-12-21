@@ -20,6 +20,73 @@ export type DisplayFontOption = 'Barlow Condensed' | 'Anton' | 'Bebas Neue' | 'A
 export type HeroLayoutOption = 'text_left' | 'text_right' | 'centered';
 export type ContainerWidthOption = '85' | '90' | '95' | '100';
 export type CardRadiusOption = 'poster' | 'sharp' | 'soft';
+export type FestivalThemeMode =
+  | 'none'
+  | 'pongal'
+  | 'diwali'
+  | 'winter'
+  | 'new_year'
+  | 'spring'
+  | 'summer';
+
+export type FestivalGarlandStyle =
+  | 'auto'
+  | 'baubles'
+  | 'marigold'
+  | 'lanterns'
+  | 'bunting'
+  | 'festoon'
+  | 'none';
+
+export type FestivalParticleStyle =
+  | 'auto'
+  | 'snowflakes'
+  | 'marigold'
+  | 'embers'
+  | 'confetti'
+  | 'blossoms'
+  | 'orbs';
+
+export type FestivalCornerStyle =
+  | 'auto'
+  | 'pongal_pot'
+  | 'diya_lamp'
+  | 'kolam_bowl'
+  | 'lantern_pair'
+  | 'gift_stack'
+  | 'none';
+
+export type SeasonalScheduleMode = 'always_on' | 'scheduled' | 'manual';
+
+export interface SeasonalFestivalConfig {
+  enabled: boolean;
+  scheduleMode: SeasonalScheduleMode;
+  activeStartIso: string;
+  activeEndIso: string;
+  theme: FestivalThemeMode;
+  seasonBadge: string;
+  showHeroSeasonalBadge: boolean;
+  showBanner: boolean;
+  bannerText: string;
+  bannerSubtext: string;
+  bannerLinkUrl: string;
+  bannerBgColor: string;
+  bannerTextColor: string;
+  showAmbientLights: boolean;
+  showTopGarland: boolean;
+  garlandStyle: FestivalGarlandStyle;
+  garlandOpacity: number;
+  showFloatingParticles: boolean;
+  particleStyle: FestivalParticleStyle;
+  particleCount: number;
+  particleSpeed: 'slow' | 'normal' | 'fast';
+  particleSize: 'small' | 'medium' | 'large';
+  particleOpacity: number;
+  showCornerOrnaments: boolean;
+  cornerLeftStyle: FestivalCornerStyle;
+  cornerRightStyle: FestivalCornerStyle;
+  cornerShowOnMobile: boolean;
+}
 
 export interface SiteResponsibilityItem {
   num: string;
@@ -191,6 +258,13 @@ export interface SiteCustomization {
   showBackgroundGrid: boolean;
   containerWidth: ContainerWidthOption;
   cardRadius: CardRadiusOption;
+
+  // Festival Theme, Decorations & Security
+  festivalDecorationsEnabled?: boolean;
+  festivalTheme?: FestivalThemeMode;
+  festivalBannerText?: string;
+  festivalConfig?: SeasonalFestivalConfig;
+  disableDevTools?: boolean;
 
   // Brand & Media Assets
   logoUrl: string;
@@ -1267,6 +1341,36 @@ export const PROGRAM_PRESETS: Array<{
   },
 ];
 
+export const DEFAULT_FESTIVAL_CONFIG: SeasonalFestivalConfig = {
+  enabled: true,
+  scheduleMode: 'always_on',
+  activeStartIso: '',
+  activeEndIso: '',
+  theme: 'winter',
+  seasonBadge: '',
+  showHeroSeasonalBadge: true,
+  showBanner: true,
+  bannerText: '',
+  bannerSubtext: '',
+  bannerLinkUrl: '',
+  bannerBgColor: '',
+  bannerTextColor: '#FFFFFF',
+  showAmbientLights: true,
+  showTopGarland: true,
+  garlandStyle: 'auto',
+  garlandOpacity: 95,
+  showFloatingParticles: true,
+  particleStyle: 'auto',
+  particleCount: 16,
+  particleSpeed: 'normal',
+  particleSize: 'medium',
+  particleOpacity: 90,
+  showCornerOrnaments: true,
+  cornerLeftStyle: 'auto',
+  cornerRightStyle: 'auto',
+  cornerShowOnMobile: false,
+};
+
 export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   primaryAccentColor: '#15803D',
   heroStartColor: '#86EFAC',
@@ -1280,6 +1384,11 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   showBackgroundGrid: false,
   containerWidth: '90',
   cardRadius: 'poster',
+  festivalDecorationsEnabled: true,
+  festivalTheme: 'winter',
+  festivalBannerText: '',
+  festivalConfig: DEFAULT_FESTIVAL_CONFIG,
+  disableDevTools: true,
 
   logoUrl: '/assets/aistudio/image_de800389.png',
   mascotUrl: '/assets/aistudio/image_de800389.png',
@@ -1389,6 +1498,8 @@ export const THEME_PRESETS: Array<{
   inkColor: string;
   headerBgColor: string;
   footerBgColor: string;
+  festivalTheme?: FestivalThemeMode;
+  isFestival?: boolean;
 }> = [
   {
     id: 'light-green',
@@ -1401,6 +1512,90 @@ export const THEME_PRESETS: Array<{
     inkColor: '#052E16',
     headerBgColor: '#0B3B24',
     footerBgColor: '#0B2217',
+  },
+  {
+    id: 'festival-pongal',
+    label: 'Pongal Festival',
+    primaryAccentColor: '#C2410C',
+    heroStartColor: '#F59E0B',
+    heroEndColor: '#9A3412',
+    pageBgColor: '#FFFBF0',
+    surfaceTintColor: '#FEF3C7',
+    inkColor: '#291507',
+    headerBgColor: '#7C2D12',
+    footerBgColor: '#3B1206',
+    festivalTheme: 'pongal',
+    isFestival: true,
+  },
+  {
+    id: 'festival-diwali',
+    label: 'Deepavali Glow',
+    primaryAccentColor: '#D97706',
+    heroStartColor: '#7E22CE',
+    heroEndColor: '#3B0764',
+    pageBgColor: '#FFFDF7',
+    surfaceTintColor: '#FEF3C7',
+    inkColor: '#24120B',
+    headerBgColor: '#4C1D95',
+    footerBgColor: '#230A47',
+    festivalTheme: 'diwali',
+    isFestival: true,
+  },
+  {
+    id: 'festival-winter',
+    label: 'Winter Holiday',
+    primaryAccentColor: '#DC2626',
+    heroStartColor: '#15803D',
+    heroEndColor: '#0F3D2E',
+    pageBgColor: '#F8FAFC',
+    surfaceTintColor: '#EFF6FF',
+    inkColor: '#0F172A',
+    headerBgColor: '#0F3D2E',
+    footerBgColor: '#072219',
+    festivalTheme: 'winter',
+    isFestival: true,
+  },
+  {
+    id: 'festival-new-year',
+    label: 'New Year Gold',
+    primaryAccentColor: '#CA8A04',
+    heroStartColor: '#1E293B',
+    heroEndColor: '#020617',
+    pageBgColor: '#F8FAFC',
+    surfaceTintColor: '#FEFCE8',
+    inkColor: '#0F172A',
+    headerBgColor: '#0F172A',
+    footerBgColor: '#020617',
+    festivalTheme: 'new_year',
+    isFestival: true,
+  },
+  {
+    id: 'festival-spring',
+    label: 'Puthandu Blossom',
+    primaryAccentColor: '#DB2777',
+    heroStartColor: '#BE185D',
+    heroEndColor: '#500724',
+    pageBgColor: '#FFF7FB',
+    surfaceTintColor: '#FCE7F3',
+    inkColor: '#3B0722',
+    headerBgColor: '#831843',
+    footerBgColor: '#4A0723',
+    festivalTheme: 'spring',
+    isFestival: true,
+  },
+  {
+    id: 'festival-summer',
+    label: 'Summer Festoon',
+    primaryAccentColor: '#EA580C',
+    heroStartColor: '#0284C7',
+    heroEndColor: '#0C4A6E',
+    pageBgColor: '#F8FCFF',
+    surfaceTintColor: '#E0F2FE',
+    inkColor: '#082F49',
+    headerBgColor: '#0369A1',
+    footerBgColor: '#082F49',
+    festivalTheme: 'summer',
+    isFestival: true,
   },
   {
     id: 'tamil-ulagam-logo',

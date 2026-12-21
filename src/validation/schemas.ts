@@ -423,6 +423,77 @@ export const siteCustomizationSchema = z.object({
   showBackgroundGrid: z.boolean(),
   containerWidth: z.enum(['85', '90', '95', '100']),
   cardRadius: z.enum(['poster', 'sharp', 'soft']),
+  festivalDecorationsEnabled: z.boolean().optional(),
+  festivalTheme: z
+    .enum(['none', 'pongal', 'diwali', 'winter', 'new_year', 'spring', 'summer'])
+    .optional(),
+  festivalBannerText: z.string().trim().max(160).optional(),
+  festivalConfig: z
+    .object({
+      enabled: z.boolean(),
+      scheduleMode: z.enum(['always_on', 'scheduled', 'manual']),
+      activeStartIso: z
+        .string()
+        .trim()
+        .max(64)
+        .refine((v) => !v || !Number.isNaN(Date.parse(v)), 'Season start date/time must be valid.'),
+      activeEndIso: z
+        .string()
+        .trim()
+        .max(64)
+        .refine((v) => !v || !Number.isNaN(Date.parse(v)), 'Season end date/time must be valid.'),
+      theme: z.enum(['none', 'pongal', 'diwali', 'winter', 'new_year', 'spring', 'summer']),
+      seasonBadge: z.string().trim().max(80),
+      showHeroSeasonalBadge: z.boolean(),
+      showBanner: z.boolean(),
+      bannerText: z.string().trim().max(160),
+      bannerSubtext: z.string().trim().max(60),
+      bannerLinkUrl: z
+        .string()
+        .trim()
+        .max(300)
+        .refine((v) => !v || isSafeAssetOrHttpUrl(v, true), 'Festival ribbon URL must start with https://.'),
+      bannerBgColor: z
+        .string()
+        .trim()
+        .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid festival ribbon background color.'),
+      bannerTextColor: z
+        .string()
+        .trim()
+        .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid festival ribbon text color.'),
+      showAmbientLights: z.boolean(),
+      showTopGarland: z.boolean(),
+      garlandStyle: z.enum(['auto', 'baubles', 'marigold', 'lanterns', 'bunting', 'festoon', 'none']),
+      garlandOpacity: z.number().int().min(20).max(100),
+      showFloatingParticles: z.boolean(),
+      particleStyle: z.enum(['auto', 'snowflakes', 'marigold', 'embers', 'confetti', 'blossoms', 'orbs']),
+      particleCount: z.number().int().min(0).max(32),
+      particleSpeed: z.enum(['slow', 'normal', 'fast']),
+      particleSize: z.enum(['small', 'medium', 'large']),
+      particleOpacity: z.number().int().min(20).max(100),
+      showCornerOrnaments: z.boolean(),
+      cornerLeftStyle: z.enum([
+        'auto',
+        'pongal_pot',
+        'diya_lamp',
+        'kolam_bowl',
+        'lantern_pair',
+        'gift_stack',
+        'none',
+      ]),
+      cornerRightStyle: z.enum([
+        'auto',
+        'pongal_pot',
+        'diya_lamp',
+        'kolam_bowl',
+        'lantern_pair',
+        'gift_stack',
+        'none',
+      ]),
+      cornerShowOnMobile: z.boolean(),
+    })
+    .optional(),
+  disableDevTools: z.boolean().optional(),
 
   logoUrl: z
     .string()

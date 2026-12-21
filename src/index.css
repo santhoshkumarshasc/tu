@@ -229,6 +229,80 @@
   clip-path: inset(-240px 0px 0px 0px round 0px 0px 24px 24px);
 }
 
+@keyframes festival-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--festival-drift, 26px), 105vh, 0) rotate(320deg);
+    opacity: 0;
+  }
+}
+
+@keyframes festival-twinkle {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes festival-sway {
+  0%, 100% {
+    transform: rotate(-3.5deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
+  }
+}
+
+@keyframes festival-flame {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scaleY(1.12) scaleX(0.94);
+    opacity: 1;
+  }
+}
+
+.festival-particle {
+  animation-name: festival-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+.festival-twinkle {
+  animation: festival-twinkle 2.4s ease-in-out infinite;
+}
+
+.festival-sway {
+  transform-origin: top center;
+  animation: festival-sway 4.2s ease-in-out infinite;
+}
+
+.festival-flame {
+  transform-origin: bottom center;
+  animation: festival-flame 1.3s ease-in-out infinite;
+}
+
+img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

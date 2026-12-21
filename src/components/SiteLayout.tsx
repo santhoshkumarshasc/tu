@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, Menu, Pickaxe, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { DEFAULT_SMP_CONFIG, type RecruitmentConfig } from '../types';
+import { FestivalDecorations } from './FestivalDecorations';
+import { resolveFestivalConfig } from '../utils/festivalUtils';
 
 export type PublicPage = 'home' | 'smp' | 'leaderboard' | 'team' | 'about' | 'requirements';
 
@@ -306,6 +308,9 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
           </div>
         )}
       </header>
+
+      {/* FESTIVAL GARLANDS, BANNER & AMBIENT DECORATIONS */}
+      <FestivalDecorations config={resolveFestivalConfig(custom)} />
 
       {/* ACTIVE PAGE CONTENT */}
       <main className="flex-1">{children}</main>

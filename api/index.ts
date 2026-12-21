@@ -2439,7 +2439,7 @@ export function createApiApp(): express.Express {
     return false;
   }
 
-  app.get('/api/smp/status', createRateLimiter(30, 60_000), async (req, res) => {
+  app.get('/api/smp/status', createRateLimiter(60, 60_000), async (req, res) => {
     const rawAddress = String(req.query.address || '').trim();
     const rawEdition = String(req.query.edition || 'java').trim().toLowerCase();
     const edition = rawEdition === 'bedrock' ? 'bedrock' : 'java';
@@ -2508,7 +2508,7 @@ export function createApiApp(): express.Express {
         checkedAt: new Date().toISOString(),
       };
 
-      smpStatusCache.set(cacheKey, { expiresAt: Date.now() + 60_000, payload });
+      smpStatusCache.set(cacheKey, { expiresAt: Date.now() + 4_500, payload });
       if (smpStatusCache.size > 100) {
         const now = Date.now();
         for (const [k, v] of smpStatusCache.entries()) {

@@ -81,6 +81,7 @@ import {
   loadCustomPortalMedia,
   saveCustomPortalMedia,
 } from '../utils/imageUpload';
+import { resolveFestivalConfig } from '../utils/festivalUtils';
 
 export function toDate(val: unknown): Date | null {
   if (!val) return null;
@@ -2465,10 +2466,15 @@ export async function acceptAdminInvite(invite: AdminInviteRecord): Promise<void
 function mergeSiteCustomization(raw: unknown): SiteCustomization {
   if (!raw || typeof raw !== 'object') return DEFAULT_SITE_CUSTOMIZATION;
   const obj = raw as Record<string, unknown>;
+  const resolvedFestival = resolveFestivalConfig(obj as Partial<SiteCustomization>);
   return {
     ...DEFAULT_SITE_CUSTOMIZATION,
     ...(obj as Partial<SiteCustomization>),
     showBackgroundGrid: Boolean(obj.showBackgroundGrid),
+    festivalDecorationsEnabled: resolvedFestival.enabled,
+    festivalTheme: resolvedFestival.theme,
+    festivalBannerText: resolvedFestival.bannerText,
+    festivalConfig: resolvedFestival,
     chatScenarios: Array.isArray(obj.chatScenarios)
       ? (obj.chatScenarios as SiteCustomization['chatScenarios'])
       : DEFAULT_SITE_CUSTOMIZATION.chatScenarios,

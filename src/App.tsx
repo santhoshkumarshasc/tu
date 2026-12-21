@@ -48,6 +48,7 @@ import { AboutPage } from './components/pages/AboutPage';
 import { RequirementsPage } from './components/pages/RequirementsPage';
 import { DashboardWorkspace } from './components/DashboardWorkspace';
 import { LegalAndNotFoundViews } from './components/LegalAndNotFoundViews';
+import { installDevToolsGuard } from './utils/devToolsGuard';
 
 type ViewMode = PublicPage | 'admin' | 'privacy' | 'terms' | 'not_found';
 
@@ -329,6 +330,13 @@ export function App() {
       root.classList.remove('dark');
     }
   }, [darkMode]);
+
+  // Block DevTools (F12, Ctrl+Shift+I/J/C, Ctrl+U/S) and right-click context menu
+  const disableDevTools = config.siteCustomization.disableDevTools !== false;
+  useEffect(() => {
+    if (!disableDevTools) return;
+    return installDevToolsGuard();
+  }, [disableDevTools]);
 
   // Browser back/forward routing support
   useEffect(() => {

@@ -16,6 +16,7 @@ import {
 } from '../../types';
 import { resolveBrandTokens, type PublicPage } from '../SiteLayout';
 import { LaunchCountdown } from '../LaunchCountdown';
+import { getSeasonalScheduleStatus, resolveFestivalConfig } from '../../utils/festivalUtils';
 
 interface HomePageProps {
   config: RecruitmentConfig;
@@ -77,6 +78,12 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
     config.channelName
   ).toUpperCase();
   const secondaryWarp = configuredWarps[1] || configuredWarps[0];
+  const festivalConfig = resolveFestivalConfig(custom);
+  const festivalSchedule = getSeasonalScheduleStatus(festivalConfig);
+  const heroSeasonBadgeText =
+    festivalSchedule.isActive && festivalConfig.showHeroSeasonalBadge && festivalConfig.seasonBadge.trim()
+      ? resolveBrandTokens(festivalConfig.seasonBadge.trim(), config.channelName)
+      : '';
 
   const showHeroDock = custom.showHeroDock !== false;
   const showRealmsSection = custom.showRealmsSection !== false;
@@ -115,6 +122,12 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
           <div className="flex justify-center">
             <LaunchCountdown config={launchCountdown} variant="poster_back" tone="light" centered />
           </div>
+
+          {heroSeasonBadgeText && (
+            <p className="mt-2.5 text-center text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.24em] text-amber-300">
+              {heroSeasonBadgeText}
+            </p>
+          )}
 
           {heroEyebrowText && (
             <p className="mt-3 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent">

@@ -13,7 +13,9 @@ import {
   RotateCcw,
   Save,
   Server,
+  Shield,
   ShieldAlert,
+  Sparkles,
   Terminal,
   Timer,
   Trash2,
@@ -38,6 +40,7 @@ import {
   type CardRadiusOption,
   type ContainerWidthOption,
   type DisplayFontOption,
+  type FestivalThemeMode,
   type HeroLayoutOption,
   type LaunchCountdownConfig,
   type LeaderboardCategory,
@@ -62,13 +65,23 @@ import {
 } from '../../utils/smpFeatures';
 import { getFirstZodError, siteCustomizationSchema } from '../../validation/schemas';
 import { ImageUploadField } from '../ImageUploadField';
+import { SeasonalFestivalPanel } from './SeasonalFestivalPanel';
+import { resolveFestivalConfig } from '../../utils/festivalUtils';
 import retroMascotUrl from '../../assets/images/retro_studio_mascot_1796444311746.jpg';
 
 interface SiteCustomizerPanelProps {
   config: RecruitmentConfig;
 }
 
-type CustomizerSection = 'theme' | 'branding' | 'smp' | 'leaderboard' | 'team' | 'pages' | 'footer';
+type CustomizerSection =
+  | 'theme'
+  | 'seasonal'
+  | 'branding'
+  | 'smp'
+  | 'leaderboard'
+  | 'team'
+  | 'pages'
+  | 'footer';
 
 const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
@@ -285,17 +298,31 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
   };
 
   const applyThemePreset = (preset: (typeof THEME_PRESETS)[number]) => {
-    setDraft((prev) => ({
-      ...prev,
-      primaryAccentColor: preset.primaryAccentColor,
-      heroStartColor: preset.heroStartColor,
-      heroEndColor: preset.heroEndColor,
-      pageBgColor: preset.pageBgColor,
-      surfaceTintColor: preset.surfaceTintColor,
-      inkColor: preset.inkColor,
-      headerBgColor: preset.headerBgColor,
-      footerBgColor: preset.footerBgColor,
-    }));
+    setDraft((prev) => {
+      const currentFestival = resolveFestivalConfig(prev);
+      return {
+        ...prev,
+        primaryAccentColor: preset.primaryAccentColor,
+        heroStartColor: preset.heroStartColor,
+        heroEndColor: preset.heroEndColor,
+        pageBgColor: preset.pageBgColor,
+        surfaceTintColor: preset.surfaceTintColor,
+        inkColor: preset.inkColor,
+        headerBgColor: preset.headerBgColor,
+        footerBgColor: preset.footerBgColor,
+        ...(preset.festivalTheme
+          ? {
+              festivalTheme: preset.festivalTheme,
+              festivalDecorationsEnabled: true,
+              festivalConfig: {
+                ...currentFestival,
+                enabled: true,
+                theme: preset.festivalTheme,
+              },
+            }
+          : {}),
+      };
+    });
     setStatusMessage(`Loaded "${preset.label}" full-site palette. Publish Changes when ready.`);
     setErrorMessage(null);
   };
@@ -471,6 +498,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
   const subTabs: Array<{ id: CustomizerSection; label: string; icon: React.ReactNode }> = [
     { id: 'theme', label: 'Theme & Layout', icon: <Palette className="w-4 h-4 shrink-0" /> },
+    { id: 'seasonal', label: 'Seasons & Festivals', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
     { id: 'branding', label: 'Brand & Hero', icon: <ImageIcon className="w-4 h-4 shrink-0" /> },
     { id: 'smp', label: 'SMP & Countdown', icon: <Server className="w-4 h-4 shrink-0" /> },
     { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="w-4 h-4 shrink-0" /> },
@@ -630,8 +658,13 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                         style={{ backgroundColor: preset.pageBgColor }}
                       />
                     </div>
-                    <p className="text-xs font-extrabold uppercase text-zinc-900 dark:text-zinc-100">
-                      {preset.label}
+                    <p className="text-xs font-extrabold uppercase text-zinc-900 dark:text-zinc-100 flex items-center justify-between gap-1.5">
+                      <span>{preset.label}</span>
+                      {preset.isFestival && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/25 text-amber-800 dark:text-amber-300 text-[9px] font-extrabold uppercase">
+                          Festival
+                        </span>
+                      )}
                     </p>
                   </button>
                 );
@@ -763,7 +796,139 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               </label>
             </div>
           </div>
+
+          <div className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className={`${headingClass} flex items-center gap-2`}>
+                  <Sparkles className="w-5 h-5 site-accent-text shrink-0" />
+                  Quick Festival Switch &amp; Site Protection
+                </h3>
+                <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                  Quickly toggle festival decorations or right-click/DevTools blocking. Open Seasons &amp; Festivals for all item controls and scheduling.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSection('seasonal')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-white text-xs font-extrabold uppercase shadow-[0_3px_0_var(--ink-color)] hover:-translate-y-0.5 transition-transform whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Configure All Seasonal Items
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>Festival Decoration Style</label>
+                <select
+                  value={resolveFestivalConfig(draft).theme}
+                  onChange={(e) => {
+                    const nextTheme = e.target.value as FestivalThemeMode;
+                    setDraft((prev) => {
+                      const current = resolveFestivalConfig(prev);
+                      return {
+                        ...prev,
+                        festivalTheme: nextTheme,
+                        festivalDecorationsEnabled: nextTheme === 'none' ? false : current.enabled,
+                        festivalConfig: {
+                          ...current,
+                          theme: nextTheme,
+                          enabled: nextTheme === 'none' ? false : current.enabled,
+                        },
+                      };
+                    });
+                  }}
+                  className={inputClass}
+                >
+                  <option value="winter">Winter Holiday (Baubles &amp; Snowflakes)</option>
+                  <option value="pongal">Pongal Harvest (Marigold Chain &amp; Pongal Pots)</option>
+                  <option value="diwali">Deepavali Glow (Lanterns, Embers &amp; Diya Lamps)</option>
+                  <option value="new_year">New Year Celebration (Bunting &amp; Confetti)</option>
+                  <option value="spring">Puthandu Blossom (Blossoms &amp; Kolam Bowls)</option>
+                  <option value="summer">Summer Festoon (String Bulbs &amp; Warm Orbs)</option>
+                  <option value="none">None (Standard Clean Look)</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelClass}>Festival Ribbon Text (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={resolveFestivalConfig(draft).bannerText}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setDraft((prev) => {
+                      const current = resolveFestivalConfig(prev);
+                      return {
+                        ...prev,
+                        festivalBannerText: text,
+                        festivalConfig: {
+                          ...current,
+                          bannerText: text,
+                        },
+                      };
+                    });
+                  }}
+                  placeholder="Happy Holidays! Seasonal Survival Rewards Live"
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t-2 border-zinc-900/15 dark:border-zinc-700 flex flex-wrap gap-6">
+              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={resolveFestivalConfig(draft).enabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDraft((prev) => {
+                      const current = resolveFestivalConfig(prev);
+                      return {
+                        ...prev,
+                        festivalDecorationsEnabled: checked,
+                        festivalConfig: {
+                          ...current,
+                          enabled: checked,
+                        },
+                      };
+                    });
+                  }}
+                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                />
+                Show Festival Garlands &amp; Floating Decorations
+              </label>
+
+              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.disableDevTools !== false}
+                  onChange={(e) => updateField('disableDevTools', e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                />
+                <span className="inline-flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 site-accent-text" />
+                  Block DevTools Shortcuts (F12, Ctrl+Shift+I/J/C, Ctrl+U) &amp; Right-Click
+                </span>
+              </label>
+            </div>
+          </div>
         </div>
+      )}
+
+      {/* TAB: SEASONS & FESTIVALS */}
+      {section === 'seasonal' && (
+        <SeasonalFestivalPanel
+          draft={draft}
+          channelName={channelName}
+          onUpdateDraft={setDraft}
+          onApplyThemePreset={applyThemePreset}
+          inputClass={inputClass}
+          labelClass={labelClass}
+          cardClass={cardClass}
+          headingClass={headingClass}
+        />
       )}
 
       {/* TAB 2: BRANDING & HERO */}
