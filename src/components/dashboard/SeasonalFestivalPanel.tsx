@@ -24,6 +24,7 @@ import {
   CORNER_STYLE_OPTIONS,
   FESTIVAL_THEME_OPTIONS,
   GARLAND_STYLE_OPTIONS,
+  WEATHER_MODE_OPTIONS,
   getSeasonalScheduleStatus,
   resolveFestivalConfig,
 } from '../../utils/festivalUtils';
@@ -722,6 +723,87 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
             />
             Show Corner Modules on Small Mobile Screens
           </label>
+        </div>
+
+        {/* 3. Site-Wide Weather Animation & Particle Effects */}
+        <div className="site-card-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 site-accent-text" />
+              3. Site-Wide Weather Animation &amp; Effects
+            </span>
+            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+              Active across all pages
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>Weather Mode</label>
+              <select
+                value={festival.weatherMode || 'clear'}
+                onChange={(e) => patchFestival({ weatherMode: e.target.value as any })}
+                className={inputClass}
+              >
+                {WEATHER_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>Weather Intensity</label>
+              <select
+                value={festival.weatherIntensity || 'moderate'}
+                disabled={festival.weatherMode === 'clear'}
+                onChange={(e) => patchFestival({ weatherIntensity: e.target.value as any })}
+                className={`${inputClass} disabled:opacity-50`}
+              >
+                <option value="light">Light (Subtle particles)</option>
+                <option value="moderate">Moderate (Balanced)</option>
+                <option value="heavy">Heavy (Immersive &amp; dense)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>Wind Speed &amp; Drift</label>
+              <select
+                value={festival.weatherWind || 'breeze'}
+                disabled={festival.weatherMode === 'clear'}
+                onChange={(e) => patchFestival({ weatherWind: e.target.value as any })}
+                className={`${inputClass} disabled:opacity-50`}
+              >
+                <option value="calm">Calm (Straight drop)</option>
+                <option value="breeze">Gentle Breeze (Natural drift)</option>
+                <option value="gale">Strong Gale (Fast sideways drift)</option>
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+                  Weather Opacity
+                </label>
+                <span className="font-mono text-xs font-bold site-accent-text">
+                  {festival.weatherOpacity ?? 80}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                step={5}
+                value={festival.weatherOpacity ?? 80}
+                disabled={festival.weatherMode === 'clear'}
+                onChange={(e) => patchFestival({ weatherOpacity: Number(e.target.value) })}
+                className="w-full accent-emerald-600 cursor-pointer disabled:opacity-50"
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>

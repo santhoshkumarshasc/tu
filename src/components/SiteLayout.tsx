@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, Menu, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Menu, X, Sparkles, CloudRain, Snowflake, Settings, Power } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { DEFAULT_SMP_CONFIG, type RecruitmentConfig } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { FestivalDecorations } from './FestivalDecorations';
+import { WeatherAnimationOverlay } from './WeatherAnimationOverlay';
 import { resolveFestivalConfig } from '../utils/festivalUtils';
 
 export type PublicPage = 'home' | 'smp' | 'leaderboard' | 'team' | 'about' | 'requirements';
@@ -39,6 +40,30 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
+
+  const [seasonalEnabled, setSeasonalEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('tu_global_seasonal_enabled');
+    return saved !== null ? saved === 'true' : true;
+  });
+
+  const [weatherEnabled, setWeatherEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('tu_global_weather_enabled');
+    return saved !== null ? saved === 'true' : true;
+  });
+
+  const [fxMenuOpen, setFxMenuOpen] = useState(false);
+
+  const toggleSeasonal = () => {
+    const next = !seasonalEnabled;
+    setSeasonalEnabled(next);
+    localStorage.setItem('tu_global_seasonal_enabled', String(next));
+  };
+
+  const toggleWeather = () => {
+    const next = !weatherEnabled;
+    setWeatherEnabled(next);
+    localStorage.setItem('tu_global_weather_enabled', String(next));
+  };
 
   const custom = config.siteCustomization;
   const smp = { ...DEFAULT_SMP_CONFIG, ...(custom.smpConfig || {}) };
@@ -297,8 +322,100 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
         )}
       </header>
 
-      {/* FESTIVAL GARLANDS, BANNER & AMBIENT DECORATIONS */}
-      <FestivalDecorations config={resolveFestivalConfig(custom)} />
+      {/* FESTIVAL GARLANDS, BANNER & AMBIENT DECORATIONS + WEATHER FX */}
+      {(() => {
+        const resolvedFestival = resolveFestivalConfig(custom);
+        const effectiveFestival = {
+          ...resolvedFestival,
+          enabled: seasonalEnabled && resolvedFestival.enabled,
+        };
+        const effectiveWeather =
+          weatherEnabled && resolvedFestival.enabled && resolvedFestival.weatherMode !== 'clear';
+        return (
+          <>
+            <FestivalDecorations config={effectiveFestival} />
+            <WeatherAnimationOverlay
+              mode={resolvedFestival.weatherMode}
+              intensity={resolvedFestival.weatherIntensity}
+              wind={resolvedFestival.weatherWind}
+              opacity={resolvedFestival.weatherOpacity}
+              enabled={effectiveWeather}
+            />
+          </>
+        );
+      })()}
+
+      {/* FLOATING WEBSITE-WIDE ANIMATION & FX TOGGLE WIDGET */}
+      <div className="fixed bottom-4 left-4 z-40">
+        {fxMenuOpen && (
+          <div className="mb-2 w-64 site-card-radius border-2 site-ink-border bg-white dark:bg-[#1B1317] p-3.5 shadow-2xl space-y-3 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-700 pb-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 text-zinc-900 dark:text-zinc-100">
+                <Settings className="w-3.5 h-3.5 site-accent-text" /> Website FX Controls
+              </span>
+              <button
+                type="button"
+                onClick={() => setFxMenuOpen(false)}
+                className="text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold flex items-center gap-1.5 text-zinc-800 dark:text-zinc-200">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Seasonal Theme FX
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleSeasonal}
+                  className={`px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wider text-[10px] transition-colors ${
+                    seasonalEnabled
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-400'
+                  }`}
+                >
+                  {seasonalEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="font-bold flex items-center gap-1.5 text-zinc-800 dark:text-zinc-200">
+                  <CloudRain className="w-3.5 h-3.5 text-blue-500" /> Weather Particles
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleWeather}
+                  className={`px-2.5 py-1 rounded-full font-extrabold uppercase tracking-wider text-[10px] transition-colors ${
+                    weatherEnabled
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-400'
+                  }`}
+                >
+                  {weatherEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+
+            <p className="text-[10px] text-zinc-500 dark:text-zinc-400 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+              Applies instantly across all pages of the Tamil Ulagam portal.
+            </p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setFxMenuOpen(!fxMenuOpen)}
+          title="Toggle Website Animations & Weather FX"
+          className="group flex items-center gap-2 bg-[#0B3B24] hover:bg-[#15803D] text-white px-3.5 py-2.5 rounded-full shadow-lg border-2 border-white/20 transition-all duration-300 hover:scale-105"
+        >
+          <Sparkles className="w-4 h-4 text-amber-300 animate-spin-slow" />
+          <span className="text-xs font-extrabold uppercase tracking-wider hidden sm:inline">
+            FX: {seasonalEnabled && weatherEnabled ? 'All ON' : seasonalEnabled || weatherEnabled ? 'Custom' : 'Paused'}
+          </span>
+        </button>
+      </div>
 
       {/* ACTIVE PAGE CONTENT WITH ROUTE ENTER ANIMATION */}
       <main key={activePage} className="flex-1 page-view-enter">

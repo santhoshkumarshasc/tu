@@ -4,6 +4,7 @@ import {
   type FestivalGarlandStyle,
   type FestivalParticleStyle,
   type FestivalThemeMode,
+  type WeatherAnimationMode,
   type SeasonalFestivalConfig,
   type SiteCustomization,
 } from '../types';
@@ -213,3 +214,14 @@ export const CORNER_STYLE_OPTIONS: Array<{ value: FestivalCornerStyle; label: st
   { value: 'lantern_pair', label: 'Festive Hanging Lanterns' },
   { value: 'gift_stack', label: 'Wrapped Gift Boxes' },
 ];
+
+export const WEATHER_MODE_OPTIONS: Array<{ value: WeatherAnimationMode; label: string; description: string }> = [
+  { value: 'clear', label: 'Clear Skies (No Weather)', description: 'Clean sky without extra particles' },
+  { value: 'snow', label: 'Falling Snow', description: 'Gentle drifting winter snowflakes' },
+  { value: 'rain', label: 'Gentle Rain', description: 'Refreshing falling rain showers' },
+  { value: 'thunderstorm', label: 'Thunderstorm & Lightning', description: 'Heavy rain with dramatic sky flashes' },
+  { value: 'sunbeams', label: 'Warm Sunbeams & Dust Motes', description: 'Golden sun rays and floating dust' },
+  { value: 'mist', label: 'Drifting Mist / Fog', description: 'Atmospheric cool fog layers' },
+  { value: 'fireflies', label: 'Magical Fireflies', description: 'Glowing amber fireflies floating around' },
+];
+
