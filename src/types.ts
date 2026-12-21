@@ -1,0 +1,1409 @@
+export type ApplicationStatus =
+  | 'Submitted'
+  | 'Under Review'
+  | 'Shortlisted'
+  | 'Accepted'
+  | 'Rejected';
+
+export type AvailabilityMode = 'open' | 'paused' | 'closed';
+
+export type PreferredContactMethod = 'Portal DM' | 'Discord DM' | 'Email';
+
+export type EmailTemplateKey =
+  | 'submitted'
+  | 'under_review'
+  | 'shortlisted'
+  | 'accepted'
+  | 'rejected';
+
+export type DisplayFontOption = 'Barlow Condensed' | 'Anton' | 'Bebas Neue' | 'Archivo Black';
+export type HeroLayoutOption = 'text_left' | 'text_right' | 'centered';
+export type ContainerWidthOption = '85' | '90' | '95' | '100';
+export type CardRadiusOption = 'poster' | 'sharp' | 'soft';
+
+export interface SiteResponsibilityItem {
+  num: string;
+  title: string;
+  detail: string;
+}
+
+export interface ProcessStepItem {
+  num: string;
+  label: string;
+  detail: string;
+}
+
+export interface ChatScenarioItem {
+  id: string;
+  tab: string;
+  viewer: string;
+  message: string;
+  modAction: string;
+  reply: string;
+}
+
+export type QuestionFieldType = 'textarea' | 'short_text' | 'select' | 'yes_no';
+
+export interface ApplicationQuestion {
+  id: string;
+  prompt: string;
+  placeholder?: string;
+  required: boolean;
+  type?: QuestionFieldType;
+  options?: string[];
+}
+
+export interface ProgramSectionHeadings {
+  personalTitle?: string;
+  youtubeTitle?: string;
+  experienceTitle?: string;
+  questionsTitle?: string;
+}
+
+export interface ApplicationProgram {
+  id: string;
+  title: string;
+  badge: string;
+  description: string;
+  availability: AvailabilityMode;
+  accentColor?: string;
+  ctaLabel?: string;
+  minimumAge?: number;
+  applyInstructions?: string;
+  successMessage?: string;
+  sectionHeadings?: ProgramSectionHeadings;
+  requirements: string[];
+  questions: ApplicationQuestion[];
+}
+
+export interface SmpCommandItem {
+  command: string;
+  category: 'Claims' | 'Economy' | 'Teams' | 'Warps' | 'Safety';
+  description: string;
+  example?: string;
+}
+
+export interface SmpWarpItem {
+  id: string;
+  name: string;
+  dimension: 'Overworld' | 'Nether' | 'The End';
+  coords: string;
+  command: string;
+  summary: string;
+  imageUrl?: string;
+}
+
+export interface SmpEventItem {
+  id: string;
+  title: string;
+  schedule: string;
+  mode: string;
+  reward: string;
+  summary: string;
+  startIso: string;
+  durationHours: number;
+}
+
+export interface SmpRuleItem {
+  num: string;
+  title: string;
+  detail: string;
+  penalty: string;
+}
+
+export interface SmpServerConfig {
+  javaIp: string;
+  javaPort: string;
+  bedrockIp: string;
+  bedrockPort: string;
+  version: string;
+  seasonName: string;
+  difficulty: 'Easy' | 'Normal' | 'Hard';
+  crossplayEnabled: boolean;
+  whitelistRequired: boolean;
+  voiceChatEnabled: boolean;
+  worldMapUrl: string;
+  voteUrl: string;
+  storeUrl: string;
+  statusQueryHost: string;
+  spawnCoords: string;
+  marketCoords: string;
+  arenaCoords: string;
+  netherHubCoords: string;
+}
+
+export interface LaunchCountdownConfig {
+  enabled: boolean;
+  label: string;
+  targetIso: string;
+  liveMessage: string;
+}
+
+export type LeaderboardCategory = 'Playtime' | 'Balance' | 'Kills' | 'Builds' | 'Events';
+
+export interface LeaderboardEntry {
+  id: string;
+  ign: string;
+  category: LeaderboardCategory;
+  value: number;
+  unit: string;
+  clan?: string;
+  badge?: string;
+}
+
+export type TeamRoleCategory = 'Owner' | 'Admin' | 'Moderator' | 'Builder' | 'Helper';
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  ign: string;
+  role: string;
+  category: TeamRoleCategory;
+  bio: string;
+  avatarUrl: string;
+  discordHandle?: string;
+  youtubeHandle?: string;
+  specialty?: string;
+}
+
+export interface SiteCustomization {
+  // Visual Theme & Colors
+  primaryAccentColor: string;
+  heroStartColor: string;
+  heroEndColor: string;
+  pageBgColor: string;
+  surfaceTintColor: string;
+  inkColor: string;
+  displayFont: DisplayFontOption;
+  showBackgroundGrid: boolean;
+  containerWidth: ContainerWidthOption;
+  cardRadius: CardRadiusOption;
+
+  // Brand & Media Assets
+  logoUrl: string;
+  mascotUrl: string;
+  showMascot: boolean;
+  heroLayout: HeroLayoutOption;
+
+  // Header & Navigation Labels
+  headerCtaLabel: string;
+  navHomeLabel: string;
+  navAboutLabel: string;
+  navRequirementsLabel: string;
+  navTrackLabel: string;
+
+  // Homepage Hero & Sections
+  heroEyebrow: string;
+  heroTitle: string;
+  heroPrimaryCta: string;
+  heroSecondaryCta: string;
+  showDirectorySection: boolean;
+  showChatDemoSection: boolean;
+  chatDemoEyebrow: string;
+  chatDemoTitle: string;
+  chatDemoDescription: string;
+  chatScenarios: ChatScenarioItem[];
+
+  // About Page
+  aboutEyebrow: string;
+  aboutTitle: string;
+  aboutSubtitle: string;
+  aboutPermissionTitle: string;
+  aboutPermissionBody: string;
+  aboutResponsibilities: SiteResponsibilityItem[];
+
+  // Requirements Page
+  requirementsEyebrow: string;
+  requirementsTitle: string;
+  requirementsSubtitle: string;
+  processTitle: string;
+  processSteps: ProcessStepItem[];
+
+  // Apply & Track Pages
+  applyTitle: string;
+  applySubtitle: string;
+  trackTitle: string;
+  trackSubtitle: string;
+
+  // Footer & Social Links
+  footerDescription: string;
+  footerCopyright: string;
+  youtubeChannelLink: string;
+  discordInviteLink: string;
+  showLegalLinks: boolean;
+  allowApplicantDm?: boolean;
+
+  // Tamil Ulagam SMP Server Settings
+  smpConfig?: SmpServerConfig;
+  smpWarps?: SmpWarpItem[];
+  smpEvents?: SmpEventItem[];
+
+  // Launch Countdown Timer (Home Hero)
+  launchCountdown?: LaunchCountdownConfig;
+
+  // Leaderboard & Team Directory
+  leaderboardSeasonLabel?: string;
+  leaderboardEntries?: LeaderboardEntry[];
+  teamMembers?: TeamMember[];
+}
+
+export interface RecruitmentConfig {
+  id: string;
+  channelName: string;
+  channelTagline: string;
+  availability: AvailabilityMode;
+  availabilityBanner: string;
+  requirements: string[];
+  questions: ApplicationQuestion[];
+  siteCustomization: SiteCustomization;
+  programs: ApplicationProgram[];
+  updatedBy: string;
+  updatedAt: Date | null;
+}
+
+export interface ModeratorApplicationInput {
+  programId?: string;
+  programTitle?: string;
+  // Step 1: Personal Information
+  fullName: string;
+  email: string;
+  age: number;
+  country: string;
+  discordHandle?: string;
+  discordUserId?: string;
+  preferredContact?: PreferredContactMethod;
+  // Step 2: YouTube Information
+  youtubeChannelName: string;
+  youtubeChannelUrl: string;
+  youtubeHandle: string;
+  subscriberCount: string;
+  channelCreationYear: string;
+  // Step 3: YouTube Experience
+  previouslyModerator: 'Yes' | 'No';
+  watchingDuration: string;
+  livestreamFrequency: string;
+  chatActivity: string;
+  moderatedOtherChannels: string;
+  // Step 4: Application Questions
+  answers: Record<string, string>;
+  // Step 5: Agreements
+  acceptedPrivacyPolicy: boolean;
+  confirmedAccuracy: boolean;
+}
+
+export interface ModeratorApplication extends ModeratorApplicationInput {
+  id: string;
+  lookupHash: string;
+  applicantUid?: string;
+  programId: string;
+  programTitle: string;
+  status: ApplicationStatus;
+  privateAdminNotes: string;
+  publicApplicantNotes: string;
+  reviewedBy: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface ApplicationStatusLookup {
+  lookupHash: string;
+  applicationId: string;
+  programId?: string;
+  programTitle?: string;
+  applicantName: string;
+  youtubeHandle: string;
+  status: ApplicationStatus;
+  publicApplicantNotes: string;
+  submittedAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface EmailDeliveryLog {
+  id: string;
+  applicationId: string;
+  recipientName: string;
+  recipientEmail: string;
+  templateKey: EmailTemplateKey;
+  subject: string;
+  deliveryStatus: 'sent' | 'preview_only' | 'failed';
+  provider: string;
+  errorMessage: string;
+  triggeredBy: string;
+  createdAt: Date | null;
+}
+
+export type AdminPermissionKey =
+  | 'reviewApplications'
+  | 'deleteApplications'
+  | 'customizeSite'
+  | 'managePrograms'
+  | 'manageDiscord'
+  | 'manageEmails'
+  | 'manageTeam';
+
+export type AdminPermissions = Record<AdminPermissionKey, boolean>;
+
+export const ALL_ADMIN_PERMISSIONS: AdminPermissions = {
+  reviewApplications: true,
+  deleteApplications: true,
+  customizeSite: true,
+  managePrograms: true,
+  manageDiscord: true,
+  manageEmails: true,
+  manageTeam: true,
+};
+
+export const DEFAULT_REVIEWER_PERMISSIONS: AdminPermissions = {
+  reviewApplications: true,
+  deleteApplications: false,
+  customizeSite: false,
+  managePrograms: false,
+  manageDiscord: false,
+  manageEmails: true,
+  manageTeam: false,
+};
+
+export const ADMIN_PERMISSION_META: Array<{
+  key: AdminPermissionKey;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'reviewApplications',
+    label: 'Review Applications & DM',
+    description: 'View applicant details, change statuses, write notes, and reply in Portal DM.',
+  },
+  {
+    key: 'deleteApplications',
+    label: 'Delete Applications',
+    description: 'Permanently delete single or selected application records.',
+  },
+  {
+    key: 'customizeSite',
+    label: 'Site Customizer',
+    description: 'Edit portal theme colors, branding, hero copy, and footer links.',
+  },
+  {
+    key: 'managePrograms',
+    label: 'Programs & Questions',
+    description: 'Open/pause recruitment and edit moderator tracks, requirements, and questions.',
+  },
+  {
+    key: 'manageDiscord',
+    label: 'Discord Integration',
+    description: 'Configure Discord webhook URL, Bot Token, and DM alert settings.',
+  },
+  {
+    key: 'manageEmails',
+    label: 'Email Templates & Logs',
+    description: 'Preview HTML notification templates and view email delivery logs.',
+  },
+  {
+    key: 'manageTeam',
+    label: 'Managing Team & Invites',
+    description: 'Invite teammates via Email/Discord DM, edit permissions, and view audit logs.',
+  },
+];
+
+export const ADMIN_ROLE_PRESETS: Array<{
+  id: string;
+  label: string;
+  roleLabel: string;
+  permissions: AdminPermissions;
+}> = [
+  {
+    id: 'reviewer',
+    label: 'Moderator Reviewer',
+    roleLabel: 'Moderator Reviewer',
+    permissions: { ...DEFAULT_REVIEWER_PERMISSIONS },
+  },
+  {
+    id: 'content_manager',
+    label: 'Site & Program Manager',
+    roleLabel: 'Program Manager',
+    permissions: {
+      reviewApplications: true,
+      deleteApplications: false,
+      customizeSite: true,
+      managePrograms: true,
+      manageDiscord: false,
+      manageEmails: true,
+      manageTeam: false,
+    },
+  },
+  {
+    id: 'comms_lead',
+    label: 'Discord & Comms Lead',
+    roleLabel: 'Comms Lead',
+    permissions: {
+      reviewApplications: true,
+      deleteApplications: false,
+      customizeSite: false,
+      managePrograms: false,
+      manageDiscord: true,
+      manageEmails: true,
+      manageTeam: false,
+    },
+  },
+  {
+    id: 'co_owner',
+    label: 'Full Co-Owner',
+    roleLabel: 'Co-Owner',
+    permissions: { ...ALL_ADMIN_PERMISSIONS },
+  },
+];
+
+export function resolveAdminPermissions(
+  rawPermissions: Partial<AdminPermissions> | undefined | null,
+  fallbackAll = true
+): AdminPermissions {
+  if (!rawPermissions) {
+    return fallbackAll ? { ...ALL_ADMIN_PERMISSIONS } : { ...DEFAULT_REVIEWER_PERMISSIONS };
+  }
+  return {
+    reviewApplications: Boolean(rawPermissions.reviewApplications),
+    deleteApplications: Boolean(rawPermissions.deleteApplications),
+    customizeSite: Boolean(rawPermissions.customizeSite),
+    managePrograms: Boolean(rawPermissions.managePrograms),
+    manageDiscord: Boolean(rawPermissions.manageDiscord),
+    manageEmails: Boolean(rawPermissions.manageEmails),
+    manageTeam: Boolean(rawPermissions.manageTeam),
+  };
+}
+
+export interface AdminRecord {
+  userId: string;
+  email: string;
+  grantedBy: string;
+  roleLabel?: string;
+  inviteId?: string;
+  permissions?: AdminPermissions;
+  createdAt: Date | null;
+}
+
+export interface ApplicationDirectMessage {
+  id: string;
+  applicationId: string;
+  senderUid: string;
+  senderRole: 'admin' | 'applicant';
+  senderName: string;
+  senderEmail: string;
+  body: string;
+  createdAt: Date | null;
+}
+
+export interface DiscordNotificationConfig {
+  id: 'discord';
+  enabled: boolean;
+  webhookUrl: string;
+  botUsername: string;
+  avatarUrl: string;
+  mentionRoleId: string;
+  embedColor: string;
+  notifyOnSubmitted: boolean;
+  notifyOnStatusChange: boolean;
+  notifyOnAdminInvite: boolean;
+  dmEnabled?: boolean;
+  dmRecipientUserIds?: string;
+  botToken?: string;
+  notifyApplicantStatusDm?: boolean;
+  updatedBy: string;
+  updatedAt: Date | null;
+}
+
+export interface AdminInviteConfig {
+  id: 'invite_config';
+  invitesEnabled: boolean;
+  defaultExpiryHours: number;
+  defaultRoleLabel: string;
+  requireExactEmailMatch: boolean;
+  customWelcomeNote: string;
+  updatedBy: string;
+  updatedAt: Date | null;
+}
+
+export type AdminInviteStatus = 'pending' | 'accepted' | 'revoked';
+
+export interface AdminInviteRecord {
+  id: string;
+  invitedEmail: string;
+  invitedBy: string;
+  invitedByEmail: string;
+  roleLabel: string;
+  welcomeNote: string;
+  targetDiscordUserId?: string;
+  permissions?: AdminPermissions;
+  status: AdminInviteStatus;
+  acceptedByUid: string;
+  expiresAt: Date | null;
+  acceptedAt: Date | null;
+  createdAt: Date | null;
+}
+
+export interface ActivityReportEntry {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorEmail: string;
+  category: 'application' | 'config' | 'email' | 'admin';
+  action: string;
+  targetId: string;
+  summary: string;
+  createdAt: Date | null;
+}
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'teamsodacrafttamil@gmail.com';
+
+export const APPLICATION_STATUSES: ApplicationStatus[] = [
+  'Submitted',
+  'Under Review',
+  'Shortlisted',
+  'Accepted',
+  'Rejected',
+];
+
+export const DEFAULT_SMP_CONFIG: SmpServerConfig = {
+  javaIp: 'play.tamilulagam.in',
+  javaPort: '25565',
+  bedrockIp: 'pe.tamilulagam.in',
+  bedrockPort: '19132',
+  version: '1.21.4 PaperMC',
+  seasonName: 'Season 1 — Reborn',
+  difficulty: 'Hard',
+  crossplayEnabled: true,
+  whitelistRequired: true,
+  voiceChatEnabled: true,
+  worldMapUrl: '',
+  voteUrl: '',
+  storeUrl: '',
+  statusQueryHost: '',
+  spawnCoords: 'X: 0  Y: 72  Z: 0',
+  marketCoords: 'X: 148  Y: 70  Z: -92',
+  arenaCoords: 'X: -260  Y: 68  Z: 215',
+  netherHubCoords: 'X: 0  Y: 128  Z: 0',
+};
+
+export const DEFAULT_LAUNCH_COUNTDOWN: LaunchCountdownConfig = {
+  enabled: true,
+  label: 'Season 1 Grand Launch Countdown',
+  targetIso: '2026-12-27T13:00:00.000Z',
+  liveMessage: 'Season 1 Is Now Live — Join Today!',
+};
+
+export const LEADERBOARD_CATEGORIES: LeaderboardCategory[] = [
+  'Playtime',
+  'Balance',
+  'Kills',
+  'Builds',
+  'Events',
+];
+
+export const TEAM_ROLE_CATEGORIES: TeamRoleCategory[] = [
+  'Owner',
+  'Admin',
+  'Moderator',
+  'Builder',
+  'Helper',
+];
+
+export const DEFAULT_LEADERBOARD_ENTRIES: LeaderboardEntry[] = [];
+
+export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
+  {
+    id: 'owner-tamil-ulagam',
+    name: 'Tamil Ulagam Founder',
+    ign: 'TamilUlagam',
+    role: 'Server Owner & Founder',
+    category: 'Owner',
+    bio: 'Leads Season 1 world design, server stability, YouTube livestreams, and community events for Java, Bedrock, and PojavLauncher players.',
+    avatarUrl: '/assets/aistudio/image_de800389.png',
+    discordHandle: '',
+    youtubeHandle: '@TamilUlagam',
+    specialty: 'Server Management & Events',
+  },
+];
+
+export const DEFAULT_SMP_COMMANDS: SmpCommandItem[] = [
+  {
+    command: '/claim',
+    category: 'Claims',
+    description: 'Inspect your active land claim or check claim blocks balance (also use a Golden Shovel).',
+    example: '/claim',
+  },
+  {
+    command: '/trust <player>',
+    category: 'Claims',
+    description: 'Allow a teammate to build, open chests, and interact inside your claimed land.',
+    example: '/trust KarthikMC',
+  },
+  {
+    command: '/untrust <player>',
+    category: 'Claims',
+    description: 'Remove build and container permissions for a player on your claim.',
+    example: '/untrust PlayerName',
+  },
+  {
+    command: '/abandonclaim',
+    category: 'Claims',
+    description: 'Release the land claim you are standing in and refund your claim blocks.',
+    example: '/abandonclaim',
+  },
+  {
+    command: '/bal',
+    category: 'Economy',
+    description: 'Check your current Tamil Ulagam coin balance.',
+    example: '/bal',
+  },
+  {
+    command: '/pay <player> <amount>',
+    category: 'Economy',
+    description: 'Send coins directly to another player for builds, materials, or trades.',
+    example: '/pay Aravind 500',
+  },
+  {
+    command: '/ah',
+    category: 'Economy',
+    description: 'Open the cross-server player Auction House to buy and sell survival items.',
+    example: '/ah',
+  },
+  {
+    command: '/ah sell <price>',
+    category: 'Economy',
+    description: 'List the item currently held in your main hand on the Auction House.',
+    example: '/ah sell 250',
+  },
+  {
+    command: '/team create <name>',
+    category: 'Teams',
+    description: 'Start a clan or village team with shared chat and optional team home.',
+    example: '/team create Madurai',
+  },
+  {
+    command: '/team invite <player>',
+    category: 'Teams',
+    description: 'Invite a trusted friend to join your Tamil Ulagam clan.',
+    example: '/team invite SuryaPlayz',
+  },
+  {
+    command: '/team chat',
+    category: 'Teams',
+    description: 'Toggle private clan chat so you can coordinate builds and raids quietly.',
+    example: '/team chat',
+  },
+  {
+    command: '/spawn',
+    category: 'Warps',
+    description: 'Teleport back to the central spawn plaza safely.',
+    example: '/spawn',
+  },
+  {
+    command: '/sethome <name>',
+    category: 'Warps',
+    description: 'Save your base location for quick return after mining or exploring.',
+    example: '/sethome base',
+  },
+  {
+    command: '/home <name>',
+    category: 'Warps',
+    description: 'Return to a saved home waypoint after a short warmup timer.',
+    example: '/home base',
+  },
+  {
+    command: '/tpa <player>',
+    category: 'Warps',
+    description: 'Request permission to teleport to another online player.',
+    example: '/tpa PriyaBuilds',
+  },
+  {
+    command: '/report <player> <reason>',
+    category: 'Safety',
+    description: 'Alert online staff immediately about griefing, hacking, or chat abuse.',
+    example: '/report Name stole diamonds',
+  },
+  {
+    command: '/co inspect',
+    category: 'Safety',
+    description: 'Staff rollback inspection mode used to check who placed or broke a block.',
+    example: '/co inspect',
+  },
+  {
+    command: '/rules',
+    category: 'Safety',
+    description: 'View the latest Tamil Ulagam SMP survival and chat rules inside Minecraft.',
+    example: '/rules',
+  },
+];
+
+export const DEFAULT_SMP_WARPS: SmpWarpItem[] = [];
+
+export const DEFAULT_SMP_EVENTS: SmpEventItem[] = [];
+
+export const DEFAULT_SMP_RULES: SmpRuleItem[] = [
+  {
+    num: '01',
+    title: 'Zero Griefing or Stealing',
+    detail: 'Do not break, modify, or loot any player build, farm, chest, or pet — claimed or unclaimed. Always respect distance when building nearby.',
+    penalty: 'Rollback + 7-Day Ban (Permanent on repeat)',
+  },
+  {
+    num: '02',
+    title: 'No Hacks, X-Ray, or Dupes',
+    detail: 'Client mods are limited to performance, shaders, minimaps (no player radar), and Simple Voice Chat. X-Ray, KillAura, Fly, and item duplication are banned.',
+    penalty: 'Immediate Permanent Ban & Wipe',
+  },
+  {
+    num: '03',
+    title: 'Respectful Tamil & English Chat',
+    detail: 'Keep in-game chat, voice chat, and Discord welcoming. Harassment, hate speech, doxxing, or spamming promotional links are not tolerated.',
+    penalty: 'Mute / Warning → 3-Day Ban',
+  },
+  {
+    num: '04',
+    title: 'Consensual PvP Only',
+    detail: 'Attacking players outside designated PvP arenas without clear agreement, trap portals, and bed/spawn killing are strictly prohibited.',
+    penalty: 'Items Returned + 48-Hour Ban',
+  },
+  {
+    num: '05',
+    title: 'Keep Farms Lag-Friendly',
+    detail: 'Avoid huge unlit entity stacks, always-on redstone clocks near spawn, and chunk-loading exploits so crossplay and Pojav players stay smooth.',
+    penalty: 'Farm Disabled + Staff Warning',
+  },
+  {
+    num: '06',
+    title: 'Fair Player Economy & Trades',
+    detail: 'Honor agreed prices in player shops and Auction House deals. Fake giveaways, scamming newcomers, or abusing market bugs are penalized.',
+    penalty: 'Trade Reversal + Economy Freeze',
+  },
+];
+
+export const DEFAULT_REQUIREMENTS: string[] = [
+  'Respect all Tamil Ulagam SMP rules: no griefing, stealing, X-Ray, or hacked clients.',
+  'Active Minecraft Java, Bedrock (MCPE), or PojavLauncher account.',
+  'Friendly, mature communication in Tamil or English across chat and Discord.',
+  'Keep builds at least 150 blocks from unclaimed neighbors unless invited.',
+  'Read the Golden Shovel land-claim guide before setting up your permanent base.',
+  'Use your real Minecraft IGN (case-sensitive) so whitelist access works smoothly.',
+];
+
+export const DEFAULT_QUESTIONS: ApplicationQuestion[] = [
+  {
+    id: 'q_ign',
+    prompt: 'What is your exact Minecraft username (IGN) and edition (Java / Bedrock / Pojav)?',
+    placeholder: 'e.g. KarthikMC · Java 1.21.4 (or Bedrock gamertag with dot prefix)',
+    required: true,
+    type: 'short_text',
+  },
+  {
+    id: 'q_playstyle',
+    prompt: 'What kind of SMP player are you?',
+    required: true,
+    type: 'select',
+    options: ['Builder & Architect', 'Redstone & Farms', 'Explorer & Adventurer', 'PvP & Clan Events', 'Chill Community Survival'],
+  },
+  {
+    id: 'q_why',
+    prompt: 'Why do you want to join Tamil Ulagam SMP?',
+    placeholder: 'Tell us what you enjoy in survival multiplayer and what you hope to build...',
+    required: true,
+  },
+  {
+    id: 'q_grief',
+    prompt: 'How would you respond if you discover a neighbor base was griefed or looted?',
+    placeholder: 'Explain why you leave the scene untouched and report it using /report...',
+    required: true,
+  },
+  {
+    id: 'q_conflict',
+    prompt: 'What would you do if another player asks for PvP or disputes a shop trade?',
+    placeholder: 'Describe how you keep gameplay fair and respectful...',
+    required: true,
+  },
+  {
+    id: 'q_hours',
+    prompt: 'How often do you plan to play each week and in which timezone?',
+    placeholder: 'e.g. 6–10 hours/week, evenings IST (UTC+5:30)',
+    required: true,
+    type: 'short_text',
+  },
+];
+
+export const DEFAULT_RESPONSIBILITIES: SiteResponsibilityItem[] = [
+  {
+    num: '01',
+    title: 'Crossplay Survival (Java + Bedrock)',
+    detail: 'Play together seamlessly from PC Java Edition, mobile Bedrock/MCPE, and PojavLauncher in one shared Tamil world.',
+  },
+  {
+    num: '02',
+    title: 'Protected Land Claims',
+    detail: 'Guard bases, storage rooms, and farms with Golden Shovel claims, trust lists, and full block-rollback protection.',
+  },
+  {
+    num: '03',
+    title: 'Player Economy & Shops',
+    detail: 'Open market stalls near spawn, list gear on the Auction House, and trade directly with server coins.',
+  },
+  {
+    num: '04',
+    title: 'Clans, Alliances & Events',
+    detail: 'Create Tamil Ulagam teams, build shared towns, and enter weekly Build Battles and PvP tournaments.',
+  },
+  {
+    num: '05',
+    title: 'Proximity Voice Chat',
+    detail: 'Optional Simple Voice Chat support for natural conversations during group raids, temple builds, and streams.',
+  },
+  {
+    num: '06',
+    title: 'Active Moderation & Backups',
+    detail: 'Dedicated Tamil Ulagam staff, CoreProtect rollbacks, anti-cheat checks, and automated daily world backups.',
+  },
+];
+
+export const DEFAULT_PROCESS_STEPS: ProcessStepItem[] = [
+  {
+    num: '01',
+    label: '01. Choose Your Track',
+    detail: 'Pick Whitelist Access, SMP Staff, Builder Crew, or Creator track based on how you want to join.',
+  },
+  {
+    num: '02',
+    label: '02. Submit Your IGN & Answers',
+    detail: 'Sign in with Google, enter your Minecraft username, and complete the quick intake steps.',
+  },
+  {
+    num: '03',
+    label: '03. Staff Review Queue',
+    detail: 'Our admins verify your application, rule understanding, and community fit.',
+  },
+  {
+    num: '04',
+    label: '04. Join the Server',
+    detail: 'Track live status with your Application ID; once accepted, your IGN is whitelisted to join.',
+  },
+];
+
+export const DEFAULT_CHAT_SCENARIOS: ChatScenarioItem[] = [
+  {
+    id: 'grief',
+    tab: 'Grief Alert',
+    viewer: 'KarthikMC',
+    message: 'Someone broke into my village warehouse and stole shulker boxes while I was offline!',
+    modAction: 'CoreProtect inspected, offender banned & blocks rolled back',
+    reply: 'Your warehouse is restored. Use /claim and check /trust to keep storage protected.',
+  },
+  {
+    id: 'newplayer',
+    tab: 'Bedrock Join',
+    viewer: '.PriyaPE',
+    message: 'Vanakkam! First time joining from mobile — how do I claim my starter house?',
+    modAction: 'Starter kit shared & claim guide pinned',
+    reply: 'Welcome Priya! Grab a Golden Shovel at /spawn and right-click two opposite corners to claim.',
+  },
+  {
+    id: 'trade',
+    tab: 'Shop Dispute',
+    viewer: 'AravindBuilds',
+    message: 'I paid 1,200 coins for an elytra trade and the player logged off without dropping it.',
+    modAction: 'Trade logs verified, coins refunded & scammer suspended',
+    reply: 'Funds returned! For high-value trades, always list items securely using /ah sell.',
+  },
+  {
+    id: 'lag',
+    tab: 'Redstone Help',
+    viewer: 'SuryaRedstone',
+    message: 'My bamboo farm clock seems to drop server TPS when chunks stay loaded.',
+    modAction: 'Added daylight sensor kill-switch & optimized hoppers',
+    reply: 'Thanks for flagging it early! Switching to an observer clock keeps the server smooth for everyone.',
+  },
+];
+
+export const DEFAULT_PROGRAMS: ApplicationProgram[] = [
+  {
+    id: 'smp-whitelist',
+    title: 'SMP Whitelist Access',
+    badge: 'Season 1 Open',
+    description:
+      'Apply to join Tamil Ulagam SMP on Java, Bedrock, or PojavLauncher and start building in our survival world.',
+    availability: 'open',
+    accentColor: '#047857',
+    ctaLabel: 'Apply for Whitelist',
+    minimumAge: 13,
+    applyInstructions:
+      'Enter your exact Minecraft IGN (add your YouTube handle in Step 2 so our team can identify you) and answer honestly.',
+    successMessage:
+      'Save your unique Application ID below. Once approved, our staff will add your Minecraft username to the Season 1 whitelist.',
+    sectionHeadings: {
+      personalTitle: 'PLAYER DETAILS',
+      youtubeTitle: 'COMMUNITY & YOUTUBE PROFILE',
+      experienceTitle: 'MINECRAFT & SMP EXPERIENCE',
+      questionsTitle: 'WHITELIST QUESTIONS',
+    },
+    requirements: DEFAULT_REQUIREMENTS,
+    questions: DEFAULT_QUESTIONS,
+  },
+  {
+    id: 'yt-moderator',
+    title: 'SMP Staff & Moderator',
+    badge: 'Staff Team',
+    description:
+      'Protect Tamil Ulagam in-game survival chat, inspect grief reports, and keep YouTube livestreams welcoming.',
+    availability: 'open',
+    accentColor: '#0E7490',
+    ctaLabel: 'Apply for Staff',
+    minimumAge: 15,
+    applyInstructions:
+      'Share real experience moderating Minecraft servers, handling grief rollbacks, or keeping live chats calm.',
+    successMessage:
+      'Your Staff & Moderator application is recorded. Track review updates anytime with your Application ID.',
+    sectionHeadings: {
+      personalTitle: 'TELL US ABOUT YOURSELF',
+      youtubeTitle: 'YOUR YOUTUBE PROFILE',
+      experienceTitle: 'MODERATION EXPERIENCE',
+      questionsTitle: 'STAFF SCENARIO QUESTIONS',
+    },
+    requirements: [
+      'Active on Tamil Ulagam SMP or Discord for at least 1 month.',
+      'Fair, calm decision-making during disputes and raids.',
+      'Willing to learn CoreProtect, vanish, and mute/ban guidelines.',
+      'Comfortable communicating clearly in Tamil and English.',
+    ],
+    questions: [
+      {
+        id: 'q_staff_ign',
+        prompt: 'What is your Minecraft IGN, Discord username, and active timezone?',
+        placeholder: 'e.g. IGN: VikramSMP · Discord: vikram · IST (UTC+5:30)',
+        required: true,
+        type: 'short_text',
+      },
+      {
+        id: 'q_staff_exp',
+        prompt: 'Have you moderated a Minecraft SMP or YouTube livestream before?',
+        required: true,
+        type: 'yes_no',
+      },
+      {
+        id: 'q_staff_grief',
+        prompt: 'Explain step-by-step how you verify a grief report before issuing a ban.',
+        placeholder: 'Check claim logs, CoreProtect history, screenshots, and rule penalty tier...',
+        required: true,
+        type: 'textarea',
+      },
+      {
+        id: 'q_staff_hours',
+        prompt: 'How many hours per week can you actively moderate?',
+        required: true,
+        type: 'select',
+        options: ['4–7 hours/week', '7–14 hours/week', '14–21 hours/week', '21+ hours/week'],
+      },
+    ],
+  },
+  {
+    id: 'smp-builder',
+    title: 'Builder & Event Crew',
+    badge: 'Creative Team',
+    description:
+      'Design spawn upgrades, seasonal arenas, event minigames, and lore landmarks for the community.',
+    availability: 'open',
+    accentColor: '#B45309',
+    ctaLabel: 'Apply as Builder',
+    minimumAge: 13,
+    applyInstructions:
+      'Share your favorite building styles (South Indian temples, medieval towns, landscaping, or redstone arenas).',
+    successMessage:
+      'Thanks for applying to the Builder & Event Crew! Keep your Application ID to check our team feedback.',
+    requirements: [
+      'Strong sense of scale, block palettes, lighting, and interior detail.',
+      'Able to collaborate on shared builds without overwriting teammates.',
+      'Interest in designing fun weekend community events and minigames.',
+    ],
+    questions: [
+      {
+        id: 'q_build_style',
+        prompt: 'Which build styles are you strongest at?',
+        required: true,
+        type: 'select',
+        options: ['South Indian / Temple', 'Medieval / Village', 'Terraforming & Nature', 'Redstone & Minigames', 'Modern / Mega Bases'],
+      },
+      {
+        id: 'q_build_portfolio',
+        prompt: 'Describe or link screenshots/videos of your past Minecraft builds.',
+        placeholder: 'Share unlisted YouTube links, Imgur/portfolio links, or describe projects...',
+        required: true,
+        type: 'textarea',
+      },
+      {
+        id: 'q_build_event',
+        prompt: 'Pitch one fun weekend event you would host for Tamil Ulagam players.',
+        placeholder: 'e.g. Treasure hunt across the river temples with riddles in Tamil...',
+        required: true,
+        type: 'textarea',
+      },
+    ],
+  },
+  {
+    id: 'clips-editor',
+    title: 'Clips & Shorts Creator',
+    badge: 'Creator Studio',
+    description:
+      'Capture funny SMP raids, clan moments, and epic builds as crisp Tamil Shorts and highlight videos.',
+    availability: 'open',
+    accentColor: '#0F766E',
+    ctaLabel: 'Apply as Creator',
+    minimumAge: 14,
+    applyInstructions:
+      'Tell us your editing software and share Replay Mod / cinematic or Shorts editing experience.',
+    successMessage:
+      'Application received! Our creator team will review your editing background and update your tracker.',
+    requirements: [
+      'Can record clean Minecraft footage (Replay Mod / OBS / mobile capture).',
+      'Experience editing vertical 9:16 Shorts with crisp Tamil/English captions.',
+      'Uses copyright-safe audio and credits builders properly.',
+    ],
+    questions: [
+      {
+        id: 'q_clip_software',
+        prompt: 'Which editing software do you mainly use?',
+        required: true,
+        type: 'select',
+        options: ['Premiere Pro', 'DaVinci Resolve', 'CapCut / Mobile', 'After Effects', 'Other'],
+      },
+      {
+        id: 'q_clip_portfolio',
+        prompt: 'Share links or describe your past Minecraft edits.',
+        placeholder: 'Paste unlisted YouTube/Shorts links or describe your style...',
+        required: true,
+        type: 'textarea',
+      },
+    ],
+  },
+];
+
+export const PROGRAM_PRESETS: Array<{
+  presetId: string;
+  label: string;
+  program: Omit<ApplicationProgram, 'id'> & { slug: string };
+}> = [
+  {
+    presetId: 'smp-whitelist',
+    label: 'SMP Whitelist',
+    program: {
+      slug: 'smp-whitelist',
+      title: 'SMP Whitelist Access',
+      badge: 'Season 1 Open',
+      description: 'Apply to join Tamil Ulagam SMP on Java, Bedrock, or PojavLauncher.',
+      availability: 'open',
+      accentColor: '#047857',
+      ctaLabel: 'Apply for Whitelist',
+      minimumAge: 13,
+      applyInstructions: 'Enter your exact Minecraft IGN and edition so staff can whitelist you quickly.',
+      successMessage: 'Thank you for applying! Save your Application ID to check whitelist approval status.',
+      requirements: DEFAULT_REQUIREMENTS,
+      questions: DEFAULT_QUESTIONS.map((q) => ({ ...q })),
+    },
+  },
+  {
+    presetId: 'yt-moderator',
+    label: 'SMP Staff & Moderator',
+    program: {
+      slug: 'yt-moderator',
+      title: 'SMP Staff & Moderator',
+      badge: 'Staff Team',
+      description: 'Keep in-game survival chat, grief reports, and livestreams friendly and fair.',
+      availability: 'open',
+      accentColor: '#0E7490',
+      ctaLabel: 'Apply for Staff',
+      minimumAge: 15,
+      applyInstructions: 'Share real examples of handling grief reports and keeping community chat calm.',
+      successMessage: 'Thank you for applying to the staff team! Track review updates anytime.',
+      requirements: DEFAULT_REQUIREMENTS,
+      questions: DEFAULT_QUESTIONS.slice(0, 5).map((q) => ({ ...q })),
+    },
+  },
+  {
+    presetId: 'discord-moderator',
+    label: 'Discord Helper',
+    program: {
+      slug: 'discord-moderator',
+      title: 'Discord Community Helper',
+      badge: 'Community Server',
+      description: 'Guide new Java, Bedrock, and Pojav players on Discord and moderate channels.',
+      availability: 'open',
+      accentColor: '#2563EB',
+      ctaLabel: 'Apply for Helper',
+      minimumAge: 15,
+      applyInstructions: 'Include your Discord experience, active hours, and familiarity with crossplay troubleshooting.',
+      successMessage: 'Your Discord Helper application is recorded. Keep your Application ID handy.',
+      requirements: [
+        'Active in Tamil Ulagam Discord for at least 2 months.',
+        'Knows how Bedrock / Pojav players connect with port 19132.',
+        'Calm conflict resolution and helpful written communication.',
+      ],
+      questions: [
+        {
+          id: 'q_disc_handle',
+          prompt: 'What is your Discord username and daily active timezone?',
+          placeholder: 'e.g. username · IST (UTC+5:30)',
+          required: true,
+          type: 'short_text',
+        },
+        {
+          id: 'q_disc_exp',
+          prompt: 'Have you moderated a Discord server before?',
+          required: true,
+          type: 'yes_no',
+        },
+        {
+          id: 'q_disc_conflict',
+          prompt: 'How would you help a mobile player who cannot join the Bedrock server port?',
+          placeholder: 'Step-by-step troubleshooting reply...',
+          required: true,
+          type: 'textarea',
+        },
+      ],
+    },
+  },
+  {
+    presetId: 'smp-builder',
+    label: 'Builder & Event Crew',
+    program: {
+      slug: 'smp-builder',
+      title: 'Builder & Event Crew',
+      badge: 'Creative Team',
+      description: 'Build spawn plazas, temples, arenas, and host weekend SMP events.',
+      availability: 'open',
+      accentColor: '#0F766E',
+      ctaLabel: 'Apply as Builder',
+      minimumAge: 13,
+      applyInstructions: 'Share your favorite building styles and past Minecraft creations.',
+      successMessage: 'Builder application received! Track your status with your Application ID.',
+      requirements: [
+        'Strong sense of scale, palettes, and survival-friendly detailing.',
+        'Enjoys collaborating on shared towns and event arenas.',
+      ],
+      questions: [
+        {
+          id: 'q_build_portfolio',
+          prompt: 'Share links or describe your best Minecraft builds.',
+          placeholder: 'Paste links or describe projects...',
+          required: true,
+          type: 'textarea',
+        },
+      ],
+    },
+  },
+];
+
+export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
+  primaryAccentColor: '#15803D',
+  heroStartColor: '#86EFAC',
+  heroEndColor: '#4ADE80',
+  pageBgColor: '#F0FDF4',
+  surfaceTintColor: '#DCFCE7',
+  inkColor: '#052E16',
+  displayFont: 'Barlow Condensed',
+  showBackgroundGrid: false,
+  containerWidth: '90',
+  cardRadius: 'poster',
+
+  logoUrl: '/assets/aistudio/image_de800389.png',
+  mascotUrl: '/assets/aistudio/image_de800389.png',
+  showMascot: true,
+  heroLayout: 'centered',
+
+  headerCtaLabel: 'JOIN SMP',
+  navHomeLabel: 'Home',
+  navAboutLabel: 'About',
+  navRequirementsLabel: 'Rules',
+  navTrackLabel: 'Track Status',
+
+  heroEyebrow: 'WELCOME TO',
+  heroTitle: 'TAMIL ULAGAM SMP',
+  heroPrimaryCta: 'Explore SMP Hub',
+  heroSecondaryCta: 'View Leaderboard',
+  showDirectorySection: true,
+  showChatDemoSection: true,
+  chatDemoEyebrow: 'Safe & Fair Survival',
+  chatDemoTitle: 'ACTIVE STAFF & ROLLBACK PROTECTION',
+  chatDemoDescription:
+    'See how {CHANNEL} handles grief alerts, new Bedrock/Pojav players, shop disputes, and server performance so every build stays safe.',
+  chatScenarios: DEFAULT_CHAT_SCENARIOS,
+
+  aboutEyebrow: 'Community & Server Vision',
+  aboutTitle: 'ABOUT TAMIL ULAGAM SMP',
+  aboutSubtitle:
+    'A crossplay Tamil Minecraft survival community bringing Java, Bedrock, and PojavLauncher players together to build, trade, and explore without griefing.',
+  aboutPermissionTitle: 'Official Server Security Notice',
+  aboutPermissionBody:
+    '{CHANNEL} SMP never asks for your Minecraft, Microsoft, or Google password. Always verify the official Java and Bedrock server address in our SMP Hub before connecting.',
+  aboutResponsibilities: DEFAULT_RESPONSIBILITIES,
+
+  requirementsEyebrow: 'Server Rules & Joining Guide',
+  requirementsTitle: 'RULES & JOINING GUIDE',
+  requirementsSubtitle:
+    'Read the {CHANNEL} survival fair-play rules, punishment matrix, and follow the 4 quick steps to start playing in Season 1.',
+  processTitle: '4-Step Joining Guide',
+  processSteps: DEFAULT_PROCESS_STEPS,
+
+  applyTitle: 'TAMIL ULAGAM SMP',
+  applySubtitle:
+    'Explore server details, commands, and Season 1 highlights inside the SMP Hub.',
+  trackTitle: 'TAMIL ULAGAM SMP',
+  trackSubtitle:
+    'Explore server details, commands, and Season 1 highlights inside the SMP Hub.',
+
+  footerDescription:
+    'Tamil Ulagam Minecraft SMP — friendly Java, Bedrock & Pojav crossplay survival with protected land claims, player economy, clans, and weekly community events.',
+  footerCopyright: 'Tamil Ulagam SMP Community.',
+  youtubeChannelLink: '',
+  discordInviteLink: '',
+  showLegalLinks: true,
+  allowApplicantDm: true,
+  smpConfig: DEFAULT_SMP_CONFIG,
+  smpWarps: [],
+  smpEvents: [],
+  launchCountdown: DEFAULT_LAUNCH_COUNTDOWN,
+  leaderboardSeasonLabel: 'Season 1 — Reborn',
+  leaderboardEntries: DEFAULT_LEADERBOARD_ENTRIES,
+  teamMembers: DEFAULT_TEAM_MEMBERS,
+};
+
+export const THEME_PRESETS: Array<{
+  id: string;
+  label: string;
+  primaryAccentColor: string;
+  heroStartColor: string;
+  heroEndColor: string;
+  pageBgColor: string;
+  surfaceTintColor: string;
+  inkColor: string;
+}> = [
+  {
+    id: 'light-green',
+    label: 'Light Green',
+    primaryAccentColor: '#15803D',
+    heroStartColor: '#86EFAC',
+    heroEndColor: '#4ADE80',
+    pageBgColor: '#F0FDF4',
+    surfaceTintColor: '#DCFCE7',
+    inkColor: '#052E16',
+  },
+  {
+    id: 'tamil-ulagam-logo',
+    label: 'Logo Emerald & Teal',
+    primaryAccentColor: '#047857',
+    heroStartColor: '#0B5E6B',
+    heroEndColor: '#06252B',
+    pageBgColor: '#F8FCFA',
+    surfaceTintColor: '#ECFDF5',
+    inkColor: '#092329',
+  },
+  {
+    id: 'classic-crimson',
+    label: 'Classic Red & White',
+    primaryAccentColor: '#DC2626',
+    heroStartColor: '#991B1B',
+    heroEndColor: '#440916',
+    pageBgColor: '#FFFFFF',
+    surfaceTintColor: '#FFF5F5',
+    inkColor: '#18181B',
+  },
+  {
+    id: 'tamil-emerald',
+    label: 'Tamil Emerald',
+    primaryAccentColor: '#15803D',
+    heroStartColor: '#14532D',
+    heroEndColor: '#071A12',
+    pageBgColor: '#F6F5F1',
+    surfaceTintColor: '#EDF4F0',
+    inkColor: '#111A16',
+  },
+  {
+    id: 'temple-gold',
+    label: 'Temple Gold',
+    primaryAccentColor: '#B45309',
+    heroStartColor: '#78350F',
+    heroEndColor: '#1C1005',
+    pageBgColor: '#FAF7F0',
+    surfaceTintColor: '#FEF6E7',
+    inkColor: '#1C1917',
+  },
+  {
+    id: 'ocean-monument',
+    label: 'Ocean Prismarine',
+    primaryAccentColor: '#0F766E',
+    heroStartColor: '#115E59',
+    heroEndColor: '#042F2E',
+    pageBgColor: '#F4F8F7',
+    surfaceTintColor: '#ECFDFB',
+    inkColor: '#0F2221',
+  },
+  {
+    id: 'end-obsidian',
+    label: 'Cobalt Realm',
+    primaryAccentColor: '#1D4ED8',
+    heroStartColor: '#1E3A8A',
+    heroEndColor: '#0F172A',
+    pageBgColor: '#F5F7FA',
+    surfaceTintColor: '#EFF6FF',
+    inkColor: '#0F172A',
+  },
+];
+
+export const DEFAULT_DISCORD_CONFIG: Omit<DiscordNotificationConfig, 'updatedAt'> = {
+  id: 'discord',
+  enabled: false,
+  webhookUrl: '',
+  botUsername: 'Tamil Ulagam SMP Bot',
+  avatarUrl: '',
+  mentionRoleId: '',
+  embedColor: '#047857',
+  notifyOnSubmitted: true,
+  notifyOnStatusChange: true,
+  notifyOnAdminInvite: true,
+  dmEnabled: false,
+  dmRecipientUserIds: '',
+  botToken: '',
+  notifyApplicantStatusDm: true,
+  updatedBy: 'system',
+};
+
+export const DEFAULT_ADMIN_INVITE_CONFIG: Omit<AdminInviteConfig, 'updatedAt'> = {
+  id: 'invite_config',
+  invitesEnabled: true,
+  defaultExpiryHours: 72,
+  defaultRoleLabel: 'SMP Staff Reviewer',
+  requireExactEmailMatch: true,
+  customWelcomeNote:
+    'You have been invited to help review Tamil Ulagam SMP whitelist, staff, and builder applications.',
+  updatedBy: 'system',
+};
+
+export const DEFAULT_RECRUITMENT_CONFIG: Omit<RecruitmentConfig, 'updatedAt'> = {
+  id: 'global',
+  channelName: 'Tamil Ulagam',
+  channelTagline: 'Crossplay Java, Bedrock & PojavLauncher survival with land claims, economy, clans, and weekend events.',
+  availability: 'open',
+  availabilityBanner: 'Season 1 Whitelist Open · Java & Bedrock Crossplay',
+  requirements: DEFAULT_REQUIREMENTS,
+  questions: DEFAULT_QUESTIONS,
+  siteCustomization: DEFAULT_SITE_CUSTOMIZATION,
+  programs: DEFAULT_PROGRAMS,
+  updatedBy: 'system',
+};
+
+export function statusToTemplateKey(status: ApplicationStatus): EmailTemplateKey {
+  switch (status) {
+    case 'Submitted':
+      return 'submitted';
+    case 'Under Review':
+      return 'under_review';
+    case 'Shortlisted':
+      return 'shortlisted';
+    case 'Accepted':
+      return 'accepted';
+    case 'Rejected':
+      return 'rejected';
+  }
+}

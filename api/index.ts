@@ -1,0 +1,2540 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { z } from 'zod';
+
+type ApplicationStatus =
+  | 'Submitted'
+  | 'Under Review'
+  | 'Shortlisted'
+  | 'Accepted'
+  | 'Rejected';
+
+type EmailTemplateKey =
+  | 'submitted'
+  | 'under_review'
+  | 'shortlisted'
+  | 'accepted'
+  | 'rejected';
+
+type AdminPermissionKey =
+  | 'reviewApplications'
+  | 'deleteApplications'
+  | 'customizeSite'
+  | 'managePrograms'
+  | 'manageDiscord'
+  | 'manageEmails'
+  | 'manageTeam';
+
+type AdminPermissions = Record<AdminPermissionKey, boolean>;
+
+const BOOTSTRAPPED_ADMIN_EMAIL = 'teamsodacrafttamil@gmail.com';
+
+const ALL_ADMIN_PERMISSIONS: AdminPermissions = {
+  reviewApplications: true,
+  deleteApplications: true,
+  customizeSite: true,
+  managePrograms: true,
+  manageDiscord: true,
+  manageEmails: true,
+  manageTeam: true,
+};
+
+const DEFAULT_REVIEWER_PERMISSIONS: AdminPermissions = {
+  reviewApplications: true,
+  deleteApplications: false,
+  customizeSite: false,
+  managePrograms: false,
+  manageDiscord: false,
+  manageEmails: true,
+  manageTeam: false,
+};
+
+const ADMIN_PERMISSION_META: Array<{
+  key: AdminPermissionKey;
+  label: string;
+}> = [
+  { key: 'reviewApplications', label: 'Review Applications & DM' },
+  { key: 'deleteApplications', label: 'Delete Applications' },
+  { key: 'customizeSite', label: 'Site Customizer' },
+  { key: 'managePrograms', label: 'Programs & Questions' },
+  { key: 'manageDiscord', label: 'Discord Integration' },
+  { key: 'manageEmails', label: 'Email Templates & Logs' },
+  { key: 'manageTeam', label: 'Managing Team & Invites' },
+];
+
+const DEFAULT_DISCORD_CONFIG = {
+  enabled: false,
+  webhookUrl: '',
+  botUsername: 'Tamil Ulagam Bot',
+  avatarUrl: '',
+  mentionRoleId: '',
+  embedColor: '#047857',
+  notifyOnSubmitted: true,
+  notifyOnStatusChange: true,
+  notifyOnAdminInvite: true,
+  dmEnabled: false,
+  dmRecipientUserIds: '',
+  botToken: '',
+  notifyApplicantStatusDm: true,
+};
+
+function resolveAdminPermissions(
+  rawPermissions: Partial<AdminPermissions> | undefined | null,
+  fallbackAll = true
+): AdminPermissions {
+  if (!rawPermissions) {
+    return fallbackAll ? { ...ALL_ADMIN_PERMISSIONS } : { ...DEFAULT_REVIEWER_PERMISSIONS };
+  }
+  return {
+    reviewApplications: Boolean(rawPermissions.reviewApplications),
+    deleteApplications: Boolean(rawPermissions.deleteApplications),
+    customizeSite: Boolean(rawPermissions.customizeSite),
+    managePrograms: Boolean(rawPermissions.managePrograms),
+    manageDiscord: Boolean(rawPermissions.manageDiscord),
+    manageEmails: Boolean(rawPermissions.manageEmails),
+    manageTeam: Boolean(rawPermissions.manageTeam),
+  };
+}
+
+function statusToTemplateKey(status: ApplicationStatus): EmailTemplateKey {
+  switch (status) {
+    case 'Submitted':
+      return 'submitted';
+    case 'Under Review':
+      return 'under_review';
+    case 'Shortlisted':
+      return 'shortlisted';
+    case 'Accepted':
+      return 'accepted';
+    case 'Rejected':
+      return 'rejected';
+  }
+}
+
+const APPLICATION_ID_REGEX = /^YTMOD-[0-9]{4}-[A-Z0-9]{6}$/;
+const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
+const DISCORD_WEBHOOK_URL_REGEX =
+  /^https:\/\/(?:canary\.|ptb\.)?(?:discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/;
+const DATA_IMAGE_URL_REGEX =
+  /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const DISCORD_BOT_TOKEN_MAX_LEN = 200;
+
+function parseSnowflakeIds(raw: string): string[] {
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function normalizeDiscordBotToken(raw: string): string {
+  return raw.trim().replace(/^Bot\s+/i, '').trim();
+}
+
+function isSafeImageOrDataUrl(raw: string, allowEmpty = true): boolean {
+  const val = raw.trim();
+  if (!val) return allowEmpty;
+  if (DATA_IMAGE_URL_REGEX.test(val)) return val.length <= 350_000;
+  if (val.startsWith('/assets/') || val.startsWith('/src/assets/')) return val.length <= 300;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const optionalCustomImageSchema = z
+  .string()
+  .trim()
+  .max(350_000, 'Uploaded image is too large.')
+  .optional()
+  .refine(
+    (v) => !v || isSafeImageOrDataUrl(v, true),
+    'Image must be a valid uploaded image file or https:// URL.'
+  );
+
+const submittedEmailApiSchema = z.object({
+  applicationId: z.string().trim().regex(APPLICATION_ID_REGEX),
+  applicantName: z.string().trim().min(1).max(100),
+  applicantEmail: z.string().trim().email().max(200),
+  youtubeHandle: z.string().trim().min(2).max(80),
+  channelName: z.string().trim().min(1).max(100),
+});
+
+const statusEmailApiSchema = submittedEmailApiSchema.extend({
+  status: z.enum(['Submitted', 'Under Review', 'Shortlisted', 'Accepted', 'Rejected']),
+  publicApplicantNotes: z.string().max(1000).optional(),
+});
+
+const previewEmailApiSchema = z.object({
+  templateKey: z.enum(['submitted', 'under_review', 'shortlisted', 'accepted', 'rejected']),
+  channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+  applicantName: z.string().trim().min(1).max(100).default('Jordan Lee'),
+  applicationId: z.string().trim().default('YTMOD-2026-8K4M2P'),
+  youtubeHandle: z.string().trim().default('@jordanstreams'),
+  publicApplicantNotes: z.string().max(1000).optional(),
+});
+
+const sendTeamInviteDmApiSchema = z.object({
+  inviteId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{24,64}$/, 'Invalid admin invitation ID format.'),
+  recipientUserId: z
+    .string()
+    .trim()
+    .regex(/^\d{15,24}$/, 'Teammate Discord User ID must be a 15–24 digit numeric Snowflake ID.'),
+  channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+});
+
+const discordTestApiSchema = z.object({
+  webhookUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .refine(
+      (v) => !v || DISCORD_WEBHOOK_URL_REGEX.test(v),
+      'Webhook URL must be a valid https://discord.com/api/webhooks/... URL.'
+    ),
+  botUsername: z.string().trim().max(80).optional(),
+  avatarUrl: optionalCustomImageSchema,
+  embedImageUrl: optionalCustomImageSchema,
+  embedThumbnailUrl: optionalCustomImageSchema,
+  mentionRoleId: z.string().trim().max(32).optional(),
+  embedColor: z.string().regex(HEX_COLOR_REGEX).optional(),
+  channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+});
+
+const discordDmTestApiSchema = z.object({
+  botToken: z
+    .string()
+    .trim()
+    .max(DISCORD_BOT_TOKEN_MAX_LEN, 'Discord Bot Token must be 200 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
+      'Discord Bot Token cannot contain spaces or line breaks.'
+    ),
+  dmRecipientUserIds: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .refine(
+      (v) => !v || parseSnowflakeIds(v).every((id) => /^\d{15,24}$/.test(id)),
+      'Discord DM User IDs must be 15–24 digit numeric Snowflake IDs separated by commas.'
+    ),
+  embedImageUrl: optionalCustomImageSchema,
+  embedThumbnailUrl: optionalCustomImageSchema,
+  channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+});
+
+const discordBotInfoApiSchema = z.object({
+  botToken: z
+    .string()
+    .trim()
+    .max(DISCORD_BOT_TOKEN_MAX_LEN, 'Discord Bot Token must be 200 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
+      'Discord Bot Token cannot contain spaces or line breaks.'
+    ),
+});
+
+const discordMediaSyncApiSchema = z.object({
+  avatarUrl: optionalCustomImageSchema,
+  embedImageUrl: optionalCustomImageSchema,
+  embedThumbnailUrl: optionalCustomImageSchema,
+});
+
+const discordNotifyApiSchema = z.object({
+  event: z.enum(['submitted', 'status_change', 'admin_invite', 'direct_message']),
+  channelName: z.string().trim().min(1).max(100),
+  applicationId: z.string().trim().max(40).optional(),
+  programTitle: z.string().trim().max(120).optional(),
+  applicantName: z.string().trim().max(100).optional(),
+  youtubeHandle: z.string().trim().max(80).optional(),
+  status: z.string().trim().max(40).optional(),
+  publicApplicantNotes: z.string().trim().max(1000).optional(),
+  invitedEmail: z.string().trim().max(200).optional(),
+  roleLabel: z.string().trim().max(60).optional(),
+  messagePreview: z.string().trim().max(500).optional(),
+  senderRole: z.enum(['admin', 'applicant']).optional(),
+  discordUserId: z
+    .string()
+    .trim()
+    .max(32)
+    .optional()
+    .refine(
+      (v) => !v || /^\d{15,24}$/.test(v),
+      'Discord User ID must be a 15–24 digit numeric Snowflake ID.'
+    ),
+  embedImageUrl: optionalCustomImageSchema,
+  embedThumbnailUrl: optionalCustomImageSchema,
+});
+
+const sendApplicantStatusDmApiSchema = z.object({
+  applicationId: z.string().trim().regex(APPLICATION_ID_REGEX, 'Invalid Application ID format.'),
+  channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+  programTitle: z.string().trim().max(120).optional(),
+  applicantName: z.string().trim().min(1).max(100),
+  youtubeHandle: z.string().trim().max(80).optional(),
+  status: z.enum(['Submitted', 'Under Review', 'Shortlisted', 'Accepted', 'Rejected']),
+  publicApplicantNotes: z.string().trim().max(1000).optional(),
+  recipientUserId: z
+    .string()
+    .trim()
+    .max(32)
+    .optional()
+    .refine(
+      (v) => !v || /^\d{15,24}$/.test(v),
+      'Applicant Discord User ID must be a 15–24 digit numeric Snowflake ID.'
+    ),
+  discordHandle: z.string().trim().max(64).optional(),
+  embedImageUrl: optionalCustomImageSchema,
+  embedThumbnailUrl: optionalCustomImageSchema,
+});
+
+function getFirstZodError(result: { error: { issues: Array<{ message: string }> } }): string {
+  return result.error.issues[0]?.message || 'Validation failed.';
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const TEMPLATE_COPY: Record<
+  EmailTemplateKey,
+  {
+    statusLabel: string;
+    badgeBg: string;
+    badgeText: string;
+    headline: string;
+    subjectPrefix: string;
+    bodyParagraphs: string[];
+    footerNote: string;
+  }
+> = {
+  submitted: {
+    statusLabel: 'SUBMITTED',
+    badgeBg: '#FFFFFF',
+    badgeText: '#065F46',
+    headline: 'WE RECEIVED YOUR MODERATOR APPLICATION',
+    subjectPrefix: 'Application Received',
+    bodyParagraphs: [
+      'Thank you for stepping forward to help keep our YouTube livestreams welcoming, organized, and spam-free.',
+      'Your application is safely recorded in our review queue. Save your unique Application ID below so you can track live progress at any time.',
+    ],
+    footerNote:
+      'Need to review progress? Enter your Application ID and email address on the Track Status page.',
+  },
+  under_review: {
+    statusLabel: 'UNDER REVIEW',
+    badgeBg: '#D1FAE5',
+    badgeText: '#065F46',
+    headline: 'YOUR APPLICATION IS NOW UNDER REVIEW',
+    subjectPrefix: 'Application Under Review',
+    bodyParagraphs: [
+      'Good news: our channel review team has opened your YouTube Moderator application and is evaluating your responses and livestream chat experience.',
+      'We carefully review every applicant individually to make sure new moderators fit the community tone and livestream schedule.',
+    ],
+    footerNote: 'Check the live status tracker at any time for updates from the channel owner.',
+  },
+  shortlisted: {
+    statusLabel: 'SHORTLISTED',
+    badgeBg: '#FFFFFF',
+    badgeText: '#047857',
+    headline: 'YOU HAVE BEEN SHORTLISTED FOR FINAL SELECTION',
+    subjectPrefix: 'You Are Shortlisted',
+    bodyParagraphs: [
+      'Congratulations! Your application stood out during our initial review and has advanced to our shortlisted cohort.',
+      'The channel owner is completing final schedule alignment and YouTube livestream shift coverage checks before making final selections.',
+    ],
+    footerNote: 'Keep an eye on your status tracker for the final decision.',
+  },
+  accepted: {
+    statusLabel: 'ACCEPTED',
+    badgeBg: '#FFFFFF',
+    badgeText: '#18181B',
+    headline: 'WELCOME TO THE YOUTUBE MODERATION CREW',
+    subjectPrefix: 'Application Accepted',
+    bodyParagraphs: [
+      'Congratulations! Your YouTube Moderator application has been accepted by the channel owner.',
+      'Important YouTube Permission Notice: Acceptance on this recruitment portal does not automatically assign YouTube moderator permissions. Our channel owner will grant your official Managing or Standard Moderator role separately inside YouTube Studio using your submitted YouTube channel URL.',
+    ],
+    footerNote:
+      'Never share your Google password or account login with anyone. Official moderator wrench badges are assigned strictly through YouTube Studio.',
+  },
+  rejected: {
+    statusLabel: 'NOT SELECTED',
+    badgeBg: '#18181B',
+    badgeText: '#FFFFFF',
+    headline: 'UPDATE ON YOUR YOUTUBE MODERATOR APPLICATION',
+    subjectPrefix: 'Application Decision',
+    bodyParagraphs: [
+      'Thank you sincerely for taking the time to apply to moderate our YouTube livestreams and for supporting the community.',
+      'After careful consideration, we are unable to move forward with your application during this cohort. Spots are limited to match current stream volume, and you remain welcome to reapply when future openings launch.',
+    ],
+    footerNote: 'We deeply appreciate your positive presence in livestream chat.',
+  },
+};
+
+function renderServerEmailTemplate(input: {
+  templateKey: EmailTemplateKey;
+  channelName: string;
+  applicantName: string;
+  applicationId: string;
+  youtubeHandle: string;
+  publicApplicantNotes?: string;
+  trackingUrl?: string;
+}) {
+  const cfg = TEMPLATE_COPY[input.templateKey];
+  const safeChannel = escapeHtml(input.channelName || 'Tamil Ulagam');
+  const safeName = escapeHtml(input.applicantName || 'Applicant');
+  const safeAppId = escapeHtml(input.applicationId || 'YTMOD-2026-000000');
+  const safeHandle = escapeHtml(input.youtubeHandle || '@player');
+  const cleanNotes = (input.publicApplicantNotes || '').trim();
+  const safeNotes = cleanNotes ? escapeHtml(cleanNotes).replace(/\n/g, '<br />') : '';
+  const trackUrl = input.trackingUrl || 'https://youtube.com';
+
+  const subject = `[${input.channelName || 'Tamil Ulagam'}] ${cfg.subjectPrefix} — ${
+    input.applicationId || 'YTMOD-2026-000000'
+  }`;
+  const preheader = `${cfg.statusLabel}: Update for YouTube Moderator application ${input.applicationId}`;
+
+  const paragraphsHtml = cfg.bodyParagraphs
+    .map(
+      (p) =>
+        `<p style="margin:0 0 14px 0;font-family:'DM Sans',Arial,sans-serif;font-size:15px;line-height:1.6;color:#18181B;">${escapeHtml(
+          p
+        )}</p>`
+    )
+    .join('');
+
+  const notesBlockHtml = safeNotes
+    ? `<div style="margin:18px 0 0 0;padding:16px 18px;background-color:#FFFFFF;border:2px solid #092329;border-radius:14px;">
+        <div style="font-family:'DM Sans',Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#047857;margin-bottom:6px;">
+          Note from the Channel Owner
+        </div>
+        <div style="font-family:'DM Sans',Arial,sans-serif;font-size:14px;line-height:1.55;color:#092329;">
+          ${safeNotes}
+        </div>
+      </div>`
+    : '';
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>${escapeHtml(subject)}</title>
+</head>
+<body style="margin:0;padding:24px 12px;background-color:#ECFDF5;">
+  <span style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(preheader)}</span>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;width:100%;background-color:#FFFFFF;border-radius:24px;overflow:hidden;border:3px solid #092329;">
+          <tr>
+            <td style="padding:28px 32px 22px 32px;background-color:#0B5E6B;border-bottom:2px solid #092329;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td style="font-family:'Barlow Condensed',Arial,sans-serif;font-size:22px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:#FFFFFF;">
+                    ${safeChannel} · YOUTUBE MODERATORS
+                  </td>
+                  <td align="right">
+                    <span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:${cfg.badgeBg};color:${cfg.badgeText};font-family:'DM Sans',Arial,sans-serif;font-size:11px;font-weight:800;letter-spacing:0.06em;">
+                      ${cfg.statusLabel}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+              <h1 style="margin:18px 0 0 0;font-family:'Barlow Condensed',Arial,sans-serif;font-size:34px;line-height:1.05;font-weight:800;letter-spacing:0.02em;text-transform:uppercase;color:#FFFFFF;">
+                ${escapeHtml(cfg.headline)}
+              </h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px;background-color:#FFFFFF;">
+              <div style="background-color:#ECFDF5;border-radius:18px;padding:24px;border:2px solid #092329;">
+                <p style="margin:0 0 14px 0;font-family:'DM Sans',Arial,sans-serif;font-size:16px;font-weight:700;color:#092329;">
+                  Hi ${safeName},
+                </p>
+                ${paragraphsHtml}
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:18px 0 0 0;background-color:#FFFFFF;border-radius:14px;border:2px solid #092329;">
+                  <tr>
+                    <td style="padding:14px 18px;">
+                      <div style="font-family:'DM Sans',Arial,sans-serif;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#047857;">
+                        Application Reference
+                      </div>
+                      <div style="margin-top:4px;font-family:'JetBrains Mono',Consolas,monospace;font-size:17px;font-weight:700;color:#092329;">
+                        ${safeAppId}
+                      </div>
+                      <div style="margin-top:6px;font-family:'DM Sans',Arial,sans-serif;font-size:13px;color:#092329;">
+                        YouTube Handle: <strong>${safeHandle}</strong> · Status: <strong>${cfg.statusLabel}</strong>
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+                ${notesBlockHtml}
+                <div style="margin-top:22px;text-align:center;">
+                  <a href="${escapeHtml(trackUrl)}" style="display:inline-block;padding:12px 26px;background-color:#047857;color:#FFFFFF;font-family:'DM Sans',Arial,sans-serif;font-size:14px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;text-decoration:none;border-radius:12px;border:2px solid #092329;">
+                    Check Application Status
+                  </a>
+                </div>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px;background-color:#ECFDF5;border-top:2px solid #092329;">
+              <p style="margin:0;font-family:'DM Sans',Arial,sans-serif;font-size:12px;line-height:1.5;color:#092329;">
+                ${escapeHtml(cfg.footerNote)}
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  const text = [
+    `${input.channelName} — YouTube Moderator Recruitment`,
+    `Status: ${cfg.statusLabel}`,
+    `Hi ${input.applicantName},`,
+    ...cfg.bodyParagraphs,
+    `Application ID: ${input.applicationId}`,
+    `YouTube Handle: ${input.youtubeHandle}`,
+    cleanNotes ? `Note from Channel Owner: ${cleanNotes}` : '',
+    `Check Status: ${trackUrl}`,
+    cfg.footerNote,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  return {
+    templateKey: input.templateKey,
+    subject,
+    preheader,
+    html,
+    text,
+  };
+}
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  apiKey: string;
+  firestoreDatabaseId?: string;
+}
+
+interface DiscordRelayConfig {
+  enabled: boolean;
+  webhookUrl: string;
+  botUsername: string;
+  avatarUrl: string;
+  mentionRoleId: string;
+  embedColor: string;
+  notifyOnSubmitted: boolean;
+  notifyOnStatusChange: boolean;
+  notifyOnAdminInvite: boolean;
+  dmEnabled: boolean;
+  dmRecipientUserIds: string;
+  botToken: string;
+  notifyApplicantStatusDm: boolean;
+}
+
+interface CachedDiscordMedia {
+  avatarUrl: string;
+  embedImageUrl: string;
+  embedThumbnailUrl: string;
+}
+
+interface DecodedDataImage {
+  buffer: Buffer;
+  mimeType: string;
+  extension: string;
+}
+
+function decodeDataImageUrl(raw: string | undefined): DecodedDataImage | null {
+  const val = (raw || '').trim();
+  if (!val || !DATA_IMAGE_URL_REGEX.test(val)) return null;
+  const match = val.match(/^data:(image\/(png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const subtype = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
+  const base64Data = match[3];
+  return {
+    buffer: Buffer.from(base64Data, 'base64'),
+    mimeType,
+    extension: subtype,
+  };
+}
+
+const DEFAULT_FIREBASE_CONFIG: FirebaseAppletConfig = {
+  projectId: process.env.FIREBASE_PROJECT_ID || '',
+  apiKey: process.env.FIREBASE_API_KEY || '',
+  firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID || '',
+};
+
+function loadFirebaseConfig(): FirebaseAppletConfig {
+  const candidates: string[] = [path.resolve(process.cwd(), 'firebase-applet-config.json')];
+  try {
+    const __filename = fileURLToPath(import.meta.url);
+    const __dirname = path.dirname(__filename);
+    candidates.push(path.resolve(__dirname, '../firebase-applet-config.json'));
+    candidates.push(path.resolve(__dirname, '../../firebase-applet-config.json'));
+  } catch {
+    // ignore if import.meta.url is unavailable
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf-8')) as Partial<FirebaseAppletConfig>;
+        return {
+          projectId: parsed.projectId || DEFAULT_FIREBASE_CONFIG.projectId,
+          apiKey: parsed.apiKey || DEFAULT_FIREBASE_CONFIG.apiKey,
+          firestoreDatabaseId:
+            parsed.firestoreDatabaseId || DEFAULT_FIREBASE_CONFIG.firestoreDatabaseId,
+        };
+      }
+    } catch {
+      // continue to fallback
+    }
+  }
+
+  return { ...DEFAULT_FIREBASE_CONFIG };
+}
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const hits = new Map<string, number[]>();
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const clientIp = Array.isArray(forwarded)
+      ? forwarded[0]
+      : typeof forwarded === 'string'
+      ? forwarded.split(',')[0]?.trim()
+      : req.ip;
+    const key = clientIp || 'unknown';
+    const now = Date.now();
+    const windowStart = now - windowMs;
+    const recent = (hits.get(key) || []).filter((ts) => ts > windowStart);
+    if (recent.length >= maxRequests) {
+      res.status(429).json({
+        error: 'Too many requests. Please wait a few minutes before retrying.',
+      });
+      return;
+    }
+    recent.push(now);
+    hits.set(key, recent);
+    if (hits.size > 1000) {
+      for (const [k, list] of hits.entries()) {
+        if (list.every((ts) => ts <= windowStart)) hits.delete(k);
+      }
+    }
+    next();
+  };
+}
+
+function resolveAppOrigin(req: express.Request): string {
+  const configured = (process.env.APP_URL || '').replace(/\/+$/, '');
+  if (configured) return configured;
+  const vercelUrl = (process.env.VERCEL_URL || '').replace(/\/+$/, '');
+  if (vercelUrl) return `https://${vercelUrl}`;
+  const host = req.headers.host;
+  if (host) {
+    const protoHeader = req.headers['x-forwarded-proto'];
+    const proto = typeof protoHeader === 'string' ? protoHeader.split(',')[0].trim() : 'https';
+    return `${proto}://${host}`;
+  }
+  return 'https://youtube.com';
+}
+
+function resolveTrackingUrl(req: express.Request): string {
+  return `${resolveAppOrigin(req)}/track`;
+}
+
+function hexToDiscordColor(hex: string | undefined): number {
+  const cleaned = (hex || '#047857').replace('#', '');
+  const parsed = parseInt(cleaned, 16);
+  return Number.isFinite(parsed) ? parsed : 0x047857;
+}
+
+function parseFirestoreField(field: Record<string, unknown> | undefined): unknown {
+  if (!field) return undefined;
+  if ('stringValue' in field) return String(field.stringValue);
+  if ('booleanValue' in field) return Boolean(field.booleanValue);
+  if ('integerValue' in field) return Number(field.integerValue);
+  if ('doubleValue' in field) return Number(field.doubleValue);
+  if ('timestampValue' in field) return String(field.timestampValue);
+  return undefined;
+}
+
+function parseFirestorePermissions(
+  field: Record<string, unknown> | undefined
+): Partial<AdminPermissions> | null {
+  if (!field || !('mapValue' in field)) return null;
+  const mapVal = field.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined;
+  const fields = mapVal?.fields;
+  if (!fields || typeof fields !== 'object') return null;
+  const out: Partial<AdminPermissions> = {};
+  for (const meta of ADMIN_PERMISSION_META) {
+    if (meta.key in fields) {
+      out[meta.key] = Boolean(parseFirestoreField(fields[meta.key]));
+    }
+  }
+  return out;
+}
+
+interface VerifiedAdminCaller {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  idToken: string;
+  permissions: AdminPermissions;
+}
+
+export function createApiApp(): express.Express {
+  const firebaseConfig = loadFirebaseConfig();
+
+  let cachedDiscordRelay: DiscordRelayConfig | null = null;
+  const cachedDiscordMedia: CachedDiscordMedia = {
+    avatarUrl: '',
+    embedImageUrl: '',
+    embedThumbnailUrl: '',
+  };
+
+  async function verifyBearerToken(
+    req: express.Request
+  ): Promise<{ uid: string; email: string; emailVerified: boolean; idToken: string } | null> {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) return null;
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+          firebaseConfig.apiKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as {
+        users?: Array<{
+          localId?: string;
+          email?: string;
+          emailVerified?: boolean;
+        }>;
+      };
+      const user = data.users?.[0];
+      if (!user || !user.localId) return null;
+      return {
+        uid: user.localId,
+        email: user.email || '',
+        emailVerified: Boolean(user.emailVerified),
+        idToken,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function verifyAdminWithPermission(
+    req: express.Request,
+    requiredAnyPermissions?: AdminPermissionKey[]
+  ): Promise<
+    | { ok: true; caller: VerifiedAdminCaller }
+    | { ok: false; status: 401 | 403; error: string }
+  > {
+    const caller = await verifyBearerToken(req);
+    if (!caller || !caller.emailVerified) {
+      return { ok: false, status: 401, error: 'Verified administrator authentication required.' };
+    }
+    if (caller.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+      return {
+        ok: true,
+        caller: {
+          ...caller,
+          permissions: { ...ALL_ADMIN_PERMISSIONS },
+        },
+      };
+    }
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(caller.uid)}`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${caller.idToken}` },
+      });
+      if (!resp.ok) {
+        return { ok: false, status: 401, error: 'Verified administrator authentication required.' };
+      }
+      const docJson = (await resp.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const rawPerms = parseFirestorePermissions(docJson.fields?.permissions);
+      const permissions = resolveAdminPermissions(rawPerms, true);
+      if (
+        requiredAnyPermissions &&
+        requiredAnyPermissions.length > 0 &&
+        !requiredAnyPermissions.some((perm) => permissions[perm])
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'Your managing team role does not have permission for this action.',
+        };
+      }
+      return {
+        ok: true,
+        caller: {
+          ...caller,
+          permissions,
+        },
+      };
+    } catch {
+      return { ok: false, status: 401, error: 'Verified administrator authentication required.' };
+    }
+  }
+
+  async function readAdminInviteAsAdmin(
+    idToken: string,
+    inviteId: string
+  ): Promise<{
+    id: string;
+    invitedEmail: string;
+    roleLabel: string;
+    welcomeNote: string;
+    status: string;
+    expiresAtIso: string;
+    permissions: Partial<AdminPermissions> | null;
+  } | null> {
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/admin_invites/${encodeURIComponent(inviteId)}`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) return null;
+      const docJson = (await resp.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const f = docJson.fields;
+      if (!f) return null;
+      return {
+        id: String(parseFirestoreField(f.id) || inviteId),
+        invitedEmail: String(parseFirestoreField(f.invitedEmail) || ''),
+        roleLabel: String(parseFirestoreField(f.roleLabel) || 'Moderator Reviewer'),
+        welcomeNote: String(parseFirestoreField(f.welcomeNote) || ''),
+        status: String(parseFirestoreField(f.status) || ''),
+        expiresAtIso: String(parseFirestoreField(f.expiresAt) || ''),
+        permissions: parseFirestorePermissions(f.permissions),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function readDiscordConfigAsAdmin(idToken: string): Promise<DiscordRelayConfig | null> {
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/admin_integrations/discord`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) return null;
+      const docJson = (await resp.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const f = docJson.fields;
+      if (!f) return null;
+      const resolved: DiscordRelayConfig = {
+        enabled: Boolean(parseFirestoreField(f.enabled) ?? DEFAULT_DISCORD_CONFIG.enabled),
+        webhookUrl: String(parseFirestoreField(f.webhookUrl) || ''),
+        botUsername: String(
+          parseFirestoreField(f.botUsername) || DEFAULT_DISCORD_CONFIG.botUsername
+        ),
+        avatarUrl: String(parseFirestoreField(f.avatarUrl) || ''),
+        mentionRoleId: String(parseFirestoreField(f.mentionRoleId) || ''),
+        embedColor: String(parseFirestoreField(f.embedColor) || DEFAULT_DISCORD_CONFIG.embedColor),
+        notifyOnSubmitted: Boolean(
+          parseFirestoreField(f.notifyOnSubmitted) ?? DEFAULT_DISCORD_CONFIG.notifyOnSubmitted
+        ),
+        notifyOnStatusChange: Boolean(
+          parseFirestoreField(f.notifyOnStatusChange) ??
+            DEFAULT_DISCORD_CONFIG.notifyOnStatusChange
+        ),
+        notifyOnAdminInvite: Boolean(
+          parseFirestoreField(f.notifyOnAdminInvite) ?? DEFAULT_DISCORD_CONFIG.notifyOnAdminInvite
+        ),
+        dmEnabled: Boolean(parseFirestoreField(f.dmEnabled) ?? DEFAULT_DISCORD_CONFIG.dmEnabled),
+        dmRecipientUserIds: String(parseFirestoreField(f.dmRecipientUserIds) || ''),
+        botToken: normalizeDiscordBotToken(String(parseFirestoreField(f.botToken) || '')),
+        notifyApplicantStatusDm: Boolean(
+          parseFirestoreField(f.notifyApplicantStatusDm) ??
+            DEFAULT_DISCORD_CONFIG.notifyApplicantStatusDm
+        ),
+      };
+      cachedDiscordRelay = resolved;
+      return resolved;
+    } catch {
+      return null;
+    }
+  }
+
+  async function readApplicationAsAdmin(
+    idToken: string,
+    applicationId: string
+  ): Promise<{
+    id: string;
+    fullName: string;
+    youtubeHandle: string;
+    programTitle: string;
+    status: string;
+    publicApplicantNotes: string;
+    discordHandle: string;
+    discordUserId: string;
+  } | null> {
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/applications/${encodeURIComponent(
+        applicationId
+      )}`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) return null;
+      const docJson = (await resp.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const f = docJson.fields;
+      if (!f) return null;
+      return {
+        id: String(parseFirestoreField(f.id) || applicationId),
+        fullName: String(parseFirestoreField(f.fullName) || ''),
+        youtubeHandle: String(parseFirestoreField(f.youtubeHandle) || ''),
+        programTitle: String(parseFirestoreField(f.programTitle) || 'Moderator'),
+        status: String(parseFirestoreField(f.status) || 'Submitted'),
+        publicApplicantNotes: String(parseFirestoreField(f.publicApplicantNotes) || ''),
+        discordHandle: String(parseFirestoreField(f.discordHandle) || ''),
+        discordUserId: String(parseFirestoreField(f.discordUserId) || ''),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function resolveApplicantDiscordUserId(params: {
+    botToken: string;
+    recipientUserId?: string;
+    discordHandle?: string;
+  }): Promise<{
+    userId: string | null;
+    resolvedFromHandle: boolean;
+    guildName?: string;
+    error?: string;
+  }> {
+    const explicitId = (params.recipientUserId || '').trim();
+    if (/^\d{15,24}$/.test(explicitId)) {
+      return { userId: explicitId, resolvedFromHandle: false };
+    }
+
+    const rawHandle = (params.discordHandle || '').trim();
+    const cleanedHandle = rawHandle.replace(/^@/, '').trim();
+    if (/^\d{15,24}$/.test(cleanedHandle)) {
+      return { userId: cleanedHandle, resolvedFromHandle: true };
+    }
+
+    if (!cleanedHandle) {
+      return {
+        userId: null,
+        resolvedFromHandle: false,
+        error:
+          'No Discord User ID or Discord Username is saved on this application. Enter the applicant’s 15–24 digit Discord User ID first.',
+      };
+    }
+
+    const [baseName, discriminator] = cleanedHandle.split('#');
+    const searchName = (baseName || cleanedHandle).trim().toLowerCase();
+    if (!searchName || !params.botToken) {
+      return {
+        userId: null,
+        resolvedFromHandle: false,
+        error: 'Unable to look up Discord username without an active Discord Bot Token.',
+      };
+    }
+
+    try {
+      const guildsResp = await fetch('https://discord.com/api/v10/users/@me/guilds?limit=20', {
+        headers: { Authorization: `Bot ${params.botToken}` },
+      });
+      if (!guildsResp.ok) {
+        return {
+          userId: null,
+          resolvedFromHandle: false,
+          error: `Could not auto-resolve "@${cleanedHandle}" (enter the applicant's 15–24 digit Discord User ID directly).`,
+        };
+      }
+      const guilds = (await guildsResp.json()) as Array<{ id: string; name: string }>;
+      if (!Array.isArray(guilds) || guilds.length === 0) {
+        return {
+          userId: null,
+          resolvedFromHandle: false,
+          error: `Bot is not in any Discord servers yet to match "@${cleanedHandle}". Invite the bot to your server or enter the applicant's numeric Discord User ID.`,
+        };
+      }
+
+      for (const guild of guilds.slice(0, 12)) {
+        const searchUrl = `https://discord.com/api/v10/guilds/${encodeURIComponent(
+          guild.id
+        )}/members/search?query=${encodeURIComponent(baseName || cleanedHandle)}&limit=10`;
+        const searchResp = await fetch(searchUrl, {
+          headers: { Authorization: `Bot ${params.botToken}` },
+        });
+        if (!searchResp.ok) continue;
+        const members = (await searchResp.json()) as Array<{
+          nick?: string | null;
+          user?: {
+            id: string;
+            username: string;
+            global_name?: string | null;
+            discriminator?: string;
+          };
+        }>;
+        if (!Array.isArray(members)) continue;
+
+        const match = members.find((m) => {
+          const u = m.user;
+          if (!u) return false;
+          const uname = (u.username || '').toLowerCase();
+          const gname = (u.global_name || '').toLowerCase();
+          const nick = (m.nick || '').toLowerCase();
+          if (discriminator && u.discriminator) {
+            return uname === searchName && u.discriminator === discriminator;
+          }
+          return uname === searchName || gname === searchName || nick === searchName;
+        });
+
+        if (match?.user?.id) {
+          return {
+            userId: match.user.id,
+            resolvedFromHandle: true,
+            guildName: guild.name,
+          };
+        }
+      }
+    } catch {
+      // ignore search errors and show guidance below
+    }
+
+    return {
+      userId: null,
+      resolvedFromHandle: false,
+      error: `Could not find "${rawHandle}" in any server the bot shares. Ask the applicant to join your Discord server or enter their 15–24 digit Discord User ID.`,
+    };
+  }
+
+  function buildApplicantStatusEmbedDetails(params: {
+    channelName: string;
+    applicationId: string;
+    programTitle?: string;
+    applicantName: string;
+    youtubeHandle?: string;
+    status: ApplicationStatus;
+    publicApplicantNotes?: string;
+    trackingUrl: string;
+    defaultColor?: string;
+  }) {
+    const statusVisuals: Record<
+      ApplicationStatus,
+      { emoji: string; color: string; summary: string }
+    > = {
+      Submitted: {
+        emoji: '🆕',
+        color: params.defaultColor || '#047857',
+        summary: `We have received your application for **${params.programTitle || 'Moderator'}** on **${params.channelName}**.`,
+      },
+      'Under Review': {
+        emoji: '🔎',
+        color: '#0284C7',
+        summary: `Good news **${params.applicantName}** — our team is actively reviewing your **${params.programTitle || 'Moderator'}** application for **${params.channelName}**.`,
+      },
+      Shortlisted: {
+        emoji: '⭐',
+        color: '#4F46E5',
+        summary: `Congratulations **${params.applicantName}**! You have been **Shortlisted** for **${params.programTitle || 'Moderator'}** at **${params.channelName}**.`,
+      },
+      Accepted: {
+        emoji: '🎉',
+        color: '#16A34A',
+        summary: `Welcome to the team, **${params.applicantName}**! Your **${params.programTitle || 'Moderator'}** application for **${params.channelName}** has been **Accepted**.`,
+      },
+      Rejected: {
+        emoji: '📩',
+        color: '#E11D48',
+        summary: `Thank you for applying to **${params.channelName}**, **${params.applicantName}**. After reviewing your **${params.programTitle || 'Moderator'}** application, we are unable to move forward at this time.`,
+      },
+    };
+
+    const visual = statusVisuals[params.status];
+    const cleanNote = (params.publicApplicantNotes || '').trim().slice(0, 800);
+    const fields: Array<{ name: string; value: string; inline?: boolean }> = [
+      { name: 'Application ID', value: `\`${params.applicationId}\``, inline: true },
+      { name: 'Role Track', value: params.programTitle || 'Moderator', inline: true },
+      { name: 'Status', value: `${visual.emoji} **${params.status}**`, inline: true },
+    ];
+    if (params.youtubeHandle) {
+      fields.push({ name: 'YouTube Handle', value: params.youtubeHandle, inline: true });
+    }
+    if (cleanNote) {
+      fields.push({ name: 'Note from Channel Team', value: cleanNote, inline: false });
+    }
+    fields.push({
+      name: 'Track Live Progress & Portal DM',
+      value: `${params.trackingUrl}?id=${encodeURIComponent(params.applicationId)}`,
+      inline: false,
+    });
+
+    return {
+      title: `${visual.emoji} Application Status: ${params.status} — ${params.channelName}`,
+      description: visual.summary,
+      embedColor: visual.color,
+      fields,
+      footerText: `${params.channelName} · Applicant Status Update`,
+    };
+  }
+
+  function buildEmbedPayloadWithAttachments(params: {
+    title: string;
+    description: string;
+    embedColor?: string;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>;
+    footerText: string;
+    embedImageUrl?: string;
+    embedThumbnailUrl?: string;
+  }): {
+    embed: Record<string, unknown>;
+    files: Array<{ fieldName: string; fileName: string; blob: Blob }>;
+  } {
+    const embed: Record<string, unknown> = {
+      title: params.title.slice(0, 256),
+      description: params.description.slice(0, 2000),
+      color: hexToDiscordColor(params.embedColor),
+      fields: (params.fields || []).slice(0, 10),
+      footer: { text: params.footerText.slice(0, 200) },
+      timestamp: new Date().toISOString(),
+    };
+
+    const files: Array<{ fieldName: string; fileName: string; blob: Blob }> = [];
+
+    const rawBanner = (params.embedImageUrl ?? cachedDiscordMedia.embedImageUrl ?? '').trim();
+    if (rawBanner) {
+      const decodedBanner = decodeDataImageUrl(rawBanner);
+      if (decodedBanner) {
+        const fileName = `embed-banner.${decodedBanner.extension}`;
+        embed.image = { url: `attachment://${fileName}` };
+        files.push({
+          fieldName: `files[${files.length}]`,
+          fileName,
+          blob: new Blob([new Uint8Array(decodedBanner.buffer)], { type: decodedBanner.mimeType }),
+        });
+      } else if (/^https?:\/\//i.test(rawBanner)) {
+        embed.image = { url: rawBanner };
+      }
+    }
+
+    const rawThumb = (
+      params.embedThumbnailUrl ??
+      cachedDiscordMedia.embedThumbnailUrl ??
+      ''
+    ).trim();
+    if (rawThumb) {
+      const decodedThumb = decodeDataImageUrl(rawThumb);
+      if (decodedThumb) {
+        const fileName = `embed-thumb.${decodedThumb.extension}`;
+        embed.thumbnail = { url: `attachment://${fileName}` };
+        files.push({
+          fieldName: `files[${files.length}]`,
+          fileName,
+          blob: new Blob([new Uint8Array(decodedThumb.buffer)], { type: decodedThumb.mimeType }),
+        });
+      } else if (/^https?:\/\//i.test(rawThumb)) {
+        embed.thumbnail = { url: rawThumb };
+      }
+    }
+
+    return { embed, files };
+  }
+
+  async function dispatchDiscordWebhook(params: {
+    webhookUrl: string;
+    botUsername?: string;
+    avatarUrl?: string;
+    embedImageUrl?: string;
+    embedThumbnailUrl?: string;
+    appOrigin?: string;
+    mentionRoleId?: string;
+    embedColor?: string;
+    title: string;
+    description: string;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>;
+    footerText: string;
+  }): Promise<{ ok: boolean; status?: number; error?: string }> {
+    const cleanUrl = params.webhookUrl.trim();
+    if (!DISCORD_WEBHOOK_URL_REGEX.test(cleanUrl)) {
+      return { ok: false, error: 'Invalid Discord Webhook URL format.' };
+    }
+
+    const candidateAvatar = (params.avatarUrl || cachedDiscordMedia.avatarUrl || '').trim();
+    let avatarValid: string | undefined;
+    if (/^https:\/\//i.test(candidateAvatar)) {
+      avatarValid = candidateAvatar;
+    } else if (decodeDataImageUrl(candidateAvatar)) {
+      cachedDiscordMedia.avatarUrl = candidateAvatar;
+      if (params.appOrigin && /^https:\/\//i.test(params.appOrigin)) {
+        avatarValid = `${params.appOrigin}/api/media/discord-avatar`;
+      }
+    }
+
+    const { embed, files } = buildEmbedPayloadWithAttachments({
+      title: params.title,
+      description: params.description,
+      embedColor: params.embedColor,
+      fields: params.fields,
+      footerText: params.footerText,
+      embedImageUrl: params.embedImageUrl,
+      embedThumbnailUrl: params.embedThumbnailUrl,
+    });
+
+    const payload: Record<string, unknown> = {
+      username: (params.botUsername || DEFAULT_DISCORD_CONFIG.botUsername).slice(0, 80),
+      ...(avatarValid ? { avatar_url: avatarValid } : {}),
+      ...(params.mentionRoleId && /^\d{15,24}$/.test(params.mentionRoleId)
+        ? {
+            content: `<@&${params.mentionRoleId}>`,
+            allowed_mentions: { roles: [params.mentionRoleId] },
+          }
+        : {}),
+      embeds: [embed],
+    };
+
+    try {
+      let resp: Response;
+      if (files.length > 0) {
+        const formData = new FormData();
+        formData.append('payload_json', JSON.stringify(payload));
+        for (const f of files) {
+          formData.append(f.fieldName, f.blob, f.fileName);
+        }
+        resp = await fetch(cleanUrl, {
+          method: 'POST',
+          body: formData,
+        });
+      } else {
+        resp = await fetch(cleanUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
+
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '');
+        return {
+          ok: false,
+          status: resp.status,
+          error: `Discord returned HTTP ${resp.status}${text ? `: ${text.slice(0, 140)}` : ''}`,
+        };
+      }
+      return { ok: true, status: resp.status };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error calling Discord webhook.',
+      };
+    }
+  }
+
+  async function dispatchDiscordDmBatch(params: {
+    botToken?: string;
+    recipientUserIds: string;
+    embedColor?: string;
+    embedImageUrl?: string;
+    embedThumbnailUrl?: string;
+    title: string;
+    description: string;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>;
+    footerText: string;
+  }): Promise<{ ok: boolean; sentCount: number; error?: string }> {
+    const botToken = normalizeDiscordBotToken(
+      params.botToken || cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
+    );
+    if (!botToken) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error:
+          'DISCORD_BOT_TOKEN is not configured. Enter your Bot Token in the Admin Panel Discord tab or set it on the server.',
+      };
+    }
+
+    const ids = parseSnowflakeIds(params.recipientUserIds)
+      .filter((id) => /^\d{15,24}$/.test(id))
+      .slice(0, 10);
+    if (ids.length === 0) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error: 'No valid Discord User Snowflake IDs specified for DM delivery.',
+      };
+    }
+
+    const { embed, files } = buildEmbedPayloadWithAttachments({
+      title: params.title,
+      description: params.description,
+      embedColor: params.embedColor,
+      fields: params.fields,
+      footerText: params.footerText,
+      embedImageUrl: params.embedImageUrl,
+      embedThumbnailUrl: params.embedThumbnailUrl,
+    });
+
+    let sentCount = 0;
+    let lastError = '';
+
+    for (const userId of ids) {
+      try {
+        const chResp = await fetch('https://discord.com/api/v10/users/@me/channels', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bot ${botToken}`,
+          },
+          body: JSON.stringify({ recipient_id: userId }),
+        });
+        if (!chResp.ok) {
+          const text = await chResp.text().catch(() => '');
+          lastError = `Discord DM channel open failed (HTTP ${chResp.status})${
+            text ? `: ${text.slice(0, 120)}` : ''
+          }`;
+          continue;
+        }
+        const channelJson = (await chResp.json()) as { id?: string };
+        if (!channelJson.id) {
+          lastError = 'Discord did not return a DM channel ID.';
+          continue;
+        }
+
+        const msgUrl = `https://discord.com/api/v10/channels/${encodeURIComponent(
+          channelJson.id
+        )}/messages`;
+
+        let msgResp: Response;
+        if (files.length > 0) {
+          const formData = new FormData();
+          formData.append('payload_json', JSON.stringify({ embeds: [embed] }));
+          for (const f of files) {
+            formData.append(f.fieldName, f.blob, f.fileName);
+          }
+          msgResp = await fetch(msgUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bot ${botToken}`,
+            },
+            body: formData,
+          });
+        } else {
+          msgResp = await fetch(msgUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bot ${botToken}`,
+            },
+            body: JSON.stringify({ embeds: [embed] }),
+          });
+        }
+
+        if (!msgResp.ok) {
+          const text = await msgResp.text().catch(() => '');
+          lastError = `Discord DM send failed (HTTP ${msgResp.status})${
+            text ? `: ${text.slice(0, 120)}` : ''
+          }`;
+          continue;
+        }
+        sentCount += 1;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Network error calling Discord DM API.';
+      }
+    }
+
+    return sentCount > 0
+      ? { ok: true, sentCount }
+      : { ok: false, sentCount: 0, error: lastError || 'Unable to deliver Discord DM.' };
+  }
+
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
+  app.use(express.json({ limit: '4mb' }));
+
+  const generalApiLimiter = createRateLimiter(120, 60_000);
+  const publicEmailLimiter = createRateLimiter(10, 15 * 60_000);
+  app.use('/api/', generalApiLimiter);
+
+  const serverStartedAt = Date.now();
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      runtime: process.env.VERCEL ? 'vercel' : 'node',
+      uptimeSeconds: Math.floor((Date.now() - serverStartedAt) / 1000),
+    });
+  });
+
+  app.get('/api/media/discord-avatar', (_req, res) => {
+    const decoded = decodeDataImageUrl(cachedDiscordMedia.avatarUrl);
+    if (!decoded) {
+      res.status(404).json({ error: 'No custom uploaded bot avatar cached.' });
+      return;
+    }
+    res.setHeader('Content-Type', decoded.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(decoded.buffer);
+  });
+
+  app.post('/api/emails/submitted', publicEmailLimiter, (req, res) => {
+    const parsed = submittedEmailApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    const rendered = renderServerEmailTemplate({
+      templateKey: 'submitted',
+      channelName: parsed.data.channelName,
+      applicantName: parsed.data.applicantName,
+      applicationId: parsed.data.applicationId,
+      youtubeHandle: parsed.data.youtubeHandle,
+      trackingUrl: resolveTrackingUrl(req),
+    });
+
+    res.json({
+      ok: true,
+      templateKey: 'submitted',
+      subject: rendered.subject,
+      deliveryStatus: 'preview_only',
+      provider: 'portal_notification',
+      errorMessage: '',
+    });
+  });
+
+  app.post('/api/emails/status-update', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['reviewApplications', 'manageEmails']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const parsed = statusEmailApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    const templateKey = statusToTemplateKey(parsed.data.status as ApplicationStatus);
+    const rendered = renderServerEmailTemplate({
+      templateKey,
+      channelName: parsed.data.channelName,
+      applicantName: parsed.data.applicantName,
+      applicationId: parsed.data.applicationId,
+      youtubeHandle: parsed.data.youtubeHandle,
+      publicApplicantNotes: parsed.data.publicApplicantNotes,
+      trackingUrl: resolveTrackingUrl(req),
+    });
+
+    res.json({
+      ok: true,
+      templateKey,
+      subject: rendered.subject,
+      deliveryStatus: 'preview_only',
+      provider: 'portal_notification',
+      errorMessage: '',
+      htmlPreview: rendered.html,
+    });
+  });
+
+  app.post('/api/emails/preview', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageEmails']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const parsed = previewEmailApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    const rendered = renderServerEmailTemplate({
+      templateKey: parsed.data.templateKey,
+      channelName: parsed.data.channelName,
+      applicantName: parsed.data.applicantName,
+      applicationId: parsed.data.applicationId,
+      youtubeHandle: parsed.data.youtubeHandle,
+      publicApplicantNotes: parsed.data.publicApplicantNotes,
+      trackingUrl: resolveTrackingUrl(req),
+    });
+
+    res.json(rendered);
+  });
+
+  app.get('/api/discord/status', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'manageDiscord',
+      'manageTeam',
+      'reviewApplications',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+    const adminConfig = admin.permissions.manageDiscord
+      ? await readDiscordConfigAsAdmin(admin.idToken)
+      : null;
+    const envConfigured = Boolean(
+      process.env.DISCORD_WEBHOOK_URL &&
+        DISCORD_WEBHOOK_URL_REGEX.test(process.env.DISCORD_WEBHOOK_URL.trim())
+    );
+    const dmBotEnvConfigured = Boolean(
+      normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '')
+    );
+    const firestoreWebhookConfigured = Boolean(
+      adminConfig?.webhookUrl && DISCORD_WEBHOOK_URL_REGEX.test(adminConfig.webhookUrl.trim())
+    );
+    const firestoreBotTokenConfigured = Boolean(adminConfig?.botToken?.trim());
+    const dmBotConfigured = Boolean(
+      firestoreBotTokenConfigured || cachedDiscordRelay?.botToken?.trim() || dmBotEnvConfigured
+    );
+    res.json({
+      ok: true,
+      envConfigured,
+      dmBotEnvConfigured,
+      firestoreWebhookConfigured,
+      firestoreBotTokenConfigured,
+      dmBotConfigured,
+      relayWarm: Boolean(cachedDiscordRelay?.enabled && cachedDiscordRelay?.webhookUrl),
+      dmRelayWarm: Boolean(
+        cachedDiscordRelay?.dmEnabled &&
+          parseSnowflakeIds(cachedDiscordRelay?.dmRecipientUserIds || '').length > 0 &&
+          dmBotConfigured
+      ),
+      firestoreEnabled: Boolean(adminConfig?.enabled ?? cachedDiscordRelay?.enabled),
+    });
+  });
+
+  app.post('/api/discord/media-sync', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const parsed = discordMediaSyncApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    if (parsed.data.avatarUrl !== undefined) {
+      cachedDiscordMedia.avatarUrl = parsed.data.avatarUrl;
+    }
+    if (parsed.data.embedImageUrl !== undefined) {
+      cachedDiscordMedia.embedImageUrl = parsed.data.embedImageUrl;
+    }
+    if (parsed.data.embedThumbnailUrl !== undefined) {
+      cachedDiscordMedia.embedThumbnailUrl = parsed.data.embedThumbnailUrl;
+    }
+
+    res.json({ ok: true });
+  });
+
+  app.post('/api/discord/bot-info', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord', 'manageTeam']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordBotInfoApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    const inputToken = normalizeDiscordBotToken(parsed.data.botToken || '');
+    const storedConfig =
+      !inputToken && admin.permissions.manageDiscord
+        ? await readDiscordConfigAsAdmin(admin.idToken)
+        : null;
+    const savedToken = normalizeDiscordBotToken(
+      storedConfig?.botToken || cachedDiscordRelay?.botToken || ''
+    );
+    const envToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+
+    const targetToken = inputToken || savedToken || envToken;
+    const tokenSource: 'input' | 'saved_admin' | 'server_env' = inputToken
+      ? 'input'
+      : savedToken
+      ? 'saved_admin'
+      : 'server_env';
+
+    if (!targetToken) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a Discord Bot Token to sync bot information.',
+      });
+      return;
+    }
+
+    try {
+      const meResp = await fetch('https://discord.com/api/v10/users/@me', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bot ${targetToken}`,
+        },
+      });
+
+      if (!meResp.ok) {
+        res.status(meResp.status === 401 ? 400 : 502).json({
+          ok: false,
+          error:
+            meResp.status === 401
+              ? 'Invalid Discord Bot Token (401 Unauthorized). Check the token in Discord Developer Portal → Bot.'
+              : `Discord API returned HTTP ${meResp.status} while verifying bot token.`,
+        });
+        return;
+      }
+
+      const meJson = (await meResp.json()) as {
+        id?: string;
+        username?: string;
+        global_name?: string | null;
+        discriminator?: string;
+        avatar?: string | null;
+        bot?: boolean;
+        verified?: boolean;
+      };
+
+      const botId = String(meJson.id || '');
+      const username = String(meJson.username || 'DiscordBot');
+      const displayName = String(meJson.global_name || meJson.username || 'DiscordBot');
+      const discriminator = String(meJson.discriminator || '0');
+      const tag =
+        discriminator && discriminator !== '0' ? `${username}#${discriminator}` : username;
+      const avatarHash = meJson.avatar ? String(meJson.avatar) : '';
+      const avatarUrl =
+        botId && avatarHash
+          ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(botId)}/${encodeURIComponent(
+              avatarHash
+            )}.png?size=256`
+          : 'https://cdn.discordapp.com/embed/avatars/0.png';
+
+      let guilds: Array<{ id: string; name: string; iconUrl: string }> = [];
+      try {
+        const guildsResp = await fetch('https://discord.com/api/v10/users/@me/guilds?limit=25', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bot ${targetToken}`,
+          },
+        });
+        if (guildsResp.ok) {
+          const guildsJson = (await guildsResp.json()) as Array<{
+            id?: string;
+            name?: string;
+            icon?: string | null;
+          }>;
+          if (Array.isArray(guildsJson)) {
+            guilds = guildsJson.slice(0, 25).map((g) => {
+              const gId = String(g.id || '');
+              const gIcon = g.icon ? String(g.icon) : '';
+              return {
+                id: gId,
+                name: String(g.name || 'Discord Server'),
+                iconUrl:
+                  gId && gIcon
+                    ? `https://cdn.discordapp.com/icons/${encodeURIComponent(
+                        gId
+                      )}/${encodeURIComponent(gIcon)}.png?size=64`
+                    : '',
+              };
+            });
+          }
+        }
+      } catch {
+        // Non-fatal if guilds endpoint fails
+      }
+
+      res.json({
+        ok: true,
+        botProfile: {
+          id: botId,
+          username,
+          displayName,
+          tag,
+          avatarUrl,
+          verified: Boolean(meJson.verified),
+          guildCount: guilds.length,
+          guilds,
+          tokenSource,
+        },
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Network error connecting to Discord API to sync bot info.',
+      });
+    }
+  });
+
+  app.post('/api/discord/test', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordTestApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    if (parsed.data.avatarUrl !== undefined) {
+      cachedDiscordMedia.avatarUrl = parsed.data.avatarUrl;
+    }
+    if (parsed.data.embedImageUrl !== undefined) {
+      cachedDiscordMedia.embedImageUrl = parsed.data.embedImageUrl;
+    }
+    if (parsed.data.embedThumbnailUrl !== undefined) {
+      cachedDiscordMedia.embedThumbnailUrl = parsed.data.embedThumbnailUrl;
+    }
+
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const targetWebhook =
+      parsed.data.webhookUrl?.trim() ||
+      storedConfig?.webhookUrl ||
+      process.env.DISCORD_WEBHOOK_URL?.trim() ||
+      '';
+
+    if (!targetWebhook) {
+      res.status(400).json({
+        error: 'Enter a valid Discord Webhook URL before sending a test alert.',
+      });
+      return;
+    }
+
+    const result = await dispatchDiscordWebhook({
+      webhookUrl: targetWebhook,
+      botUsername: parsed.data.botUsername || storedConfig?.botUsername,
+      avatarUrl: parsed.data.avatarUrl || storedConfig?.avatarUrl,
+      embedImageUrl: parsed.data.embedImageUrl,
+      embedThumbnailUrl: parsed.data.embedThumbnailUrl,
+      appOrigin: resolveAppOrigin(req),
+      mentionRoleId: parsed.data.mentionRoleId ?? storedConfig?.mentionRoleId,
+      embedColor: parsed.data.embedColor || storedConfig?.embedColor,
+      title: `✅ Discord Webhook Connected — ${parsed.data.channelName}`,
+      description: `Test alert triggered from the ${parsed.data.channelName} Owner Admin Panel.`,
+      fields: [
+        { name: 'Triggered By', value: admin.email || admin.uid, inline: true },
+        { name: 'Admin Panel', value: `${resolveAppOrigin(req)}/admin`, inline: true },
+      ],
+      footerText: `${parsed.data.channelName} Recruitment Notifications`,
+    });
+
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.error });
+      return;
+    }
+
+    res.json({ ok: true, message: 'Test notification delivered to Discord!' });
+  });
+
+  app.post('/api/discord/dm-test', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordDmTestApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    if (parsed.data.embedImageUrl !== undefined) {
+      cachedDiscordMedia.embedImageUrl = parsed.data.embedImageUrl;
+    }
+    if (parsed.data.embedThumbnailUrl !== undefined) {
+      cachedDiscordMedia.embedThumbnailUrl = parsed.data.embedThumbnailUrl;
+    }
+
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const recipientIds =
+      parsed.data.dmRecipientUserIds?.trim() || storedConfig?.dmRecipientUserIds || '';
+    const targetBotToken = normalizeDiscordBotToken(
+      parsed.data.botToken || storedConfig?.botToken || process.env.DISCORD_BOT_TOKEN || ''
+    );
+
+    if (parseSnowflakeIds(recipientIds).length === 0) {
+      res.status(400).json({
+        error: 'Enter at least one 15–24 digit Discord User ID before testing DM delivery.',
+      });
+      return;
+    }
+
+    const result = await dispatchDiscordDmBatch({
+      botToken: targetBotToken,
+      recipientUserIds: recipientIds,
+      embedColor: storedConfig?.embedColor,
+      embedImageUrl: parsed.data.embedImageUrl,
+      embedThumbnailUrl: parsed.data.embedThumbnailUrl,
+      title: `📩 Discord DM Relay Connected — ${parsed.data.channelName}`,
+      description: `Direct Message alerts are active for ${parsed.data.channelName} recruitment updates.`,
+      fields: [
+        { name: 'Triggered By', value: admin.email || admin.uid, inline: true },
+        { name: 'Admin Panel', value: `${resolveAppOrigin(req)}/admin`, inline: true },
+      ],
+      footerText: `${parsed.data.channelName} · Discord DM Test`,
+    });
+
+    if (!result.ok) {
+      res.status(result.error?.includes('DISCORD_BOT_TOKEN') ? 400 : 502).json({
+        ok: false,
+        error: result.error,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      message: `Test Discord DM delivered to ${result.sentCount} user(s)!`,
+    });
+  });
+
+  app.post('/api/discord/send-team-invite-dm', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageTeam']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = sendTeamInviteDmApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    const { inviteId, recipientUserId, channelName } = parsed.data;
+    const invite = await readAdminInviteAsAdmin(admin.idToken, inviteId);
+    if (!invite) {
+      res.status(404).json({ ok: false, error: 'Invitation record not found.' });
+      return;
+    }
+    if (invite.status !== 'pending') {
+      res.status(400).json({
+        ok: false,
+        error: `Cannot send DM because this invite is already ${invite.status}.`,
+      });
+      return;
+    }
+    const expiresMs = invite.expiresAtIso ? Date.parse(invite.expiresAtIso) : 0;
+    if (expiresMs && expiresMs <= Date.now()) {
+      res.status(400).json({ ok: false, error: 'Cannot send DM because this invite has expired.' });
+      return;
+    }
+
+    const storedConfig = admin.permissions.manageDiscord
+      ? await readDiscordConfigAsAdmin(admin.idToken)
+      : null;
+    const targetBotToken = normalizeDiscordBotToken(
+      storedConfig?.botToken ||
+        cachedDiscordRelay?.botToken ||
+        process.env.DISCORD_BOT_TOKEN ||
+        ''
+    );
+
+    if (!targetBotToken) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Discord Bot Token is not configured yet. Set DISCORD_BOT_TOKEN in the Discord Notifications tab first.',
+      });
+      return;
+    }
+
+    const inviteUrl = `${resolveAppOrigin(req)}/admin?invite=${encodeURIComponent(inviteId)}`;
+    const resolvedPerms = resolveAdminPermissions(invite.permissions, true);
+    const grantedLabels = ADMIN_PERMISSION_META.filter((meta) => resolvedPerms[meta.key]).map(
+      (meta) => meta.label
+    );
+    const expiryDisplay = expiresMs
+      ? new Date(expiresMs).toUTCString()
+      : 'See Admin Portal';
+
+    const dmResult = await dispatchDiscordDmBatch({
+      botToken: targetBotToken,
+      recipientUserIds: recipientUserId,
+      embedColor: storedConfig?.embedColor || cachedDiscordRelay?.embedColor,
+      title: `🛡️ Managing Team Invite — ${channelName}`,
+      description: [
+        `You have been invited by **${admin.email || admin.uid}** to join the **${channelName}** Admin Team as **${invite.roleLabel}**.`,
+        invite.welcomeNote ? `\n> ${invite.welcomeNote}` : '',
+        `\nSign in with Google using **${invite.invitedEmail}** and open your private one-time link below:\n${inviteUrl}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      fields: [
+        { name: 'Assigned Role', value: invite.roleLabel, inline: true },
+        { name: 'Sign-In Google Email', value: invite.invitedEmail, inline: true },
+        {
+          name: `Granted Permissions (${grantedLabels.length}/7)`,
+          value: grantedLabels.join(' · ') || 'Standard Access',
+          inline: false,
+        },
+        { name: 'Expires', value: expiryDisplay, inline: false },
+      ],
+      footerText: `${channelName} · Private One-Time Team Invite`,
+    });
+
+    if (!dmResult.ok) {
+      res.status(502).json({
+        ok: false,
+        error:
+          dmResult.error ||
+          'Discord rejected the DM. Make sure the bot shares a server with that user and their DMs are open.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      message: `Team invitation sent directly via Discord DM to User ID ${recipientUserId}.`,
+    });
+  });
+
+  app.post('/api/discord/send-applicant-status-dm', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['reviewApplications']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = sendApplicantStatusDmApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+    const data = parsed.data;
+
+    const storedConfig = admin.permissions.manageDiscord
+      ? await readDiscordConfigAsAdmin(admin.idToken)
+      : null;
+    const activeRelay = storedConfig || cachedDiscordRelay;
+    const targetBotToken = normalizeDiscordBotToken(
+      storedConfig?.botToken || cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
+    );
+
+    if (!targetBotToken) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'Discord Bot Token is not configured yet. Enter DISCORD_BOT_TOKEN in the Discord Notifications tab first.',
+      });
+      return;
+    }
+
+    const appRecord = await readApplicationAsAdmin(admin.idToken, data.applicationId);
+    const effectiveRecipientId = (data.recipientUserId || appRecord?.discordUserId || '').trim();
+    const effectiveHandle = (data.discordHandle || appRecord?.discordHandle || '').trim();
+
+    const resolvedRecipient = await resolveApplicantDiscordUserId({
+      botToken: targetBotToken,
+      recipientUserId: effectiveRecipientId,
+      discordHandle: effectiveHandle,
+    });
+
+    if (!resolvedRecipient.userId) {
+      res.status(400).json({
+        ok: false,
+        error: resolvedRecipient.error || 'Applicant Discord User ID is required to send a DM.',
+      });
+      return;
+    }
+
+    const embedDetails = buildApplicantStatusEmbedDetails({
+      channelName: data.channelName,
+      applicationId: data.applicationId,
+      programTitle: data.programTitle || appRecord?.programTitle,
+      applicantName: data.applicantName || appRecord?.fullName || 'Applicant',
+      youtubeHandle: data.youtubeHandle || appRecord?.youtubeHandle,
+      status: data.status as ApplicationStatus,
+      publicApplicantNotes:
+        data.publicApplicantNotes !== undefined
+          ? data.publicApplicantNotes
+          : appRecord?.publicApplicantNotes,
+      trackingUrl: resolveTrackingUrl(req),
+      defaultColor: activeRelay?.embedColor,
+    });
+
+    const dmResult = await dispatchDiscordDmBatch({
+      botToken: targetBotToken,
+      recipientUserIds: resolvedRecipient.userId,
+      embedColor: embedDetails.embedColor,
+      embedImageUrl: data.embedImageUrl,
+      embedThumbnailUrl: data.embedThumbnailUrl,
+      title: embedDetails.title,
+      description: embedDetails.description,
+      fields: embedDetails.fields,
+      footerText: embedDetails.footerText,
+    });
+
+    if (!dmResult.ok) {
+      res.status(502).json({
+        ok: false,
+        error:
+          dmResult.error ||
+          'Discord rejected the DM. Make sure the bot shares a server with the applicant and their server DMs are enabled.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      recipientUserId: resolvedRecipient.userId,
+      resolvedFromHandle: resolvedRecipient.resolvedFromHandle,
+      guildName: resolvedRecipient.guildName,
+      message: resolvedRecipient.resolvedFromHandle
+        ? `Application status (${data.status}) sent via Discord DM to ${effectiveHandle || resolvedRecipient.userId} (User ID ${resolvedRecipient.userId}).`
+        : `Application status (${data.status}) sent via Discord DM to User ID ${resolvedRecipient.userId}.`,
+    });
+  });
+
+  app.post('/api/discord/notify', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageTeam', 'reviewApplications']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordNotifyApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    const data = parsed.data;
+    if (data.event === 'admin_invite' && !admin.permissions.manageTeam) {
+      res.status(403).json({ error: 'Managing Team permission required.' });
+      return;
+    }
+    if (data.event === 'status_change' && !admin.permissions.reviewApplications) {
+      res.status(403).json({ error: 'Application review permission required.' });
+      return;
+    }
+
+    const storedConfig = admin.permissions.manageDiscord
+      ? await readDiscordConfigAsAdmin(admin.idToken)
+      : null;
+    const activeRelay = storedConfig || cachedDiscordRelay;
+    const webhookUrl =
+      (activeRelay?.enabled ? activeRelay.webhookUrl : '') ||
+      process.env.DISCORD_WEBHOOK_URL?.trim() ||
+      '';
+    const resolvedBotToken = normalizeDiscordBotToken(
+      activeRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
+    );
+    const canSendDm = Boolean(
+      activeRelay?.dmEnabled && activeRelay?.dmRecipientUserIds && resolvedBotToken
+    );
+
+    if (!webhookUrl && !canSendDm) {
+      res.json({ ok: true, skipped: true, reason: 'Discord notifications disabled or unconfigured.' });
+      return;
+    }
+
+    if (data.event === 'status_change' && activeRelay && !activeRelay.notifyOnStatusChange) {
+      res.json({ ok: true, skipped: true, reason: 'Status-change alerts disabled.' });
+      return;
+    }
+    if (data.event === 'admin_invite' && activeRelay && !activeRelay.notifyOnAdminInvite) {
+      res.json({ ok: true, skipped: true, reason: 'Admin-invite alerts disabled.' });
+      return;
+    }
+
+    const title =
+      data.event === 'admin_invite'
+        ? `🛡️ New Admin Invite Created — ${data.channelName}`
+        : `📋 Application Status Updated: ${data.status || 'Updated'}`;
+    const description =
+      data.event === 'admin_invite'
+        ? `A team invite was generated for **${data.invitedEmail || 'team member'}** (${
+            data.roleLabel || 'Reviewer'
+          }).`
+        : `**${data.applicantName || 'Applicant'}** (${data.youtubeHandle || ''}) moved to **${
+            data.status || 'Updated'
+          }**.`;
+
+    const fields =
+      data.event === 'admin_invite'
+        ? [
+            { name: 'Invited Email', value: data.invitedEmail || '—', inline: true },
+            { name: 'Role', value: data.roleLabel || 'Moderator Reviewer', inline: true },
+            { name: 'Created By', value: admin.email || admin.uid, inline: false },
+          ]
+        : [
+            { name: 'Application ID', value: data.applicationId || '—', inline: true },
+            { name: 'Program', value: data.programTitle || 'Moderator', inline: true },
+            { name: 'New Status', value: data.status || '—', inline: true },
+            ...(data.publicApplicantNotes
+              ? [
+                  {
+                    name: 'Public Note',
+                    value: data.publicApplicantNotes.slice(0, 300),
+                    inline: false,
+                  },
+                ]
+              : []),
+          ];
+
+    const webhookResult = webhookUrl
+      ? await dispatchDiscordWebhook({
+          webhookUrl,
+          botUsername: activeRelay?.botUsername,
+          avatarUrl: activeRelay?.avatarUrl,
+          embedImageUrl: data.embedImageUrl,
+          embedThumbnailUrl: data.embedThumbnailUrl,
+          appOrigin: resolveAppOrigin(req),
+          mentionRoleId: activeRelay?.mentionRoleId,
+          embedColor: activeRelay?.embedColor,
+          title,
+          description,
+          fields,
+          footerText: `${data.channelName} · Review Alert`,
+        })
+      : null;
+
+    const dmResult =
+      canSendDm && activeRelay?.dmRecipientUserIds
+        ? await dispatchDiscordDmBatch({
+            botToken: resolvedBotToken,
+            recipientUserIds: activeRelay.dmRecipientUserIds,
+            embedColor: activeRelay.embedColor,
+            embedImageUrl: data.embedImageUrl,
+            embedThumbnailUrl: data.embedThumbnailUrl,
+            title,
+            description,
+            fields,
+            footerText: `${data.channelName} · Review Alert DM`,
+          })
+        : null;
+
+    res.json({
+      ok: Boolean(webhookResult?.ok || dmResult?.ok),
+      error: webhookResult?.error || dmResult?.error,
+    });
+  });
+
+  app.post('/api/discord/submitted', publicEmailLimiter, async (req, res) => {
+    const caller = await verifyBearerToken(req);
+    if (!caller || !caller.emailVerified) {
+      res.status(401).json({ error: 'Verified applicant sign-in required.' });
+      return;
+    }
+
+    const parsed = discordNotifyApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success || parsed.data.event !== 'submitted') {
+      res.status(400).json({ error: 'Invalid submission notification payload.' });
+      return;
+    }
+
+    const data = parsed.data;
+    const envWebhook = process.env.DISCORD_WEBHOOK_URL?.trim() || '';
+    const activeRelay =
+      cachedDiscordRelay?.enabled && cachedDiscordRelay.notifyOnSubmitted
+        ? cachedDiscordRelay
+        : null;
+    const resolvedBotToken = normalizeDiscordBotToken(
+      cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
+    );
+    const canSendDm = Boolean(
+      cachedDiscordRelay?.dmEnabled &&
+        cachedDiscordRelay?.notifyOnSubmitted &&
+        cachedDiscordRelay?.dmRecipientUserIds &&
+        resolvedBotToken
+    );
+    const applicantDiscordId = (data.discordUserId || '').trim();
+    const canSendApplicantSubmitDm = Boolean(
+      /^\d{15,24}$/.test(applicantDiscordId) &&
+        resolvedBotToken &&
+        cachedDiscordRelay?.notifyApplicantStatusDm !== false
+    );
+
+    const webhookUrl = activeRelay?.webhookUrl || envWebhook;
+    if (!webhookUrl && !canSendDm && !canSendApplicantSubmitDm) {
+      res.json({ ok: true, skipped: true, reason: 'Discord webhook/DM not active on server.' });
+      return;
+    }
+
+    const title = `🆕 New ${data.programTitle || 'Moderator'} Application`;
+    const description = `**${data.applicantName || 'Applicant'}** (${
+      data.youtubeHandle || ''
+    }) just submitted an application to **${data.channelName}**.`;
+    const fields = [
+      { name: 'Application ID', value: data.applicationId || '—', inline: true },
+      { name: 'Role Track', value: data.programTitle || 'Moderator', inline: true },
+      { name: 'Review Queue', value: `${resolveAppOrigin(req)}/admin`, inline: false },
+    ];
+
+    const webhookResult = webhookUrl
+      ? await dispatchDiscordWebhook({
+          webhookUrl,
+          botUsername: activeRelay?.botUsername,
+          avatarUrl: activeRelay?.avatarUrl,
+          appOrigin: resolveAppOrigin(req),
+          mentionRoleId: activeRelay?.mentionRoleId,
+          embedColor: activeRelay?.embedColor,
+          title,
+          description,
+          fields,
+          footerText: `${data.channelName} · New Application`,
+        })
+      : null;
+
+    const dmResult =
+      canSendDm && cachedDiscordRelay?.dmRecipientUserIds
+        ? await dispatchDiscordDmBatch({
+            botToken: resolvedBotToken,
+            recipientUserIds: cachedDiscordRelay.dmRecipientUserIds,
+            embedColor: cachedDiscordRelay.embedColor,
+            title,
+            description,
+            fields,
+            footerText: `${data.channelName} · New Application DM`,
+          })
+        : null;
+
+    let applicantDmResult: { ok: boolean; sentCount: number; error?: string } | null = null;
+    if (canSendApplicantSubmitDm && data.applicationId) {
+      const embedDetails = buildApplicantStatusEmbedDetails({
+        channelName: data.channelName,
+        applicationId: data.applicationId,
+        programTitle: data.programTitle,
+        applicantName: data.applicantName || 'Applicant',
+        youtubeHandle: data.youtubeHandle,
+        status: 'Submitted',
+        trackingUrl: resolveTrackingUrl(req),
+        defaultColor: cachedDiscordRelay?.embedColor,
+      });
+      applicantDmResult = await dispatchDiscordDmBatch({
+        botToken: resolvedBotToken,
+        recipientUserIds: applicantDiscordId,
+        embedColor: embedDetails.embedColor,
+        title: embedDetails.title,
+        description: embedDetails.description,
+        fields: embedDetails.fields,
+        footerText: embedDetails.footerText,
+      });
+    }
+
+    res.json({
+      ok: Boolean(webhookResult?.ok || dmResult?.ok || applicantDmResult?.ok),
+      applicantDmSent: Boolean(applicantDmResult?.ok),
+      error: webhookResult?.error || dmResult?.error || applicantDmResult?.error,
+    });
+  });
+
+  app.post('/api/discord/dm-alert', publicEmailLimiter, async (req, res) => {
+    const caller = await verifyBearerToken(req);
+    if (!caller || !caller.emailVerified) {
+      res.status(401).json({ error: 'Verified authentication required.' });
+      return;
+    }
+
+    const parsed = discordNotifyApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success || parsed.data.event !== 'direct_message' || !parsed.data.applicationId) {
+      res.status(400).json({ error: 'Invalid direct message alert payload.' });
+      return;
+    }
+
+    const appId = parsed.data.applicationId;
+    let authorized = caller.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    if (!authorized) {
+      try {
+        const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+        const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          firebaseConfig.projectId
+        )}/databases/${encodeURIComponent(dbId)}/documents/applications/${encodeURIComponent(appId)}`;
+        const checkResp = await fetch(url, {
+          headers: { Authorization: `Bearer ${caller.idToken}` },
+        });
+        authorized = checkResp.ok;
+      } catch {
+        authorized = false;
+      }
+    }
+    if (!authorized) {
+      res.status(403).json({ error: 'Not authorized for this application DM thread.' });
+      return;
+    }
+
+    const envWebhook = process.env.DISCORD_WEBHOOK_URL?.trim() || '';
+    const webhookUrl =
+      (cachedDiscordRelay?.enabled ? cachedDiscordRelay.webhookUrl : '') || envWebhook;
+    const resolvedBotToken = normalizeDiscordBotToken(
+      cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
+    );
+    const canSendDm = Boolean(
+      cachedDiscordRelay?.dmEnabled && cachedDiscordRelay?.dmRecipientUserIds && resolvedBotToken
+    );
+
+    if (!webhookUrl && !canSendDm) {
+      res.json({ ok: true, skipped: true, reason: 'Discord alerts inactive.' });
+      return;
+    }
+
+    const data = parsed.data;
+    const title = `💬 New Portal DM — ${appId}`;
+    const description = `**${data.applicantName || caller.email}** sent a direct message on **${
+      data.channelName
+    }**.`;
+    const fields = [
+      { name: 'Application ID', value: appId, inline: true },
+      ...(data.messagePreview
+        ? [{ name: 'Message Preview', value: data.messagePreview.slice(0, 300), inline: false }]
+        : []),
+      { name: 'Reply in Admin', value: `${resolveAppOrigin(req)}/admin`, inline: false },
+    ];
+
+    const webhookResult = webhookUrl
+      ? await dispatchDiscordWebhook({
+          webhookUrl,
+          botUsername: cachedDiscordRelay?.botUsername,
+          avatarUrl: cachedDiscordRelay?.avatarUrl,
+          appOrigin: resolveAppOrigin(req),
+          mentionRoleId: cachedDiscordRelay?.mentionRoleId,
+          embedColor: cachedDiscordRelay?.embedColor,
+          title,
+          description,
+          fields,
+          footerText: `${data.channelName} · Applicant DM`,
+        })
+      : null;
+
+    const dmResult =
+      canSendDm && cachedDiscordRelay?.dmRecipientUserIds
+        ? await dispatchDiscordDmBatch({
+            botToken: resolvedBotToken,
+            recipientUserIds: cachedDiscordRelay.dmRecipientUserIds,
+            embedColor: cachedDiscordRelay.embedColor,
+            title,
+            description,
+            fields,
+            footerText: `${data.channelName} · Applicant DM Alert`,
+          })
+        : null;
+
+    res.json({
+      ok: Boolean(webhookResult?.ok || dmResult?.ok),
+      error: webhookResult?.error || dmResult?.error,
+    });
+  });
+
+  const smpStatusCache = new Map<
+    string,
+    { expiresAt: number; payload: Record<string, unknown> }
+  >();
+
+  function isDisallowedStatusHost(rawHost: string): boolean {
+    const clean = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (!clean || clean.length > 120) return true;
+    const hostOnly = clean.split(':')[0] || '';
+    if (
+      hostOnly === 'localhost' ||
+      hostOnly.endsWith('.local') ||
+      hostOnly.endsWith('.internal') ||
+      hostOnly.endsWith('.localhost')
+    ) {
+      return true;
+    }
+    if (hostOnly === '::1' || hostOnly.startsWith('fe80:') || hostOnly.startsWith('fc') || hostOnly.startsWith('fd')) {
+      return true;
+    }
+    const ipv4Match = hostOnly.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+      const a = Number(ipv4Match[1]);
+      const b = Number(ipv4Match[2]);
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 100 && b >= 64 && b <= 127)
+      ) {
+        return true;
+      }
+    }
+    if (!/^[a-z0-9.-]+(?::\d{1,5})?$/.test(clean)) return true;
+    if (!clean.includes('.')) return true;
+    return false;
+  }
+
+  app.get('/api/smp/status', createRateLimiter(30, 60_000), async (req, res) => {
+    const rawAddress = String(req.query.address || '').trim();
+    const rawEdition = String(req.query.edition || 'java').trim().toLowerCase();
+    const edition = rawEdition === 'bedrock' ? 'bedrock' : 'java';
+
+    if (!rawAddress || isDisallowedStatusHost(rawAddress)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a valid public Minecraft server hostname or IP address (for example, play.tamilulagam.in).',
+      });
+      return;
+    }
+
+    const cacheKey = `${edition}:${rawAddress.toLowerCase()}`;
+    const cached = smpStatusCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const endpoint =
+      edition === 'bedrock'
+        ? `https://api.mcsrvstat.us/bedrock/3/${encodeURIComponent(rawAddress)}`
+        : `https://api.mcsrvstat.us/3/${encodeURIComponent(rawAddress)}`;
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      const upstream = await fetch(endpoint, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'TamilUlagamSMP-Portal/1.0' },
+      });
+      clearTimeout(timeout);
+
+      if (!upstream.ok) {
+        res.status(502).json({
+          ok: false,
+          error: 'The Minecraft status lookup service did not respond. Please try again shortly.',
+        });
+        return;
+      }
+
+      const data = (await upstream.json()) as {
+        online?: boolean;
+        hostname?: string;
+        ip?: string;
+        port?: number;
+        version?: string;
+        software?: string;
+        players?: { online?: number; max?: number };
+        motd?: { clean?: string[] };
+      };
+
+      const payload = {
+        ok: true,
+        online: Boolean(data.online),
+        host: data.hostname || rawAddress,
+        port: typeof data.port === 'number' ? data.port : edition === 'bedrock' ? 19132 : 25565,
+        edition,
+        playersOnline: typeof data.players?.online === 'number' ? data.players.online : 0,
+        playersMax: typeof data.players?.max === 'number' ? data.players.max : 0,
+        version: data.version ? String(data.version) : '',
+        software: data.software ? String(data.software) : '',
+        motd: Array.isArray(data.motd?.clean)
+          ? data.motd.clean.map((line) => String(line).trim()).filter(Boolean).join(' ')
+          : '',
+        checkedAt: new Date().toISOString(),
+      };
+
+      smpStatusCache.set(cacheKey, { expiresAt: Date.now() + 60_000, payload });
+      if (smpStatusCache.size > 100) {
+        const now = Date.now();
+        for (const [k, v] of smpStatusCache.entries()) {
+          if (v.expiresAt <= now) smpStatusCache.delete(k);
+        }
+      }
+
+      res.json(payload);
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: 'Could not reach the Minecraft status lookup service right now.',
+      });
+    }
+  });
+
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use(
+    (
+      err: Error,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      console.error('Server API error:', err.message);
+      res.status(400).json({ error: 'Malformed or invalid request payload.' });
+    }
+  );
+
+  return app;
+}
+
+const app = createApiApp();
+
+export default app;

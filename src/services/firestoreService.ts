@@ -1,0 +1,2587 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  isFirestorePermissionDenied,
+  OperationType,
+} from '../firebase';
+import {
+  ADMIN_PERMISSION_META,
+  ALL_ADMIN_PERMISSIONS,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  DEFAULT_ADMIN_INVITE_CONFIG,
+  DEFAULT_DISCORD_CONFIG,
+  DEFAULT_LAUNCH_COUNTDOWN,
+  DEFAULT_PROGRAMS,
+  DEFAULT_RECRUITMENT_CONFIG,
+  DEFAULT_REVIEWER_PERMISSIONS,
+  DEFAULT_SITE_CUSTOMIZATION,
+  DEFAULT_SMP_CONFIG,
+  resolveAdminPermissions,
+  statusToTemplateKey,
+  type ActivityReportEntry,
+  type AdminInviteConfig,
+  type AdminInviteRecord,
+  type AdminInviteStatus,
+  type AdminPermissions,
+  type AdminRecord,
+  type ApplicationDirectMessage,
+  type ApplicationProgram,
+  type ApplicationQuestion,
+  type ApplicationStatus,
+  type ApplicationStatusLookup,
+  type DiscordNotificationConfig,
+  type EmailDeliveryLog,
+  type EmailTemplateKey,
+  type ModeratorApplication,
+  type ModeratorApplicationInput,
+  type PreferredContactMethod,
+  type RecruitmentConfig,
+  type SiteCustomization,
+} from '../types';
+import {
+  adminInviteConfigSchema,
+  adminPermissionsSchema,
+  adminReviewUpdateSchema,
+  applicationSubmissionSchema,
+  createAdminInviteSchema,
+  directMessageSchema,
+  discordConfigSchema,
+  getFirstZodError,
+  normalizeDiscordBotToken,
+  normalizeYouTubeChannelUrl,
+  normalizeYouTubeHandle,
+  recruitmentConfigSchema,
+  trackingLookupSchema,
+  updateAdminMemberPermissionsSchema,
+} from '../validation/schemas';
+import {
+  isDataImageUrl,
+  loadCustomPortalMedia,
+  saveCustomPortalMedia,
+} from '../utils/imageUpload';
+
+export function toDate(val: unknown): Date | null {
+  if (!val) return null;
+  if (val instanceof Timestamp) return val.toDate();
+  if (val instanceof Date) return val;
+  return null;
+}
+
+export function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 9);
+  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+export function generateApplicationId(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  const year = new Date().getFullYear();
+  return `YTMOD-${year}-${suffix}`;
+}
+
+export async function computeLookupHash(applicationId: string, email: string): Promise<string> {
+  const normalized = `${applicationId.trim().toUpperCase()}:${email.trim().toLowerCase()}`;
+  const data = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function getAdminSessionInfo(user: User | null): Promise<{
+  isAdmin: boolean;
+  permissions: AdminPermissions | null;
+}> {
+  if (!user || !user.emailVerified) {
+    return { isAdmin: false, permissions: null };
+  }
+  if ((user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    return { isAdmin: true, permissions: { ...ALL_ADMIN_PERMISSIONS } };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    if (!snap.exists()) {
+      return { isAdmin: false, permissions: null };
+    }
+    const data = snap.data();
+    return {
+      isAdmin: true,
+      permissions: resolveAdminPermissions(
+        data.permissions as Partial<AdminPermissions> | undefined,
+        true
+      ),
+    };
+  } catch {
+    return { isAdmin: false, permissions: null };
+  }
+}
+
+export async function checkIsAdmin(user: User | null): Promise<boolean> {
+  const session = await getAdminSessionInfo(user);
+  return session.isAdmin;
+}
+
+export async function writeActivityLog(params: {
+  category: ActivityReportEntry['category'];
+  action: string;
+  targetId: string;
+  summary: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const logId = makeSafeId('act');
+  const path = `activity_logs/${logId}`;
+  try {
+    await setDoc(doc(db, 'activity_logs', logId), {
+      id: logId,
+      actorUid: user.uid,
+      actorName: (user.displayName || user.email || 'Channel Owner').slice(0, 100),
+      actorEmail: (user.email || '').slice(0, 200),
+      category: params.category,
+      action: params.action.slice(0, 100),
+      targetId: params.targetId.slice(0, 128),
+      summary: params.summary.slice(0, 400),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchRecruitmentConfigOnce(): Promise<RecruitmentConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'recruitment_config', 'global'));
+    if (!snap.exists()) {
+      return { ...DEFAULT_RECRUITMENT_CONFIG, updatedAt: null };
+    }
+    return mapRecruitmentConfigDoc(snap.data());
+  } catch {
+    return { ...DEFAULT_RECRUITMENT_CONFIG, updatedAt: null };
+  }
+}
+
+export async function saveRecruitmentConfig(params: {
+  channelName: string;
+  channelTagline: string;
+  availability: RecruitmentConfig['availability'];
+  availabilityBanner: string;
+  requirements: string[];
+  questions: ApplicationQuestion[];
+  siteCustomization: SiteCustomization;
+  programs: ApplicationProgram[];
+  scope?: 'customization' | 'programs' | 'all';
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Channel owner authentication required.');
+  const parsed = recruitmentConfigSchema.safeParse(params);
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const sanitizeQuestion = (q: ApplicationQuestion, idx: number): ApplicationQuestion => {
+    const type = q.type || 'textarea';
+    const options =
+      type === 'select'
+        ? (q.options || []).map((o) => o.trim()).filter(Boolean).slice(0, 15)
+        : [];
+    return {
+      id: q.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || `q_${idx + 1}`,
+      prompt: q.prompt,
+      placeholder: q.placeholder || '',
+      required: Boolean(q.required),
+      type,
+      ...(options.length > 0 ? { options } : {}),
+    };
+  };
+
+  const cleanQuestions = parsed.data.questions.map(sanitizeQuestion);
+
+  const cleanPrograms = parsed.data.programs.map((prog, pIdx) => ({
+    id: prog.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64) || `program-${pIdx + 1}`,
+    title: prog.title,
+    badge: prog.badge || '',
+    description: prog.description,
+    availability: prog.availability,
+    accentColor: prog.accentColor || '',
+    ctaLabel: prog.ctaLabel || '',
+    minimumAge: typeof prog.minimumAge === 'number' ? prog.minimumAge : 13,
+    applyInstructions: prog.applyInstructions || '',
+    successMessage: prog.successMessage || '',
+    sectionHeadings: {
+      personalTitle: prog.sectionHeadings?.personalTitle || '',
+      youtubeTitle: prog.sectionHeadings?.youtubeTitle || '',
+      experienceTitle: prog.sectionHeadings?.experienceTitle || '',
+      questionsTitle: prog.sectionHeadings?.questionsTitle || '',
+    },
+    requirements: prog.requirements,
+    questions: prog.questions.map(sanitizeQuestion),
+  }));
+
+  const path = 'recruitment_config/global';
+  const scope = params.scope || 'all';
+  try {
+    const configRef = doc(db, 'recruitment_config', 'global');
+    const existingSnap = scope !== 'all' ? await getDoc(configRef) : null;
+
+    if (scope === 'customization' && existingSnap?.exists()) {
+      await updateDoc(configRef, {
+        id: 'global',
+        channelName: parsed.data.channelName,
+        channelTagline: parsed.data.channelTagline,
+        siteCustomization: parsed.data.siteCustomization,
+        updatedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await writeActivityLog({
+        category: 'config',
+        action: 'Site Customizer Updated',
+        targetId: 'global',
+        summary: `Updated portal branding, theme, and copy for ${parsed.data.channelName}.`,
+      });
+    } else if (scope === 'programs' && existingSnap?.exists()) {
+      await updateDoc(configRef, {
+        id: 'global',
+        availability: parsed.data.availability,
+        availabilityBanner: parsed.data.availabilityBanner,
+        requirements: parsed.data.requirements,
+        questions: cleanQuestions,
+        programs: cleanPrograms,
+        updatedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await writeActivityLog({
+        category: 'config',
+        action: 'Programs & Questions Updated',
+        targetId: 'global',
+        summary: `Updated ${cleanPrograms.length} application program(s), availability "${parsed.data.availability}", and ${cleanQuestions.length} default questions.`,
+      });
+    } else {
+      await setDoc(configRef, {
+        id: 'global',
+        channelName: parsed.data.channelName,
+        channelTagline: parsed.data.channelTagline,
+        availability: parsed.data.availability,
+        availabilityBanner: parsed.data.availabilityBanner,
+        requirements: parsed.data.requirements,
+        questions: cleanQuestions,
+        siteCustomization: parsed.data.siteCustomization,
+        programs: cleanPrograms,
+        updatedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await writeActivityLog({
+        category: 'config',
+        action: 'Website & Recruitment Updated',
+        targetId: 'global',
+        summary: `Updated site customization, ${cleanPrograms.length} application program(s), availability "${parsed.data.availability}", and ${cleanQuestions.length} default questions.`,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function submitModeratorApplication(
+  input: ModeratorApplicationInput,
+  channelName: string
+): Promise<{
+  applicationId: string;
+  email: string;
+  emailOutcome: {
+    deliveryStatus: 'sent' | 'preview_only' | 'failed';
+    provider: string;
+    message: string;
+  };
+}> {
+  const applicantUser = auth.currentUser;
+  if (!applicantUser) {
+    throw new Error('Please sign in with Google before submitting your application.');
+  }
+  if (!applicantUser.emailVerified) {
+    throw new Error('Your Google account email must be verified before submitting an application.');
+  }
+
+  const parsed = applicationSubmissionSchema.safeParse({
+    ...input,
+    youtubeChannelUrl: normalizeYouTubeChannelUrl(input.youtubeChannelUrl),
+    youtubeHandle: normalizeYouTubeHandle(input.youtubeHandle),
+  });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const cleanData = parsed.data;
+  const applicationId = generateApplicationId();
+  const normalizedEmail = cleanData.email.trim().toLowerCase();
+  const lookupHash = await computeLookupHash(applicationId, normalizedEmail);
+  const programId = (cleanData.programId || 'yt-moderator').trim().slice(0, 64);
+  const programTitle = (cleanData.programTitle || 'YouTube Livestream Moderator').trim().slice(0, 120);
+
+  const cleanAnswers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(cleanData.answers)) {
+    if (Object.keys(cleanAnswers).length >= 20) break;
+    const cleanKey = k.trim().slice(0, 240);
+    if (cleanKey) {
+      cleanAnswers[cleanKey] = String(v ?? '').trim().slice(0, 1500);
+    }
+  }
+  if (Object.keys(cleanAnswers).length === 0) {
+    throw new Error('Please answer the application questions.');
+  }
+
+  const cleanDiscordHandle = (cleanData.discordHandle || '').trim().slice(0, 64);
+  const cleanDiscordUserId = (cleanData.discordUserId || '').trim().slice(0, 32);
+  const cleanPreferredContact = (cleanData.preferredContact || 'Portal DM') as PreferredContactMethod;
+
+  const commitSubmission = async (opts: {
+    includeDiscordUserId: boolean;
+    includeContactPrefs: boolean;
+  }) => {
+    const answersForWrite: Record<string, string> = { ...cleanAnswers };
+    if (!opts.includeDiscordUserId && cleanDiscordUserId && Object.keys(answersForWrite).length < 20) {
+      answersForWrite['Discord User ID'] = cleanDiscordUserId;
+    }
+    if (!opts.includeContactPrefs) {
+      if (cleanDiscordHandle && Object.keys(answersForWrite).length < 20) {
+        answersForWrite['Discord Username'] = cleanDiscordHandle;
+      }
+      if (cleanPreferredContact && Object.keys(answersForWrite).length < 20) {
+        answersForWrite['Preferred Contact'] = cleanPreferredContact;
+      }
+    }
+
+    const batch = writeBatch(db);
+    const appRef = doc(db, 'applications', applicationId);
+    const lookupRef = doc(db, 'application_status_lookup', lookupHash);
+
+    const appPayload: Record<string, unknown> = {
+      id: applicationId,
+      lookupHash,
+      applicantUid: applicantUser.uid,
+      programId,
+      programTitle,
+      fullName: cleanData.fullName,
+      email: normalizedEmail,
+      age: cleanData.age,
+      country: cleanData.country,
+      ...(opts.includeContactPrefs ? { preferredContact: cleanPreferredContact } : {}),
+      ...(opts.includeContactPrefs && cleanDiscordHandle
+        ? { discordHandle: cleanDiscordHandle }
+        : {}),
+      ...(opts.includeContactPrefs && opts.includeDiscordUserId && cleanDiscordUserId
+        ? { discordUserId: cleanDiscordUserId }
+        : {}),
+      youtubeChannelName: cleanData.youtubeChannelName,
+      youtubeChannelUrl: cleanData.youtubeChannelUrl,
+      youtubeHandle: cleanData.youtubeHandle,
+      subscriberCount: cleanData.subscriberCount || '',
+      channelCreationYear: cleanData.channelCreationYear || '',
+      previouslyModerator: cleanData.previouslyModerator,
+      watchingDuration: cleanData.watchingDuration,
+      livestreamFrequency: cleanData.livestreamFrequency,
+      chatActivity: cleanData.chatActivity,
+      moderatedOtherChannels: cleanData.moderatedOtherChannels,
+      answers: answersForWrite,
+      acceptedPrivacyPolicy: true,
+      confirmedAccuracy: true,
+      status: 'Submitted' as ApplicationStatus,
+      privateAdminNotes: '',
+      publicApplicantNotes: '',
+      reviewedBy: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    batch.set(appRef, appPayload);
+
+    batch.set(lookupRef, {
+      lookupHash,
+      applicationId,
+      programId,
+      programTitle,
+      applicantName: cleanData.fullName,
+      youtubeHandle: cleanData.youtubeHandle,
+      status: 'Submitted' as ApplicationStatus,
+      publicApplicantNotes: '',
+      submittedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  };
+
+  try {
+    await commitSubmission({
+      includeDiscordUserId: Boolean(cleanDiscordUserId),
+      includeContactPrefs: true,
+    });
+  } catch (error) {
+    if (!isFirestorePermissionDenied(error)) {
+      handleFirestoreError(error, OperationType.CREATE, `applications/${applicationId}`);
+    }
+
+    const latestConfig = await fetchRecruitmentConfigOnce();
+    if (latestConfig.availability !== 'open') {
+      throw new Error(
+        latestConfig.availabilityBanner ||
+          'Applications are currently paused or closed by the channel owner.'
+      );
+    }
+
+    let lastErr: unknown = error;
+    if (cleanDiscordUserId) {
+      try {
+        await commitSubmission({
+          includeDiscordUserId: false,
+          includeContactPrefs: true,
+        });
+        lastErr = null;
+      } catch (retryErr) {
+        lastErr = retryErr;
+      }
+    }
+
+    if (lastErr && isFirestorePermissionDenied(lastErr)) {
+      try {
+        await commitSubmission({
+          includeDiscordUserId: false,
+          includeContactPrefs: false,
+        });
+        lastErr = null;
+      } catch (legacyRetryErr) {
+        lastErr = legacyRetryErr;
+      }
+    }
+
+    if (lastErr) {
+      handleFirestoreError(lastErr, OperationType.CREATE, `applications/${applicationId}`);
+    }
+  }
+
+  let emailOutcome: {
+    deliveryStatus: 'sent' | 'preview_only' | 'failed';
+    provider: string;
+    message: string;
+  } = {
+    deliveryStatus: 'preview_only',
+    provider: 'template_preview',
+    message: 'Application saved. Portal notification notice generated.',
+  };
+
+  try {
+    const resp = await fetch('/api/emails/submitted', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        applicationId,
+        applicantName: cleanData.fullName,
+        applicantEmail: normalizedEmail,
+        youtubeHandle: cleanData.youtubeHandle,
+        channelName,
+      }),
+    });
+    const resData = await resp.json();
+    const deliveryStatus = (resData.deliveryStatus || 'preview_only') as
+      | 'sent'
+      | 'preview_only'
+      | 'failed';
+    const provider = String(resData.provider || 'portal_notification');
+    const errorMessage = String(resData.errorMessage || '');
+
+    emailOutcome = {
+      deliveryStatus,
+      provider,
+      message: 'Application saved. Confirmation HTML notice generated.',
+    };
+
+    const emailLogId = `email_sub_${applicationId}`;
+    await setDoc(doc(db, 'email_logs', emailLogId), {
+      id: emailLogId,
+      applicationId,
+      recipientName: cleanData.fullName.slice(0, 100),
+      recipientEmail: normalizedEmail.slice(0, 200),
+      templateKey: 'submitted' as EmailTemplateKey,
+      subject: String(resData.subject || `[${channelName}] Application Received — ${applicationId}`).slice(
+        0,
+        200
+      ),
+      deliveryStatus,
+      provider: provider.slice(0, 40),
+      errorMessage: errorMessage.slice(0, 300),
+      triggeredBy: 'applicant_submission',
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal: application already committed atomically
+  }
+
+  // Fire non-fatal Discord alert if user email is verified
+  if (applicantUser.emailVerified) {
+    try {
+      const token = await applicantUser.getIdToken();
+      await fetch('/api/discord/submitted', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          event: 'submitted',
+          channelName,
+          applicationId,
+          programTitle,
+          applicantName: cleanData.fullName,
+          youtubeHandle: cleanData.youtubeHandle,
+          discordUserId: (cleanData.discordUserId || '').trim() || undefined,
+        }),
+      });
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return {
+    applicationId,
+    email: normalizedEmail,
+    emailOutcome,
+  };
+}
+
+export async function fetchMyApplications(uid: string): Promise<ModeratorApplication[]> {
+  try {
+    const q = query(
+      collection(db, 'applications'),
+      where('applicantUid', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => mapApplicationDoc(d.data()));
+  } catch {
+    // Fallback without orderBy in case composite index is still building
+    try {
+      const fallbackQ = query(
+        collection(db, 'applications'),
+        where('applicantUid', '==', uid),
+        limit(25)
+      );
+      const snap = await getDocs(fallbackQ);
+      return snap.docs
+        .map((d) => mapApplicationDoc(d.data()))
+        .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
+    } catch {
+      return [];
+    }
+  }
+}
+
+export async function trackApplicationStatus(
+  applicationId: string,
+  email: string
+): Promise<ApplicationStatusLookup | null> {
+  const parsed = trackingLookupSchema.safeParse({ applicationId, email });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const lookupHash = await computeLookupHash(parsed.data.applicationId, parsed.data.email);
+  const path = `application_status_lookup/${lookupHash}`;
+  try {
+    const snap = await getDoc(doc(db, 'application_status_lookup', lookupHash));
+    if (!snap.exists()) return null;
+    return mapLookupDoc(snap.data());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function updateApplicationReview(params: {
+  application: ModeratorApplication;
+  status: ApplicationStatus;
+  privateAdminNotes: string;
+  publicApplicantNotes: string;
+  discordUserId?: string;
+  channelName: string;
+  sendStatusEmail?: boolean;
+  sendDiscordStatusDm?: boolean;
+}): Promise<{
+  emailDispatched: boolean;
+  deliveryStatus?: 'sent' | 'preview_only' | 'failed';
+  emailMessage?: string;
+  discordDmSent?: boolean;
+  discordDmMessage?: string;
+  discordDmError?: string;
+  resolvedDiscordUserId?: string;
+}> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Channel owner authentication required.');
+
+  const cleanDiscordUserId =
+    params.discordUserId !== undefined
+      ? params.discordUserId.trim().slice(0, 32)
+      : (params.application.discordUserId || '').trim().slice(0, 32);
+
+  const parsed = adminReviewUpdateSchema.safeParse({
+    status: params.status,
+    privateAdminNotes: params.privateAdminNotes,
+    publicApplicantNotes: params.publicApplicantNotes,
+    discordUserId: cleanDiscordUserId,
+  });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const statusChanged = params.application.status !== params.status;
+  const shouldSendEmail = Boolean(params.sendStatusEmail ?? statusChanged);
+
+  const existingDiscordUserId = (params.application.discordUserId || '').trim();
+  const shouldIncludeDiscordUserId =
+    params.discordUserId !== undefined && cleanDiscordUserId !== existingDiscordUserId;
+
+  const cleanLookupHash = (params.application.lookupHash || '').trim();
+  let lookupExists = true;
+  if (/^[a-f0-9]{64}$/.test(cleanLookupHash)) {
+    try {
+      const lookupSnap = await getDoc(doc(db, 'application_status_lookup', cleanLookupHash));
+      lookupExists = lookupSnap.exists();
+    } catch {
+      lookupExists = true;
+    }
+  }
+
+  const commitReviewBatch = async (includeDiscordUserId: boolean) => {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'applications', params.application.id), {
+      status: params.status,
+      privateAdminNotes: params.privateAdminNotes.trim().slice(0, 2000),
+      publicApplicantNotes: params.publicApplicantNotes.trim().slice(0, 1000),
+      ...(includeDiscordUserId ? { discordUserId: cleanDiscordUserId } : {}),
+      reviewedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (/^[a-f0-9]{64}$/.test(cleanLookupHash)) {
+      const lookupRef = doc(db, 'application_status_lookup', cleanLookupHash);
+      const cleanPublicNote = params.publicApplicantNotes.trim().slice(0, 1000);
+      if (lookupExists) {
+        batch.update(lookupRef, {
+          status: params.status,
+          publicApplicantNotes: cleanPublicNote,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const safeName = (params.application.fullName || 'Applicant').trim();
+        const safeHandle = (params.application.youtubeHandle || '@applicant').trim();
+        batch.set(lookupRef, {
+          lookupHash: cleanLookupHash,
+          applicationId: params.application.id,
+          programId: (params.application.programId || 'yt-moderator').slice(0, 64),
+          programTitle: (params.application.programTitle || 'YouTube Livestream Moderator').slice(0, 120),
+          applicantName: (safeName.length >= 2 ? safeName : 'Applicant').slice(0, 100),
+          youtubeHandle: (safeHandle.length >= 2 ? safeHandle : '@applicant').slice(0, 80),
+          status: params.status,
+          publicApplicantNotes: cleanPublicNote,
+          submittedAt: params.application.createdAt
+            ? Timestamp.fromDate(params.application.createdAt)
+            : serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+  };
+
+  try {
+    await commitReviewBatch(shouldIncludeDiscordUserId);
+  } catch (error) {
+    if (shouldIncludeDiscordUserId && isFirestorePermissionDenied(error)) {
+      try {
+        await commitReviewBatch(false);
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.UPDATE, `applications/${params.application.id}`);
+      }
+    } else {
+      handleFirestoreError(error, OperationType.UPDATE, `applications/${params.application.id}`);
+    }
+  }
+
+  await writeActivityLog({
+    category: 'application',
+    action: `Status Updated to ${params.status}`,
+    targetId: params.application.id,
+    summary: `Updated ${params.application.fullName} (${params.application.youtubeHandle}) from ${params.application.status} to ${params.status}.`,
+  });
+
+  if (statusChanged) {
+    void triggerDiscordStatusNotification({
+      channelName: params.channelName,
+      applicationId: params.application.id,
+      programTitle: params.application.programTitle,
+      applicantName: params.application.fullName,
+      youtubeHandle: params.application.youtubeHandle,
+      status: params.status,
+      publicApplicantNotes: params.publicApplicantNotes.trim(),
+    });
+  }
+
+  let discordDmSent = false;
+  let discordDmMessage: string | undefined;
+  let discordDmError: string | undefined;
+  let resolvedDiscordUserId: string | undefined;
+
+  if (params.sendDiscordStatusDm) {
+    try {
+      const dmRes = await sendApplicantStatusViaDiscordDm({
+        applicationId: params.application.id,
+        channelName: params.channelName,
+        programTitle: params.application.programTitle,
+        applicantName: params.application.fullName,
+        youtubeHandle: params.application.youtubeHandle,
+        status: params.status,
+        publicApplicantNotes: params.publicApplicantNotes.trim(),
+        recipientUserId: cleanDiscordUserId || undefined,
+        discordHandle: params.application.discordHandle,
+        saveResolvedUserId: true,
+      });
+      discordDmSent = dmRes.ok;
+      discordDmMessage = dmRes.message;
+      resolvedDiscordUserId = dmRes.recipientUserId;
+    } catch (dmErr) {
+      discordDmSent = false;
+      discordDmError =
+        dmErr instanceof Error ? dmErr.message : 'Unable to send applicant Discord DM.';
+    }
+  }
+
+  if (!shouldSendEmail) {
+    return {
+      emailDispatched: false,
+      discordDmSent,
+      discordDmMessage,
+      discordDmError,
+      resolvedDiscordUserId,
+    };
+  }
+
+  try {
+    const token = await user.getIdToken();
+    const resp = await fetch('/api/emails/status-update', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        applicationId: params.application.id,
+        applicantName: params.application.fullName,
+        applicantEmail: params.application.email,
+        youtubeHandle: params.application.youtubeHandle,
+        channelName: params.channelName,
+        status: params.status,
+        publicApplicantNotes: params.publicApplicantNotes.trim(),
+      }),
+    });
+
+    const data = await resp.json();
+    const deliveryStatus = (data.deliveryStatus || 'preview_only') as
+      | 'sent'
+      | 'preview_only'
+      | 'failed';
+    const provider = String(data.provider || 'portal_notification');
+    const errorMessage = String(data.errorMessage || '');
+    const emailLogId = makeSafeId('email');
+
+    await setDoc(doc(db, 'email_logs', emailLogId), {
+      id: emailLogId,
+      applicationId: params.application.id,
+      recipientName: params.application.fullName.slice(0, 100),
+      recipientEmail: params.application.email.slice(0, 200),
+      templateKey: statusToTemplateKey(params.status),
+      subject: String(
+        data.subject || `[${params.channelName}] ${params.status} — ${params.application.id}`
+      ).slice(0, 200),
+      deliveryStatus,
+      provider: provider.slice(0, 40),
+      errorMessage: errorMessage.slice(0, 300),
+      triggeredBy: user.uid,
+      createdAt: serverTimestamp(),
+    });
+
+    await writeActivityLog({
+      category: 'email',
+      action: `Status Notice (${params.status})`,
+      targetId: params.application.id,
+      summary: `Generated ${params.status} portal notice for ${params.application.email}.`,
+    });
+
+    return {
+      emailDispatched: true,
+      deliveryStatus,
+      emailMessage: `Status notification recorded and HTML notice generated for ${params.application.email}.`,
+      discordDmSent,
+      discordDmMessage,
+      discordDmError,
+      resolvedDiscordUserId,
+    };
+  } catch (err) {
+    return {
+      emailDispatched: false,
+      deliveryStatus: 'failed',
+      emailMessage: err instanceof Error ? err.message : 'Status notice logging failed.',
+      discordDmSent,
+      discordDmMessage,
+      discordDmError,
+      resolvedDiscordUserId,
+    };
+  }
+}
+
+export async function bulkUpdateApplicationsStatus(params: {
+  applications: ModeratorApplication[];
+  status: ApplicationStatus;
+  publicApplicantNotes?: string;
+}): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Channel owner authentication required.');
+  if (params.applications.length === 0) return 0;
+
+  // Chunk into batches of 200 apps (400 writes < 500 Firestore batch limit)
+  const chunkSize = 200;
+  for (let i = 0; i < params.applications.length; i += chunkSize) {
+    const chunk = params.applications.slice(i, i + chunkSize);
+    const lookupExistsFlags = await Promise.all(
+      chunk.map(async (app) => {
+        const hash = (app.lookupHash || '').trim();
+        if (!/^[a-f0-9]{64}$/.test(hash)) return false;
+        try {
+          const snap = await getDoc(doc(db, 'application_status_lookup', hash));
+          return snap.exists();
+        } catch {
+          return false;
+        }
+      })
+    );
+
+    const batch = writeBatch(db);
+    for (let idx = 0; idx < chunk.length; idx += 1) {
+      const app = chunk[idx];
+      const note =
+        params.publicApplicantNotes !== undefined
+          ? params.publicApplicantNotes.trim().slice(0, 1000)
+          : (app.publicApplicantNotes || '').slice(0, 1000);
+      batch.update(doc(db, 'applications', app.id), {
+        status: params.status,
+        publicApplicantNotes: note,
+        reviewedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      if (lookupExistsFlags[idx]) {
+        batch.update(doc(db, 'application_status_lookup', app.lookupHash.trim()), {
+          status: params.status,
+          publicApplicantNotes: note,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'applications/bulk');
+    }
+  }
+
+  await writeActivityLog({
+    category: 'application',
+    action: `Bulk Status -> ${params.status}`,
+    targetId: `${params.applications.length}_apps`,
+    summary: `Batch updated ${params.applications.length} application(s) to "${params.status}".`,
+  });
+
+  return params.applications.length;
+}
+
+export async function bulkDeleteApplications(
+  applications: ModeratorApplication[]
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Channel owner authentication required.');
+  if (applications.length === 0) return 0;
+
+  const chunkSize = 200;
+  for (let i = 0; i < applications.length; i += chunkSize) {
+    const chunk = applications.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const app of chunk) {
+      batch.delete(doc(db, 'applications', app.id));
+      const hash = (app.lookupHash || '').trim();
+      if (/^[a-f0-9]{64}$/.test(hash)) {
+        batch.delete(doc(db, 'application_status_lookup', hash));
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'applications/bulk');
+    }
+  }
+
+  await writeActivityLog({
+    category: 'application',
+    action: 'Bulk Delete Applications',
+    targetId: `${applications.length}_apps`,
+    summary: `Permanently deleted ${applications.length} application record(s).`,
+  });
+
+  return applications.length;
+}
+
+export async function deleteApplicationRecord(application: ModeratorApplication): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Channel owner authentication required.');
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'applications', application.id));
+  const hash = (application.lookupHash || '').trim();
+  if (/^[a-f0-9]{64}$/.test(hash)) {
+    batch.delete(doc(db, 'application_status_lookup', hash));
+  }
+  try {
+    await batch.commit();
+    await writeActivityLog({
+      category: 'application',
+      action: 'Application Deleted',
+      targetId: application.id,
+      summary: `Deleted application ${application.id} (${application.fullName}).`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `applications/${application.id}`);
+  }
+}
+
+export async function logManualEmailShare(params: {
+  applicationId: string;
+  recipientName: string;
+  recipientEmail: string;
+  templateKey: EmailTemplateKey;
+  subject: string;
+  provider?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const rawAppId = params.applicationId.trim().toUpperCase();
+  const safeAppId = /^YTMOD-[0-9]{4}-[A-Z0-9]{6}$/.test(rawAppId)
+    ? rawAppId
+    : generateApplicationId();
+  const cleanName = (params.recipientName.trim() || 'Applicant').slice(0, 100);
+  const rawEmail = params.recipientEmail.trim();
+  const cleanEmail = (rawEmail.length >= 3 && rawEmail.includes('@') ? rawEmail : 'applicant@example.com').slice(0, 200);
+  const cleanSubject = (params.subject.trim() || `Manual Notice — ${safeAppId}`).slice(0, 200);
+  const cleanProvider = (params.provider?.trim() || 'manual_html_share').slice(0, 40);
+  const emailLogId = makeSafeId('email_manual');
+
+  try {
+    await setDoc(doc(db, 'email_logs', emailLogId), {
+      id: emailLogId,
+      applicationId: safeAppId,
+      recipientName: cleanName,
+      recipientEmail: cleanEmail,
+      templateKey: params.templateKey,
+      subject: cleanSubject,
+      deliveryStatus: 'sent' as const,
+      provider: cleanProvider,
+      errorMessage: '',
+      triggeredBy: user.uid,
+      createdAt: serverTimestamp(),
+    });
+    await writeActivityLog({
+      category: 'email',
+      action: `Manual HTML Mail (${params.templateKey})`,
+      targetId: safeAppId,
+      summary: `Prepared and shared manual HTML mail (${cleanProvider}) for ${cleanEmail}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `email_logs/${emailLogId}`);
+  }
+}
+
+export async function deleteEmailLogEntry(logId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  try {
+    await deleteDoc(doc(db, 'email_logs', logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `email_logs/${logId}`);
+  }
+}
+
+export async function clearEmailLogs(logs: EmailDeliveryLog[]): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  if (logs.length === 0) return 0;
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < logs.length; i += CHUNK_SIZE) {
+    const slice = logs.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const entry of slice) {
+      batch.delete(doc(db, 'email_logs', entry.id));
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'email_logs/clear');
+    }
+  }
+  return logs.length;
+}
+
+export async function deleteActivityLogEntry(logId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  try {
+    await deleteDoc(doc(db, 'activity_logs', logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `activity_logs/${logId}`);
+  }
+}
+
+export async function clearActivityLogs(logs: ActivityReportEntry[]): Promise<number> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  if (logs.length === 0) return 0;
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < logs.length; i += CHUNK_SIZE) {
+    const slice = logs.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const entry of slice) {
+      batch.delete(doc(db, 'activity_logs', entry.id));
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'activity_logs/clear');
+    }
+  }
+  return logs.length;
+}
+
+export async function addDelegatedAdmin(params: {
+  userId: string;
+  email: string;
+  roleLabel?: string;
+  permissions?: AdminPermissions;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const uid = params.userId.trim();
+  const email = params.email.trim().toLowerCase();
+  const roleLabel = (params.roleLabel || 'Moderator Reviewer').trim().slice(0, 60) || 'Moderator Reviewer';
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    throw new Error('Firebase UID must contain only letters, numbers, dashes, or underscores.');
+  }
+  if (!email.includes('@')) {
+    throw new Error('Enter a valid email address for the team member.');
+  }
+  const permCheck = adminPermissionsSchema.safeParse(
+    params.permissions || DEFAULT_REVIEWER_PERMISSIONS
+  );
+  if (!permCheck.success) {
+    throw new Error(getFirstZodError(permCheck));
+  }
+
+  const grantedList = ADMIN_PERMISSION_META.filter((m) => permCheck.data[m.key]).map((m) => m.label);
+
+  try {
+    await setDoc(doc(db, 'admins', uid), {
+      userId: uid,
+      email,
+      grantedBy: caller.uid,
+      roleLabel,
+      permissions: permCheck.data,
+      createdAt: serverTimestamp(),
+    });
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Managing Team Member Added',
+      targetId: uid,
+      summary: `Granted ${roleLabel} access to ${email} (${grantedList.join(', ')}).`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `admins/${uid}`);
+  }
+}
+
+export async function updateDelegatedAdminMember(params: {
+  userId: string;
+  email: string;
+  roleLabel: string;
+  permissions: AdminPermissions;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  if (caller.uid === params.userId) {
+    throw new Error('You cannot modify your own active managing team permissions.');
+  }
+  const parsed = updateAdminMemberPermissionsSchema.safeParse(params);
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+  const grantedList = ADMIN_PERMISSION_META.filter((m) => parsed.data.permissions[m.key]).map(
+    (m) => m.label
+  );
+
+  try {
+    await updateDoc(doc(db, 'admins', parsed.data.userId), {
+      roleLabel: parsed.data.roleLabel,
+      permissions: parsed.data.permissions,
+    });
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Team Member Permissions Updated',
+      targetId: parsed.data.userId,
+      summary: `Updated ${params.email} to ${parsed.data.roleLabel} (${grantedList.join(', ')}).`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `admins/${parsed.data.userId}`);
+  }
+}
+
+export async function removeDelegatedAdmin(userId: string, email: string): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  if (caller.uid === userId) throw new Error('You cannot revoke your own active session.');
+  try {
+    await deleteDoc(doc(db, 'admins', userId));
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Reviewer Admin Access Revoked',
+      targetId: userId,
+      summary: `Removed delegated admin access for ${email}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `admins/${userId}`);
+  }
+}
+
+export function generateSecureInviteId(): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const bytes = new Uint8Array(28);
+  crypto.getRandomValues(bytes);
+  let suffix = '';
+  for (let i = 0; i < 28; i += 1) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `inv_${suffix}`;
+}
+
+export interface DiscordRelayStatusInfo {
+  ok: boolean;
+  envConfigured: boolean;
+  dmBotEnvConfigured: boolean;
+  firestoreWebhookConfigured: boolean;
+  firestoreBotTokenConfigured: boolean;
+  dmBotConfigured: boolean;
+  relayWarm: boolean;
+  dmRelayWarm: boolean;
+  firestoreEnabled: boolean;
+}
+
+async function safeParseApiJson<T extends Record<string, unknown>>(
+  resp: Response,
+  fallbackError: string
+): Promise<T> {
+  const rawText = await resp.text();
+  if (!rawText.trim()) {
+    if (!resp.ok) {
+      throw new Error(`${fallbackError} (HTTP ${resp.status}).`);
+    }
+    return {} as T;
+  }
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+    throw new Error(
+      `${fallbackError}: Server returned a non-JSON response (HTTP ${resp.status}${
+        snippet ? ` — ${snippet}` : ''
+      }).`
+    );
+  }
+}
+
+export async function syncCustomDiscordMediaToServer(params?: {
+  avatarUrl?: string;
+  embedImageUrl?: string;
+  embedThumbnailUrl?: string;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) return;
+  const storedMedia = loadCustomPortalMedia();
+  const payload = {
+    avatarUrl: params?.avatarUrl ?? storedMedia.discordAvatarUrl,
+    embedImageUrl: params?.embedImageUrl ?? storedMedia.discordEmbedBannerUrl,
+    embedThumbnailUrl: params?.embedThumbnailUrl ?? storedMedia.discordEmbedThumbnailUrl,
+  };
+  try {
+    const token = await caller.getIdToken();
+    await fetch('/api/discord/media-sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // non-fatal background sync
+  }
+}
+
+export async function warmDiscordServerRelay(): Promise<DiscordRelayStatusInfo | null> {
+  const caller = auth.currentUser;
+  if (!caller) return null;
+  try {
+    const token = await caller.getIdToken();
+    const resp = await fetch('/api/discord/status', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!resp.ok) return null;
+    const status = await safeParseApiJson<Record<string, unknown>>(
+      resp,
+      'Discord relay status check failed'
+    );
+    void syncCustomDiscordMediaToServer();
+    return status as unknown as DiscordRelayStatusInfo;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveDiscordConfig(params: {
+  enabled: boolean;
+  webhookUrl: string;
+  botUsername: string;
+  avatarUrl: string;
+  embedImageUrl?: string;
+  embedThumbnailUrl?: string;
+  mentionRoleId: string;
+  embedColor: string;
+  notifyOnSubmitted: boolean;
+  notifyOnStatusChange: boolean;
+  notifyOnAdminInvite: boolean;
+  dmEnabled?: boolean;
+  dmRecipientUserIds?: string;
+  botToken?: string;
+  notifyApplicantStatusDm?: boolean;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const normalizedBotToken = normalizeDiscordBotToken(params.botToken || '');
+
+  // If avatarUrl is a local uploaded Data URL, store it in custom portal media & server relay
+  // while keeping Firestore admin_integrations/discord.avatarUrl within the 400-char rule limit.
+  const rawAvatar = (params.avatarUrl || '').trim();
+  const isLocalAvatar = isDataImageUrl(rawAvatar);
+  const firestoreAvatarUrl = isLocalAvatar ? '' : rawAvatar;
+
+  saveCustomPortalMedia({
+    discordAvatarUrl: rawAvatar,
+    ...(params.embedImageUrl !== undefined
+      ? { discordEmbedBannerUrl: params.embedImageUrl.trim() }
+      : {}),
+    ...(params.embedThumbnailUrl !== undefined
+      ? { discordEmbedThumbnailUrl: params.embedThumbnailUrl.trim() }
+      : {}),
+  });
+
+  const parsed = discordConfigSchema.safeParse({
+    ...params,
+    avatarUrl: firestoreAvatarUrl,
+    botToken: normalizedBotToken,
+  });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const path = 'admin_integrations/discord';
+  try {
+    await setDoc(doc(db, 'admin_integrations', 'discord'), {
+      id: 'discord',
+      enabled: parsed.data.enabled,
+      webhookUrl: parsed.data.webhookUrl,
+      botUsername: parsed.data.botUsername,
+      avatarUrl: parsed.data.avatarUrl,
+      mentionRoleId: parsed.data.mentionRoleId,
+      embedColor: parsed.data.embedColor,
+      notifyOnSubmitted: parsed.data.notifyOnSubmitted,
+      notifyOnStatusChange: parsed.data.notifyOnStatusChange,
+      notifyOnAdminInvite: parsed.data.notifyOnAdminInvite,
+      dmEnabled: Boolean(parsed.data.dmEnabled),
+      dmRecipientUserIds: parsed.data.dmRecipientUserIds || '',
+      botToken: normalizedBotToken,
+      notifyApplicantStatusDm: Boolean(parsed.data.notifyApplicantStatusDm ?? true),
+      updatedBy: caller.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    await writeActivityLog({
+      category: 'config',
+      action: 'Discord Notification Settings Updated',
+      targetId: 'discord',
+      summary: `Discord webhook ${parsed.data.enabled ? 'enabled' : 'disabled'} · Discord DM ${
+        parsed.data.dmEnabled ? 'enabled' : 'disabled'
+      } · Bot token ${normalizedBotToken ? 'configured' : 'unset'} (${parsed.data.botUsername}).`,
+    });
+
+    await syncCustomDiscordMediaToServer({
+      avatarUrl: rawAvatar,
+      embedImageUrl: params.embedImageUrl,
+      embedThumbnailUrl: params.embedThumbnailUrl,
+    });
+    await warmDiscordServerRelay();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+function dataUrlToBlob(dataUrl: string): { blob: Blob; filename: string } | null {
+  const match = dataUrl.trim().match(/^data:(image\/(png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const mimeType = match[1].toLowerCase();
+  const ext = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
+  try {
+    const binStr = atob(match[3]);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    return {
+      blob: new Blob([bytes], { type: mimeType }),
+      filename: `custom-${Date.now()}.${ext}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function sendTestDiscordNotification(params: {
+  webhookUrl?: string;
+  botUsername?: string;
+  avatarUrl?: string;
+  embedImageUrl?: string;
+  embedThumbnailUrl?: string;
+  mentionRoleId?: string;
+  embedColor?: string;
+  channelName: string;
+}): Promise<{ ok: boolean; message?: string; error?: string }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const storedMedia = loadCustomPortalMedia();
+  const payload = {
+    ...params,
+    avatarUrl: params.avatarUrl ?? (storedMedia.discordAvatarUrl || undefined),
+    embedImageUrl: params.embedImageUrl ?? (storedMedia.discordEmbedBannerUrl || undefined),
+    embedThumbnailUrl:
+      params.embedThumbnailUrl ?? (storedMedia.discordEmbedThumbnailUrl || undefined),
+  };
+
+  try {
+    const token = await caller.getIdToken();
+    const resp = await fetch('/api/discord/test', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (resp.status < 500) {
+      const data = await safeParseApiJson<{ ok?: boolean; message?: string; error?: string }>(
+        resp,
+        'Discord test ping failed'
+      );
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Discord test ping failed.');
+      }
+      return { ok: true, message: data.message || 'Test ping sent to Discord.' };
+    }
+  } catch (err) {
+    if (err instanceof Error && !err.message.includes('500') && !err.message.includes('Failed to fetch')) {
+      throw err;
+    }
+  }
+
+  // Fallback: direct browser delivery to Discord Webhook when serverless endpoint is unavailable
+  let targetUrl = (payload.webhookUrl || '').trim();
+  if (!targetUrl) {
+    const snap = await getDoc(doc(db, 'admin_integrations', 'discord'));
+    if (snap.exists()) {
+      targetUrl = String(snap.data().webhookUrl || '').trim();
+    }
+  }
+  if (!targetUrl) {
+    throw new Error('Please enter a Discord Webhook URL first.');
+  }
+
+  const colorHex = (payload.embedColor || '#FF0000').replace('#', '');
+  const colorInt = Number.parseInt(colorHex, 16) || 0xff0000;
+  const roleMention = (payload.mentionRoleId || '').trim()
+    ? `<@&${(payload.mentionRoleId || '').trim().replace(/[<@&>]/g, '')}> `
+    : '';
+
+  const embedObj: Record<string, unknown> = {
+    title: '✅ Discord Integration Connected',
+    description: `Webhook alerts are active for **${payload.channelName}**. You will receive real-time embeds whenever candidates submit applications or reply to messages.`,
+    color: colorInt,
+    fields: [
+      { name: 'Portal', value: payload.channelName, inline: true },
+      { name: 'Status', value: 'Active & Verified', inline: true },
+    ],
+    footer: { text: `${payload.channelName} • Staff Application Portal` },
+    timestamp: new Date().toISOString(),
+  };
+
+  const formFiles: Array<{ blob: Blob; filename: string }> = [];
+  if (payload.embedImageUrl) {
+    const parsed = dataUrlToBlob(payload.embedImageUrl);
+    if (parsed) {
+      const fname = `banner-${parsed.filename}`;
+      formFiles.push({ blob: parsed.blob, filename: fname });
+      embedObj.image = { url: `attachment://${fname}` };
+    } else if (/^https?:\/\//i.test(payload.embedImageUrl)) {
+      embedObj.image = { url: payload.embedImageUrl.trim() };
+    }
+  }
+  if (payload.embedThumbnailUrl) {
+    const parsed = dataUrlToBlob(payload.embedThumbnailUrl);
+    if (parsed) {
+      const fname = `thumb-${parsed.filename}`;
+      formFiles.push({ blob: parsed.blob, filename: fname });
+      embedObj.thumbnail = { url: `attachment://${fname}` };
+    } else if (/^https?:\/\//i.test(payload.embedThumbnailUrl)) {
+      embedObj.thumbnail = { url: payload.embedThumbnailUrl.trim() };
+    }
+  }
+
+  const webhookBody: Record<string, unknown> = {
+    username: (payload.botUsername || '').trim() || `${payload.channelName} Recruitment Bot`,
+    content: `${roleMention}🔔 **Webhook connection verified!**`.trim(),
+    embeds: [embedObj],
+  };
+  if (payload.avatarUrl && /^https?:\/\//i.test(payload.avatarUrl)) {
+    webhookBody.avatar_url = payload.avatarUrl.trim();
+  }
+
+  let discordRes: Response;
+  if (formFiles.length > 0) {
+    const formData = new FormData();
+    formData.append('payload_json', JSON.stringify(webhookBody));
+    formFiles.forEach((f, idx) => {
+      formData.append(`files[${idx}]`, f.blob, f.filename);
+    });
+    discordRes = await fetch(targetUrl, { method: 'POST', body: formData });
+  } else {
+    discordRes = await fetch(targetUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(webhookBody),
+    });
+  }
+
+  if (!discordRes.ok) {
+    const errTxt = await discordRes.text().catch(() => '');
+    throw new Error(`Discord rejected webhook (${discordRes.status}): ${errTxt.slice(0, 160)}`);
+  }
+  return { ok: true, message: 'Test ping sent to Discord.' };
+}
+
+export async function sendTestDiscordDmNotification(params: {
+  botToken?: string;
+  dmRecipientUserIds?: string;
+  embedImageUrl?: string;
+  embedThumbnailUrl?: string;
+  channelName: string;
+}): Promise<{ ok: boolean; message?: string; error?: string }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const storedMedia = loadCustomPortalMedia();
+  const payload = {
+    ...params,
+    embedImageUrl: params.embedImageUrl ?? (storedMedia.discordEmbedBannerUrl || undefined),
+    embedThumbnailUrl:
+      params.embedThumbnailUrl ?? (storedMedia.discordEmbedThumbnailUrl || undefined),
+  };
+
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/discord/dm-test', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await safeParseApiJson<{ ok?: boolean; message?: string; error?: string }>(
+    resp,
+    'Discord DM test failed'
+  );
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Discord DM test failed.');
+  }
+  return { ok: true, message: data.message || 'Test DM delivered on Discord.' };
+}
+
+export interface SyncedDiscordBotProfile {
+  id: string;
+  username: string;
+  displayName: string;
+  tag: string;
+  avatarUrl: string;
+  verified: boolean;
+  guildCount: number;
+  guilds: Array<{ id: string; name: string; iconUrl: string }>;
+  tokenSource: 'input' | 'saved_admin' | 'server_env';
+}
+
+function decodeBotTokenSnowflake(rawToken: string): string | null {
+  const cleaned = rawToken.trim().replace(/^Bot\s+/i, '').trim();
+  const parts = cleaned.split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  try {
+    const padded = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+    const decoded = atob(padded).trim();
+    if (/^\d{15,22}$/.test(decoded)) {
+      return decoded;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncDiscordBotInfo(botToken?: string): Promise<SyncedDiscordBotProfile> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+
+  try {
+    const resp = await fetch('/api/discord/bot-info', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(botToken !== undefined ? { botToken } : {}),
+    });
+
+    if (resp.status < 500) {
+      const data = await safeParseApiJson<{
+        ok?: boolean;
+        botProfile?: SyncedDiscordBotProfile;
+        error?: string;
+      }>(resp, 'Unable to sync Discord bot information');
+      if (!resp.ok || !data.ok || !data.botProfile) {
+        throw new Error(data.error || 'Unable to sync Discord bot information.');
+      }
+      return data.botProfile;
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      !err.message.includes('500') &&
+      !err.message.includes('FUNCTION_INVOCATION_FAILED') &&
+      !err.message.includes('Failed to fetch')
+    ) {
+      throw err;
+    }
+  }
+
+  // Fallback when serverless endpoint returns 5xx: resolve token from input or saved Firestore config
+  let activeBotToken = (botToken || '').trim().replace(/^Bot\s+/i, '').trim();
+  let tokenSource: 'input' | 'saved_admin' = 'input';
+
+  if (!activeBotToken) {
+    const snap = await getDoc(doc(db, 'admin_integrations', 'discord'));
+    if (snap.exists()) {
+      activeBotToken = String(snap.data().botToken || '')
+        .trim()
+        .replace(/^Bot\s+/i, '')
+        .trim();
+      tokenSource = 'saved_admin';
+    }
+  }
+
+  if (!activeBotToken) {
+    throw new Error('No Discord Bot Token provided or saved. Enter a Bot Token first.');
+  }
+
+  // Try direct Discord REST API first, or fall back to decoding the Bot Snowflake ID from the token
+  try {
+    const meRes = await fetch('https://discord.com/api/v10/users/@me', {
+      headers: { Authorization: `Bot ${activeBotToken}` },
+    });
+    if (meRes.status === 401) {
+      throw new Error('Discord rejected the Bot Token (401 Unauthorized). Verify the token in Discord Developer Portal.');
+    }
+    if (meRes.ok) {
+      const meData = (await meRes.json()) as {
+        id: string;
+        username: string;
+        discriminator?: string;
+        global_name?: string | null;
+        avatar?: string | null;
+        verified?: boolean;
+      };
+      let guilds: Array<{ id: string; name: string; iconUrl: string }> = [];
+      try {
+        const guildsRes = await fetch('https://discord.com/api/v10/users/@me/guilds?limit=25', {
+          headers: { Authorization: `Bot ${activeBotToken}` },
+        });
+        if (guildsRes.ok) {
+          const rawGuilds = (await guildsRes.json()) as Array<{
+            id: string;
+            name: string;
+            icon?: string | null;
+          }>;
+          if (Array.isArray(rawGuilds)) {
+            guilds = rawGuilds.map((g) => ({
+              id: g.id,
+              name: g.name,
+              iconUrl: g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64` : '',
+            }));
+          }
+        }
+      } catch {
+        // Ignore guild fetch errors
+      }
+      const avatarUrl = meData.avatar
+        ? `https://cdn.discordapp.com/avatars/${meData.id}/${meData.avatar}.png?size=128`
+        : 'https://cdn.discordapp.com/embed/avatars/0.png';
+      const discriminator =
+        meData.discriminator && meData.discriminator !== '0' ? `#${meData.discriminator}` : '';
+      return {
+        id: meData.id,
+        username: meData.username,
+        displayName: meData.global_name || meData.username,
+        tag: `${meData.username}${discriminator}`,
+        avatarUrl,
+        verified: Boolean(meData.verified),
+        guildCount: guilds.length,
+        guilds,
+        tokenSource,
+      };
+    }
+  } catch (directErr) {
+    if (directErr instanceof Error && directErr.message.includes('401 Unauthorized')) {
+      throw directErr;
+    }
+  }
+
+  const decodedSnowflake = decodeBotTokenSnowflake(activeBotToken);
+  if (!decodedSnowflake) {
+    throw new Error(
+      'Invalid Discord Bot Token format. Please paste a valid 3-part token from the Discord Developer Portal.'
+    );
+  }
+
+  let savedName = 'Discord Bot';
+  let savedAvatar = '';
+  try {
+    const publicSnap = await getDoc(doc(db, 'portal_settings', 'discord'));
+    if (publicSnap.exists()) {
+      savedName = String(publicSnap.data().botUsername || '').trim() || savedName;
+      savedAvatar = String(publicSnap.data().avatarUrl || '').trim();
+    }
+  } catch {
+    // Ignore read error
+  }
+
+  const defaultAvatarIndex = Number(BigInt(decodedSnowflake) >> 22n) % 6;
+  return {
+    id: decodedSnowflake,
+    username: savedName,
+    displayName: savedName,
+    tag: savedName,
+    avatarUrl:
+      savedAvatar && /^https?:\/\//i.test(savedAvatar)
+        ? savedAvatar
+        : `https://cdn.discordapp.com/embed/avatars/${defaultAvatarIndex}.png`,
+    verified: true,
+    guildCount: 0,
+    guilds: [],
+    tokenSource,
+  };
+}
+
+export async function canAccessApplicationDm(applicationId: string): Promise<boolean> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) return false;
+  try {
+    const snap = await getDoc(doc(db, 'applications', applicationId));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function sendApplicationDirectMessage(params: {
+  applicationId: string;
+  body: string;
+  role: 'admin' | 'applicant';
+  channelName: string;
+  applicantName?: string;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Please sign in with a verified Google account to send messages.');
+  }
+  const parsed = directMessageSchema.safeParse({ body: params.body });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const messageId = makeSafeId('dm');
+  const path = `applications/${params.applicationId}/messages/${messageId}`;
+  try {
+    await setDoc(doc(db, 'applications', params.applicationId, 'messages', messageId), {
+      id: messageId,
+      applicationId: params.applicationId,
+      senderUid: caller.uid,
+      senderRole: params.role,
+      senderName: (
+        caller.displayName ||
+        caller.email ||
+        (params.role === 'admin' ? 'Channel Team' : 'Applicant')
+      ).slice(0, 100),
+      senderEmail: (caller.email || '').slice(0, 200),
+      body: parsed.data.body,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  if (params.role === 'admin') {
+    await writeActivityLog({
+      category: 'application',
+      action: 'Sent Direct Message',
+      targetId: params.applicationId,
+      summary: `Sent DM on ${params.applicationId}${params.applicantName ? ` (${params.applicantName})` : ''}.`,
+    });
+  } else {
+    try {
+      const token = await caller.getIdToken();
+      await fetch('/api/discord/dm-alert', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          event: 'direct_message',
+          channelName: params.channelName,
+          applicationId: params.applicationId,
+          applicantName: params.applicantName || caller.displayName || caller.email || 'Applicant',
+          messagePreview: parsed.data.body.slice(0, 300),
+          senderRole: 'applicant',
+        }),
+      });
+    } catch {
+      // Non-fatal alert
+    }
+  }
+}
+
+export async function sendApplicantStatusViaDiscordDm(params: {
+  applicationId: string;
+  channelName: string;
+  programTitle?: string;
+  applicantName: string;
+  youtubeHandle?: string;
+  status: ApplicationStatus;
+  publicApplicantNotes?: string;
+  recipientUserId?: string;
+  discordHandle?: string;
+  saveResolvedUserId?: boolean;
+}): Promise<{
+  ok: boolean;
+  recipientUserId: string;
+  resolvedFromHandle: boolean;
+  message: string;
+}> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+
+  const cleanRecipientId = (params.recipientUserId || '').trim();
+  if (cleanRecipientId && !/^\d{15,24}$/.test(cleanRecipientId)) {
+    throw new Error('Applicant Discord User ID must be a 15–24 digit numeric Snowflake ID.');
+  }
+
+  const storedMedia = loadCustomPortalMedia();
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/discord/send-applicant-status-dm', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      applicationId: params.applicationId,
+      channelName: params.channelName,
+      programTitle: params.programTitle,
+      applicantName: params.applicantName,
+      youtubeHandle: params.youtubeHandle,
+      status: params.status,
+      publicApplicantNotes: params.publicApplicantNotes,
+      recipientUserId: cleanRecipientId || undefined,
+      discordHandle: params.discordHandle?.trim() || undefined,
+      embedImageUrl: storedMedia.discordEmbedBannerUrl || undefined,
+      embedThumbnailUrl: storedMedia.discordEmbedThumbnailUrl || undefined,
+    }),
+  });
+
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    recipientUserId?: string;
+    resolvedFromHandle?: boolean;
+    message?: string;
+    error?: string;
+  }>(resp, 'Failed to send application status via Discord DM');
+
+  if (!resp.ok || !data.ok || !data.recipientUserId) {
+    throw new Error(data.error || 'Failed to send application status via Discord DM.');
+  }
+
+  if (
+    params.saveResolvedUserId &&
+    data.recipientUserId &&
+    data.recipientUserId !== cleanRecipientId
+  ) {
+    try {
+      await updateDoc(doc(db, 'applications', params.applicationId), {
+        discordUserId: data.recipientUserId,
+        reviewedBy: caller.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if saving auto-resolved ID fails
+    }
+  }
+
+  await writeActivityLog({
+    category: 'application',
+    action: `Applicant Status Discord DM (${params.status})`,
+    targetId: params.applicationId,
+    summary: `Sent "${params.status}" status update via Discord DM to ${params.applicantName} (User ID ${data.recipientUserId}).`,
+  });
+
+  return {
+    ok: true,
+    recipientUserId: data.recipientUserId,
+    resolvedFromHandle: Boolean(data.resolvedFromHandle),
+    message:
+      data.message ||
+      `Application status (${params.status}) delivered via Discord DM to ${data.recipientUserId}.`,
+  };
+}
+
+export async function triggerDiscordStatusNotification(params: {
+  channelName: string;
+  applicationId: string;
+  programTitle?: string;
+  applicantName: string;
+  youtubeHandle: string;
+  status: ApplicationStatus;
+  publicApplicantNotes?: string;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) return;
+  try {
+    const storedMedia = loadCustomPortalMedia();
+    const token = await caller.getIdToken();
+    await fetch('/api/discord/notify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        event: 'status_change',
+        channelName: params.channelName,
+        applicationId: params.applicationId,
+        programTitle: params.programTitle,
+        applicantName: params.applicantName,
+        youtubeHandle: params.youtubeHandle,
+        status: params.status,
+        publicApplicantNotes: params.publicApplicantNotes,
+        embedImageUrl: storedMedia.discordEmbedBannerUrl || undefined,
+        embedThumbnailUrl: storedMedia.discordEmbedThumbnailUrl || undefined,
+      }),
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function triggerDiscordAdminInviteNotification(params: {
+  channelName: string;
+  invitedEmail: string;
+  roleLabel: string;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) return;
+  try {
+    const storedMedia = loadCustomPortalMedia();
+    const token = await caller.getIdToken();
+    await fetch('/api/discord/notify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        event: 'admin_invite',
+        channelName: params.channelName,
+        invitedEmail: params.invitedEmail,
+        roleLabel: params.roleLabel,
+        embedImageUrl: storedMedia.discordEmbedBannerUrl || undefined,
+        embedThumbnailUrl: storedMedia.discordEmbedThumbnailUrl || undefined,
+      }),
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function saveAdminInviteConfig(params: {
+  invitesEnabled: boolean;
+  defaultExpiryHours: number;
+  defaultRoleLabel: string;
+  requireExactEmailMatch: boolean;
+  customWelcomeNote: string;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const parsed = adminInviteConfigSchema.safeParse(params);
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const path = 'admin_integrations/invite_config';
+  try {
+    await setDoc(doc(db, 'admin_integrations', 'invite_config'), {
+      id: 'invite_config',
+      invitesEnabled: parsed.data.invitesEnabled,
+      defaultExpiryHours: parsed.data.defaultExpiryHours,
+      defaultRoleLabel: parsed.data.defaultRoleLabel,
+      requireExactEmailMatch: parsed.data.requireExactEmailMatch,
+      customWelcomeNote: parsed.data.customWelcomeNote,
+      updatedBy: caller.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Admin Invite Settings Updated',
+      targetId: 'invite_config',
+      summary: `Admin invite links ${parsed.data.invitesEnabled ? 'enabled' : 'paused'} · Default role: ${parsed.data.defaultRoleLabel} (${parsed.data.defaultExpiryHours}h).`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function sendAdminInviteViaDiscordDm(params: {
+  inviteId: string;
+  recipientUserId: string;
+  channelName: string;
+  updateInviteTarget?: boolean;
+}): Promise<{ ok: boolean; message: string }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const cleanUserId = params.recipientUserId.trim();
+  if (!/^\d{15,24}$/.test(cleanUserId)) {
+    throw new Error('Teammate Discord User ID must be a 15–24 digit numeric Snowflake ID.');
+  }
+
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/discord/send-team-invite-dm', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      inviteId: params.inviteId,
+      recipientUserId: cleanUserId,
+      channelName: params.channelName,
+    }),
+  });
+  const data = await safeParseApiJson<{ ok?: boolean; message?: string; error?: string }>(
+    resp,
+    'Failed to send team invite via Discord DM'
+  );
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to send team invite via Discord DM.');
+  }
+
+  if (params.updateInviteTarget) {
+    try {
+      await updateDoc(doc(db, 'admin_invites', params.inviteId), {
+        targetDiscordUserId: cleanUserId,
+      });
+    } catch {
+      // Non-fatal if invite metadata update is skipped
+    }
+  }
+
+  await writeActivityLog({
+    category: 'admin',
+    action: 'Admin Invite Sent via Discord DM',
+    targetId: params.inviteId,
+    summary: `Dispatched private one-time team invite link via Discord DM to User ID ${cleanUserId}.`,
+  });
+
+  return {
+    ok: true,
+    message: data.message || `Team invitation sent via Discord DM to User ID ${cleanUserId}.`,
+  };
+}
+
+export async function createAdminInvite(params: {
+  invitedEmail: string;
+  roleLabel: string;
+  expiryHours: number;
+  welcomeNote: string;
+  channelName: string;
+  targetDiscordUserId?: string;
+  permissions?: AdminPermissions;
+  sendViaDiscordDm?: boolean;
+}): Promise<{ inviteId: string; inviteUrl: string; dmSent: boolean; dmError?: string }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const parsed = createAdminInviteSchema.safeParse({
+    invitedEmail: params.invitedEmail,
+    roleLabel: params.roleLabel,
+    expiryHours: params.expiryHours,
+    welcomeNote: params.welcomeNote,
+    targetDiscordUserId: params.targetDiscordUserId || '',
+    permissions: params.permissions || DEFAULT_REVIEWER_PERMISSIONS,
+  });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const inviteId = generateSecureInviteId();
+  const normalizedEmail = parsed.data.invitedEmail.trim().toLowerCase();
+  const targetDiscordUserId = (parsed.data.targetDiscordUserId || '').trim();
+  const cleanPermissions = resolveAdminPermissions(
+    parsed.data.permissions || DEFAULT_REVIEWER_PERMISSIONS,
+    false
+  );
+  const expiresAt = Timestamp.fromDate(
+    new Date(Date.now() + parsed.data.expiryHours * 3600_000)
+  );
+  const path = `admin_invites/${inviteId}`;
+
+  try {
+    await setDoc(doc(db, 'admin_invites', inviteId), {
+      id: inviteId,
+      invitedEmail: normalizedEmail,
+      invitedBy: caller.uid,
+      invitedByEmail: (caller.email || '').slice(0, 200),
+      roleLabel: parsed.data.roleLabel,
+      welcomeNote: parsed.data.welcomeNote,
+      ...(targetDiscordUserId ? { targetDiscordUserId } : {}),
+      permissions: cleanPermissions,
+      status: 'pending' as AdminInviteStatus,
+      acceptedByUid: '',
+      expiresAt,
+      acceptedAt: null,
+      createdAt: serverTimestamp(),
+    });
+
+    const grantedCount = ADMIN_PERMISSION_META.filter((m) => cleanPermissions[m.key]).length;
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Admin Invite Created',
+      targetId: inviteId,
+      summary: `Created ${parsed.data.roleLabel} invite (${grantedCount}/7 permissions) for ${normalizedEmail} (expires in ${parsed.data.expiryHours}h).`,
+    });
+
+    void triggerDiscordAdminInviteNotification({
+      channelName: params.channelName,
+      invitedEmail: normalizedEmail,
+      roleLabel: parsed.data.roleLabel,
+    });
+
+    let dmSent = false;
+    let dmError: string | undefined;
+    if (params.sendViaDiscordDm && targetDiscordUserId) {
+      try {
+        await sendAdminInviteViaDiscordDm({
+          inviteId,
+          recipientUserId: targetDiscordUserId,
+          channelName: params.channelName,
+          updateInviteTarget: false,
+        });
+        dmSent = true;
+      } catch (err) {
+        dmError = err instanceof Error ? err.message : 'Unable to deliver Discord DM.';
+      }
+    }
+
+    return {
+      inviteId,
+      inviteUrl: `${window.location.origin}/admin?invite=${encodeURIComponent(inviteId)}`,
+      dmSent,
+      dmError,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function revokeAdminInvite(invite: AdminInviteRecord): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const path = `admin_invites/${invite.id}`;
+  try {
+    await updateDoc(doc(db, 'admin_invites', invite.id), {
+      status: 'revoked' as AdminInviteStatus,
+    });
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Admin Invite Revoked',
+      targetId: invite.id,
+      summary: `Revoked pending admin invite for ${invite.invitedEmail}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdminInvite(inviteId: string, invitedEmail: string): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Channel owner authentication required.');
+  const path = `admin_invites/${inviteId}`;
+  try {
+    await deleteDoc(doc(db, 'admin_invites', inviteId));
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Admin Invite Deleted',
+      targetId: inviteId,
+      summary: `Deleted invite record for ${invitedEmail}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchAdminInviteForAcceptance(
+  inviteId: string
+): Promise<AdminInviteRecord | null> {
+  const cleanId = inviteId.trim();
+  if (!/^[a-zA-Z0-9_-]{24,64}$/.test(cleanId)) {
+    throw new Error('This invitation link format is invalid.');
+  }
+  try {
+    const snap = await getDoc(doc(db, 'admin_invites', cleanId));
+    if (!snap.exists()) return null;
+    return mapAdminInviteDoc(snap.data());
+  } catch (error) {
+    const message = error instanceof Error ? error.message.toLowerCase() : '';
+    if (message.includes('permission') || message.includes('insufficient')) {
+      throw new Error(
+        'This invite link is locked to a specific invited email address. Sign in with the matching Google account.'
+      );
+    }
+    throw error;
+  }
+}
+
+export async function acceptAdminInvite(invite: AdminInviteRecord): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified || !caller.email) {
+    throw new Error('Please sign in with a verified Google account first.');
+  }
+  const callerEmail = caller.email.trim().toLowerCase();
+  if (callerEmail !== invite.invitedEmail.trim().toLowerCase()) {
+    throw new Error(
+      `This invite was issued for ${invite.invitedEmail}, but you are signed in as ${callerEmail}.`
+    );
+  }
+  if (invite.status !== 'pending') {
+    throw new Error(`This invitation is already ${invite.status}.`);
+  }
+  if (invite.expiresAt && invite.expiresAt.getTime() <= Date.now()) {
+    throw new Error('This invitation link has expired. Ask the channel owner for a new invite.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'admin_invites', invite.id), {
+    status: 'accepted' as AdminInviteStatus,
+    acceptedByUid: caller.uid,
+    acceptedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'admins', caller.uid), {
+    userId: caller.uid,
+    email: callerEmail,
+    grantedBy: invite.invitedBy,
+    roleLabel: invite.roleLabel || 'Moderator Reviewer',
+    inviteId: invite.id,
+    ...(invite.permissions
+      ? { permissions: resolveAdminPermissions(invite.permissions, true) }
+      : {}),
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `admin_invites/${invite.id}`);
+  }
+}
+
+function mergeSiteCustomization(raw: unknown): SiteCustomization {
+  if (!raw || typeof raw !== 'object') return DEFAULT_SITE_CUSTOMIZATION;
+  const obj = raw as Record<string, unknown>;
+  return {
+    ...DEFAULT_SITE_CUSTOMIZATION,
+    ...(obj as Partial<SiteCustomization>),
+    showBackgroundGrid: false,
+    chatScenarios:
+      Array.isArray(obj.chatScenarios) && obj.chatScenarios.length > 0
+        ? (obj.chatScenarios as SiteCustomization['chatScenarios'])
+        : DEFAULT_SITE_CUSTOMIZATION.chatScenarios,
+    aboutResponsibilities:
+      Array.isArray(obj.aboutResponsibilities) && obj.aboutResponsibilities.length > 0
+        ? (obj.aboutResponsibilities as SiteCustomization['aboutResponsibilities'])
+        : DEFAULT_SITE_CUSTOMIZATION.aboutResponsibilities,
+    processSteps:
+      Array.isArray(obj.processSteps) && obj.processSteps.length > 0
+        ? (obj.processSteps as SiteCustomization['processSteps'])
+        : DEFAULT_SITE_CUSTOMIZATION.processSteps,
+    smpConfig: {
+      ...DEFAULT_SMP_CONFIG,
+      ...(obj.smpConfig && typeof obj.smpConfig === 'object'
+        ? (obj.smpConfig as Partial<SiteCustomization['smpConfig']>)
+        : {}),
+    },
+    smpWarps: Array.isArray(obj.smpWarps)
+      ? (obj.smpWarps as SiteCustomization['smpWarps'])
+      : [],
+    smpEvents: Array.isArray(obj.smpEvents)
+      ? (obj.smpEvents as SiteCustomization['smpEvents'])
+      : [],
+    launchCountdown: {
+      ...DEFAULT_LAUNCH_COUNTDOWN,
+      ...(obj.launchCountdown && typeof obj.launchCountdown === 'object'
+        ? (obj.launchCountdown as Partial<NonNullable<SiteCustomization['launchCountdown']>>)
+        : {}),
+    },
+    leaderboardSeasonLabel:
+      typeof obj.leaderboardSeasonLabel === 'string' && obj.leaderboardSeasonLabel.trim()
+        ? obj.leaderboardSeasonLabel
+        : DEFAULT_SITE_CUSTOMIZATION.leaderboardSeasonLabel,
+    leaderboardEntries: Array.isArray(obj.leaderboardEntries)
+      ? (obj.leaderboardEntries as SiteCustomization['leaderboardEntries'])
+      : DEFAULT_SITE_CUSTOMIZATION.leaderboardEntries,
+    teamMembers:
+      Array.isArray(obj.teamMembers) && obj.teamMembers.length > 0
+        ? (obj.teamMembers as SiteCustomization['teamMembers'])
+        : DEFAULT_SITE_CUSTOMIZATION.teamMembers,
+  };
+}
+
+export function mapRecruitmentConfigDoc(data: Record<string, unknown>): RecruitmentConfig {
+  const rawName = String(data.channelName || '').trim();
+  const isLegacyDefault =
+    !rawName || rawName === 'TubeGuard Studio' || rawName === 'SodaCraftTamil';
+  if (isLegacyDefault) {
+    return {
+      ...DEFAULT_RECRUITMENT_CONFIG,
+      updatedBy: String(data.updatedBy || DEFAULT_RECRUITMENT_CONFIG.updatedBy),
+      updatedAt: toDate(data.updatedAt),
+    };
+  }
+  const resolvedName = rawName;
+
+  const mapQuestion = (q: ApplicationQuestion, idx: number): ApplicationQuestion => ({
+    id: String(q?.id || `q_${idx + 1}`),
+    prompt: String(q?.prompt || ''),
+    placeholder: q?.placeholder ? String(q.placeholder) : '',
+    required: Boolean(q?.required ?? true),
+    type: q?.type || 'textarea',
+    options: Array.isArray(q?.options) ? q.options.map(String).filter(Boolean) : undefined,
+  });
+
+  const requirements = Array.isArray(data.requirements)
+    ? data.requirements.map((item) => String(item))
+    : DEFAULT_RECRUITMENT_CONFIG.requirements;
+
+  const questions = Array.isArray(data.questions)
+    ? (data.questions as ApplicationQuestion[]).map(mapQuestion)
+    : DEFAULT_RECRUITMENT_CONFIG.questions;
+
+  const programs: ApplicationProgram[] =
+    Array.isArray(data.programs) && data.programs.length > 0
+      ? (data.programs as ApplicationProgram[]).map((p, idx) => ({
+          id: String(p.id || `program-${idx + 1}`),
+          title: String(p.title || 'Moderator Application'),
+          badge: String(p.badge || ''),
+          description: String(p.description || ''),
+          availability: (p.availability as ApplicationProgram['availability']) || 'open',
+          accentColor: p.accentColor ? String(p.accentColor) : '',
+          ctaLabel: p.ctaLabel ? String(p.ctaLabel) : '',
+          minimumAge:
+            typeof p.minimumAge === 'number' && p.minimumAge >= 13 && p.minimumAge <= 25
+              ? p.minimumAge
+              : 13,
+          applyInstructions: p.applyInstructions ? String(p.applyInstructions) : '',
+          successMessage: p.successMessage ? String(p.successMessage) : '',
+          sectionHeadings: p.sectionHeadings
+            ? {
+                personalTitle: String(p.sectionHeadings.personalTitle || ''),
+                youtubeTitle: String(p.sectionHeadings.youtubeTitle || ''),
+                experienceTitle: String(p.sectionHeadings.experienceTitle || ''),
+                questionsTitle: String(p.sectionHeadings.questionsTitle || ''),
+              }
+            : undefined,
+          requirements:
+            Array.isArray(p.requirements) && p.requirements.length > 0
+              ? p.requirements.map(String)
+              : requirements,
+          questions:
+            Array.isArray(p.questions) && p.questions.length > 0
+              ? (p.questions as ApplicationQuestion[]).map(mapQuestion)
+              : questions,
+        }))
+      : [
+          {
+            ...DEFAULT_PROGRAMS[0],
+            availability: (data.availability as RecruitmentConfig['availability']) || 'open',
+            requirements,
+            questions,
+          },
+        ];
+
+  return {
+    id: String(data.id || 'global'),
+    channelName: resolvedName,
+    channelTagline: String(data.channelTagline || DEFAULT_RECRUITMENT_CONFIG.channelTagline),
+    availability: (data.availability as RecruitmentConfig['availability']) || 'open',
+    availabilityBanner: String(
+      data.availabilityBanner || DEFAULT_RECRUITMENT_CONFIG.availabilityBanner
+    ),
+    requirements,
+    questions,
+    siteCustomization: mergeSiteCustomization(data.siteCustomization),
+    programs,
+    updatedBy: String(data.updatedBy || 'system'),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapApplicationDoc(data: Record<string, unknown>): ModeratorApplication {
+  return {
+    id: String(data.id || ''),
+    lookupHash: String(data.lookupHash || ''),
+    applicantUid: data.applicantUid ? String(data.applicantUid) : undefined,
+    programId: String(data.programId || 'yt-moderator'),
+    programTitle: String(data.programTitle || 'YouTube Livestream Moderator'),
+    fullName: String(data.fullName || ''),
+    email: String(data.email || ''),
+    age: Number(data.age || 18),
+    country: String(data.country || ''),
+    discordHandle: data.discordHandle ? String(data.discordHandle) : '',
+    discordUserId: data.discordUserId ? String(data.discordUserId) : '',
+    preferredContact: (data.preferredContact as PreferredContactMethod) || 'Portal DM',
+    youtubeChannelName: String(data.youtubeChannelName || ''),
+    youtubeChannelUrl: String(data.youtubeChannelUrl || ''),
+    youtubeHandle: String(data.youtubeHandle || ''),
+    subscriberCount: String(data.subscriberCount || ''),
+    channelCreationYear: String(data.channelCreationYear || ''),
+    previouslyModerator: data.previouslyModerator === 'Yes' ? 'Yes' : 'No',
+    watchingDuration: String(data.watchingDuration || ''),
+    livestreamFrequency: String(data.livestreamFrequency || ''),
+    chatActivity: String(data.chatActivity || ''),
+    moderatedOtherChannels: String(data.moderatedOtherChannels || ''),
+    answers: (data.answers as Record<string, string>) || {},
+    acceptedPrivacyPolicy: Boolean(data.acceptedPrivacyPolicy),
+    confirmedAccuracy: Boolean(data.confirmedAccuracy),
+    status: (data.status as ApplicationStatus) || 'Submitted',
+    privateAdminNotes: String(data.privateAdminNotes || ''),
+    publicApplicantNotes: String(data.publicApplicantNotes || ''),
+    reviewedBy: String(data.reviewedBy || ''),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapLookupDoc(data: Record<string, unknown>): ApplicationStatusLookup {
+  return {
+    lookupHash: String(data.lookupHash || ''),
+    applicationId: String(data.applicationId || ''),
+    programId: data.programId ? String(data.programId) : 'yt-moderator',
+    programTitle: data.programTitle ? String(data.programTitle) : 'YouTube Livestream Moderator',
+    applicantName: String(data.applicantName || ''),
+    youtubeHandle: String(data.youtubeHandle || ''),
+    status: (data.status as ApplicationStatus) || 'Submitted',
+    publicApplicantNotes: String(data.publicApplicantNotes || ''),
+    submittedAt: toDate(data.submittedAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapEmailLogDoc(data: Record<string, unknown>): EmailDeliveryLog {
+  return {
+    id: String(data.id || ''),
+    applicationId: String(data.applicationId || ''),
+    recipientName: String(data.recipientName || ''),
+    recipientEmail: String(data.recipientEmail || ''),
+    templateKey: (data.templateKey as EmailTemplateKey) || 'submitted',
+    subject: String(data.subject || ''),
+    deliveryStatus: (data.deliveryStatus as EmailDeliveryLog['deliveryStatus']) || 'preview_only',
+    provider: String(data.provider || ''),
+    errorMessage: String(data.errorMessage || ''),
+    triggeredBy: String(data.triggeredBy || ''),
+    createdAt: toDate(data.createdAt),
+  };
+}
+
+export function mapActivityLogDoc(data: Record<string, unknown>): ActivityReportEntry {
+  return {
+    id: String(data.id || ''),
+    actorUid: String(data.actorUid || ''),
+    actorName: String(data.actorName || ''),
+    actorEmail: String(data.actorEmail || ''),
+    category: (data.category as ActivityReportEntry['category']) || 'application',
+    action: String(data.action || ''),
+    targetId: String(data.targetId || ''),
+    summary: String(data.summary || ''),
+    createdAt: toDate(data.createdAt),
+  };
+}
+
+export function mapAdminDoc(data: Record<string, unknown>): AdminRecord {
+  return {
+    userId: String(data.userId || ''),
+    email: String(data.email || ''),
+    grantedBy: String(data.grantedBy || ''),
+    roleLabel: data.roleLabel ? String(data.roleLabel) : undefined,
+    inviteId: data.inviteId ? String(data.inviteId) : undefined,
+    permissions: data.permissions
+      ? resolveAdminPermissions(data.permissions as Partial<AdminPermissions>, true)
+      : undefined,
+    createdAt: toDate(data.createdAt),
+  };
+}
+
+export function mapDiscordConfigDoc(data: Record<string, unknown>): DiscordNotificationConfig {
+  return {
+    id: 'discord',
+    enabled: Boolean(data.enabled ?? DEFAULT_DISCORD_CONFIG.enabled),
+    webhookUrl: String(data.webhookUrl || ''),
+    botUsername: String(data.botUsername || DEFAULT_DISCORD_CONFIG.botUsername),
+    avatarUrl: String(data.avatarUrl || ''),
+    mentionRoleId: String(data.mentionRoleId || ''),
+    embedColor: String(data.embedColor || DEFAULT_DISCORD_CONFIG.embedColor),
+    notifyOnSubmitted: Boolean(
+      data.notifyOnSubmitted ?? DEFAULT_DISCORD_CONFIG.notifyOnSubmitted
+    ),
+    notifyOnStatusChange: Boolean(
+      data.notifyOnStatusChange ?? DEFAULT_DISCORD_CONFIG.notifyOnStatusChange
+    ),
+    notifyOnAdminInvite: Boolean(
+      data.notifyOnAdminInvite ?? DEFAULT_DISCORD_CONFIG.notifyOnAdminInvite
+    ),
+    dmEnabled: Boolean(data.dmEnabled ?? DEFAULT_DISCORD_CONFIG.dmEnabled),
+    dmRecipientUserIds: String(data.dmRecipientUserIds || ''),
+    botToken: String(data.botToken || ''),
+    notifyApplicantStatusDm: Boolean(
+      data.notifyApplicantStatusDm ?? DEFAULT_DISCORD_CONFIG.notifyApplicantStatusDm
+    ),
+    updatedBy: String(data.updatedBy || 'system'),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapDirectMessageDoc(data: Record<string, unknown>): ApplicationDirectMessage {
+  return {
+    id: String(data.id || ''),
+    applicationId: String(data.applicationId || ''),
+    senderUid: String(data.senderUid || ''),
+    senderRole: data.senderRole === 'admin' ? 'admin' : 'applicant',
+    senderName: String(data.senderName || ''),
+    senderEmail: String(data.senderEmail || ''),
+    body: String(data.body || ''),
+    createdAt: toDate(data.createdAt),
+  };
+}
+
+export function mapAdminInviteConfigDoc(data: Record<string, unknown>): AdminInviteConfig {
+  return {
+    id: 'invite_config',
+    invitesEnabled: Boolean(data.invitesEnabled ?? DEFAULT_ADMIN_INVITE_CONFIG.invitesEnabled),
+    defaultExpiryHours:
+      typeof data.defaultExpiryHours === 'number'
+        ? data.defaultExpiryHours
+        : DEFAULT_ADMIN_INVITE_CONFIG.defaultExpiryHours,
+    defaultRoleLabel: String(
+      data.defaultRoleLabel || DEFAULT_ADMIN_INVITE_CONFIG.defaultRoleLabel
+    ),
+    requireExactEmailMatch: Boolean(
+      data.requireExactEmailMatch ?? DEFAULT_ADMIN_INVITE_CONFIG.requireExactEmailMatch
+    ),
+    customWelcomeNote: String(
+      data.customWelcomeNote ?? DEFAULT_ADMIN_INVITE_CONFIG.customWelcomeNote
+    ),
+    updatedBy: String(data.updatedBy || 'system'),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export function mapAdminInviteDoc(data: Record<string, unknown>): AdminInviteRecord {
+  return {
+    id: String(data.id || ''),
+    invitedEmail: String(data.invitedEmail || ''),
+    invitedBy: String(data.invitedBy || ''),
+    invitedByEmail: String(data.invitedByEmail || ''),
+    roleLabel: String(data.roleLabel || 'Moderator Reviewer'),
+    welcomeNote: String(data.welcomeNote || ''),
+    targetDiscordUserId: data.targetDiscordUserId ? String(data.targetDiscordUserId) : undefined,
+    permissions: data.permissions
+      ? resolveAdminPermissions(data.permissions as Partial<AdminPermissions>, false)
+      : undefined,
+    status: (data.status as AdminInviteStatus) || 'pending',
+    acceptedByUid: String(data.acceptedByUid || ''),
+    expiresAt: toDate(data.expiresAt),
+    acceptedAt: toDate(data.acceptedAt),
+    createdAt: toDate(data.createdAt),
+  };
+}

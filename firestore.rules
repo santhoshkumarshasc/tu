@@ -1,0 +1,679 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteId(id) {
+      return id is string && id.size() >= 24 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidApplicationId(id) {
+      return id is string && id.size() == 17 && id.matches('^YTMOD-[0-9]{4}-[A-Z0-9]{6}$');
+    }
+
+    function isValidSha256Hash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmail() {
+      return isVerified() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail() &&
+        request.auth.token.email.lower() == 'teamsodacrafttamil@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function hasAdminPermission(perm) {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        (
+          !get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.keys().hasAny(['permissions']) ||
+          (
+            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions is map &&
+            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions.keys().hasAny([perm]) &&
+            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions[perm] == true
+          )
+        )
+      );
+    }
+
+    // Validation Blueprints
+    function isValidAdminPermissions(perms) {
+      return perms is map &&
+        perms.keys().hasAll([
+          'reviewApplications',
+          'deleteApplications',
+          'customizeSite',
+          'managePrograms',
+          'manageDiscord',
+          'manageEmails',
+          'manageTeam'
+        ]) &&
+        perms.keys().hasOnly([
+          'reviewApplications',
+          'deleteApplications',
+          'customizeSite',
+          'managePrograms',
+          'manageDiscord',
+          'manageEmails',
+          'manageTeam'
+        ]) &&
+        perms.reviewApplications is bool &&
+        perms.deleteApplications is bool &&
+        perms.customizeSite is bool &&
+        perms.managePrograms is bool &&
+        perms.manageDiscord is bool &&
+        perms.manageEmails is bool &&
+        perms.manageTeam is bool;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['userId', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'email', 'grantedBy', 'roleLabel', 'inviteId', 'permissions', 'createdAt']) &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        (!data.keys().hasAny(['roleLabel']) || (data.roleLabel is string && data.roleLabel.size() <= 60)) &&
+        (!data.keys().hasAny(['inviteId']) || (data.inviteId is string && isValidInviteId(data.inviteId))) &&
+        (!data.keys().hasAny(['permissions']) || isValidAdminPermissions(data.permissions)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDiscordConfig(data) {
+      return data.keys().hasAll(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt']) &&
+        data.id == 'discord' &&
+        data.enabled is bool &&
+        data.webhookUrl is string && data.webhookUrl.size() <= 300 &&
+        data.botUsername is string && data.botUsername.size() >= 1 && data.botUsername.size() <= 80 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 400 &&
+        data.mentionRoleId is string && data.mentionRoleId.size() <= 32 &&
+        data.embedColor is string && data.embedColor.size() == 7 &&
+        data.notifyOnSubmitted is bool &&
+        data.notifyOnStatusChange is bool &&
+        data.notifyOnAdminInvite is bool &&
+        (!data.keys().hasAny(['dmEnabled']) || data.dmEnabled is bool) &&
+        (!data.keys().hasAny(['dmRecipientUserIds']) || (data.dmRecipientUserIds is string && data.dmRecipientUserIds.size() <= 300)) &&
+        (!data.keys().hasAny(['botToken']) || (data.botToken is string && data.botToken.size() <= 200)) &&
+        (!data.keys().hasAny(['notifyApplicantStatusDm']) || data.notifyApplicantStatusDm is bool) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInviteConfig(data) {
+      return data.keys().hasAll(['id', 'invitesEnabled', 'defaultExpiryHours', 'defaultRoleLabel', 'requireExactEmailMatch', 'customWelcomeNote', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'invitesEnabled', 'defaultExpiryHours', 'defaultRoleLabel', 'requireExactEmailMatch', 'customWelcomeNote', 'updatedBy', 'updatedAt']) &&
+        data.id == 'invite_config' &&
+        data.invitesEnabled is bool &&
+        data.defaultExpiryHours is number && data.defaultExpiryHours >= 1 && data.defaultExpiryHours <= 720 &&
+        data.defaultRoleLabel is string && data.defaultRoleLabel.size() >= 2 && data.defaultRoleLabel.size() <= 60 &&
+        data.requireExactEmailMatch is bool &&
+        data.customWelcomeNote is string && data.customWelcomeNote.size() <= 400 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminInvite(data, inviteId) {
+      return data.keys().hasAll(['id', 'invitedEmail', 'invitedBy', 'invitedByEmail', 'roleLabel', 'welcomeNote', 'status', 'acceptedByUid', 'expiresAt', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'invitedEmail', 'invitedBy', 'invitedByEmail', 'roleLabel', 'welcomeNote', 'targetDiscordUserId', 'permissions', 'status', 'acceptedByUid', 'expiresAt', 'acceptedAt', 'createdAt']) &&
+        isValidInviteId(data.id) &&
+        data.id == inviteId &&
+        data.invitedEmail is string && data.invitedEmail.size() >= 5 && data.invitedEmail.size() <= 200 &&
+        data.invitedBy is string && data.invitedBy.size() >= 1 && data.invitedBy.size() <= 128 &&
+        data.invitedByEmail is string && data.invitedByEmail.size() <= 200 &&
+        data.roleLabel is string && data.roleLabel.size() >= 2 && data.roleLabel.size() <= 60 &&
+        data.welcomeNote is string && data.welcomeNote.size() <= 400 &&
+        (!data.keys().hasAny(['targetDiscordUserId']) || (data.targetDiscordUserId is string && data.targetDiscordUserId.size() <= 32)) &&
+        (!data.keys().hasAny(['permissions']) || isValidAdminPermissions(data.permissions)) &&
+        data.status in ['pending', 'accepted', 'revoked'] &&
+        data.acceptedByUid is string && data.acceptedByUid.size() <= 128 &&
+        data.expiresAt is timestamp &&
+        (!data.keys().hasAny(['acceptedAt']) || data.acceptedAt == null || data.acceptedAt is timestamp) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSiteCustomization(custom) {
+      return custom is map &&
+        custom.keys().hasAll(['primaryAccentColor', 'heroStartColor', 'heroEndColor', 'pageBgColor', 'surfaceTintColor', 'inkColor', 'displayFont', 'heroTitle']) &&
+        custom.primaryAccentColor is string && custom.primaryAccentColor.size() == 7 &&
+        custom.heroStartColor is string && custom.heroStartColor.size() == 7 &&
+        custom.heroEndColor is string && custom.heroEndColor.size() == 7 &&
+        custom.pageBgColor is string && custom.pageBgColor.size() == 7 &&
+        custom.surfaceTintColor is string && custom.surfaceTintColor.size() == 7 &&
+        custom.inkColor is string && custom.inkColor.size() == 7 &&
+        custom.displayFont in ['Barlow Condensed', 'Anton', 'Bebas Neue', 'Archivo Black'] &&
+        custom.heroTitle is string && custom.heroTitle.size() >= 2 && custom.heroTitle.size() <= 120 &&
+        (!custom.keys().hasAny(['allowApplicantDm']) || custom.allowApplicantDm is bool);
+    }
+
+    function isValidProgramsList(programs) {
+      return programs is list &&
+        programs.size() >= 1 &&
+        programs.size() <= 15 &&
+        programs[0] is map &&
+        programs[0].keys().hasAll(['id', 'title', 'availability', 'requirements', 'questions']) &&
+        programs[0].id is string && programs[0].id.size() >= 2 && programs[0].id.size() <= 64 &&
+        programs[0].title is string && programs[0].title.size() >= 2 && programs[0].title.size() <= 120 &&
+        programs[0].availability in ['open', 'paused', 'closed'];
+    }
+
+    function isValidRecruitmentConfig(data, configId) {
+      return data.keys().hasAll(['id', 'channelName', 'channelTagline', 'availability', 'availabilityBanner', 'requirements', 'questions', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'channelName', 'channelTagline', 'availability', 'availabilityBanner', 'requirements', 'questions', 'siteCustomization', 'programs', 'updatedBy', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == configId &&
+        data.channelName is string && data.channelName.size() >= 2 && data.channelName.size() <= 100 &&
+        data.channelTagline is string && data.channelTagline.size() >= 2 && data.channelTagline.size() <= 240 &&
+        data.availability in ['open', 'paused', 'closed'] &&
+        data.availabilityBanner is string && data.availabilityBanner.size() <= 220 &&
+        data.requirements is list && data.requirements.size() >= 1 && data.requirements.size() <= 20 &&
+        data.requirements[0] is string && data.requirements[0].size() >= 2 && data.requirements[0].size() <= 200 &&
+        data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 20 &&
+        data.questions[0] is map &&
+        data.questions[0].keys().hasAll(['id', 'prompt', 'required']) &&
+        (!data.keys().hasAny(['siteCustomization']) || isValidSiteCustomization(data.siteCustomization)) &&
+        (!data.keys().hasAny(['programs']) || isValidProgramsList(data.programs)) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data, applicationId) {
+      return data.keys().hasAll([
+          'id', 'lookupHash', 'fullName', 'email', 'age', 'country',
+          'youtubeChannelName', 'youtubeChannelUrl', 'youtubeHandle',
+          'subscriberCount', 'channelCreationYear', 'previouslyModerator',
+          'watchingDuration', 'livestreamFrequency', 'chatActivity',
+          'moderatedOtherChannels', 'answers', 'acceptedPrivacyPolicy',
+          'confirmedAccuracy', 'status', 'privateAdminNotes',
+          'publicApplicantNotes', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'lookupHash', 'applicantUid', 'programId', 'programTitle',
+          'fullName', 'email', 'age', 'country', 'discordHandle', 'discordUserId', 'preferredContact',
+          'youtubeChannelName', 'youtubeChannelUrl', 'youtubeHandle',
+          'subscriberCount', 'channelCreationYear', 'previouslyModerator',
+          'watchingDuration', 'livestreamFrequency', 'chatActivity',
+          'moderatedOtherChannels', 'answers', 'acceptedPrivacyPolicy',
+          'confirmedAccuracy', 'status', 'privateAdminNotes',
+          'publicApplicantNotes', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidApplicationId(data.id) &&
+        data.id == applicationId &&
+        isValidSha256Hash(data.lookupHash) &&
+        (!data.keys().hasAny(['programId']) || (data.programId is string && data.programId.size() >= 1 && data.programId.size() <= 64)) &&
+        (!data.keys().hasAny(['programTitle']) || (data.programTitle is string && data.programTitle.size() >= 1 && data.programTitle.size() <= 120)) &&
+        (!data.keys().hasAny(['discordHandle']) || (data.discordHandle is string && data.discordHandle.size() <= 64)) &&
+        (!data.keys().hasAny(['discordUserId']) || (data.discordUserId is string && data.discordUserId.size() <= 32)) &&
+        (!data.keys().hasAny(['preferredContact']) || data.preferredContact in ['Portal DM', 'Discord DM', 'Email']) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 200 &&
+        data.age is number && data.age >= 13 && data.age <= 100 &&
+        data.country is string && data.country.size() >= 2 && data.country.size() <= 80 &&
+        data.youtubeChannelName is string && data.youtubeChannelName.size() >= 1 && data.youtubeChannelName.size() <= 120 &&
+        data.youtubeChannelUrl is string && data.youtubeChannelUrl.size() >= 12 && data.youtubeChannelUrl.size() <= 300 &&
+        data.youtubeChannelUrl.matches('^https://(www\\.|m\\.)?(youtube\\.com|youtu\\.be)/.*') &&
+        data.youtubeHandle is string && data.youtubeHandle.size() >= 2 && data.youtubeHandle.size() <= 80 &&
+        data.subscriberCount is string && data.subscriberCount.size() <= 40 &&
+        data.channelCreationYear is string && data.channelCreationYear.size() <= 10 &&
+        data.previouslyModerator in ['Yes', 'No'] &&
+        data.watchingDuration is string && data.watchingDuration.size() >= 1 && data.watchingDuration.size() <= 80 &&
+        data.livestreamFrequency is string && data.livestreamFrequency.size() >= 1 && data.livestreamFrequency.size() <= 80 &&
+        data.chatActivity is string && data.chatActivity.size() >= 1 && data.chatActivity.size() <= 80 &&
+        data.moderatedOtherChannels is string && data.moderatedOtherChannels.size() >= 1 && data.moderatedOtherChannels.size() <= 200 &&
+        data.answers is map && data.answers.size() >= 1 && data.answers.size() <= 20 &&
+        data.acceptedPrivacyPolicy is bool &&
+        data.confirmedAccuracy is bool &&
+        data.status in ['Submitted', 'Under Review', 'Shortlisted', 'Accepted', 'Rejected'] &&
+        data.privateAdminNotes is string && data.privateAdminNotes.size() <= 2000 &&
+        data.publicApplicantNotes is string && data.publicApplicantNotes.size() <= 1000 &&
+        data.reviewedBy is string && data.reviewedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data, messageId, applicationId) {
+      return data.keys().hasAll(['id', 'applicationId', 'senderUid', 'senderRole', 'senderName', 'senderEmail', 'body', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'applicationId', 'senderUid', 'senderRole', 'senderName', 'senderEmail', 'body', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.id == messageId &&
+        isValidApplicationId(data.applicationId) &&
+        data.applicationId == applicationId &&
+        data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+        data.senderRole in ['admin', 'applicant'] &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+        data.senderEmail is string && data.senderEmail.size() <= 200 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStatusLookup(data, lookupHash) {
+      return data.keys().hasAll(['lookupHash', 'applicationId', 'applicantName', 'youtubeHandle', 'status', 'publicApplicantNotes', 'submittedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['lookupHash', 'applicationId', 'programId', 'programTitle', 'applicantName', 'youtubeHandle', 'status', 'publicApplicantNotes', 'submittedAt', 'updatedAt']) &&
+        isValidSha256Hash(data.lookupHash) &&
+        data.lookupHash == lookupHash &&
+        isValidApplicationId(data.applicationId) &&
+        (!data.keys().hasAny(['programId']) || (data.programId is string && data.programId.size() >= 1 && data.programId.size() <= 64)) &&
+        (!data.keys().hasAny(['programTitle']) || (data.programTitle is string && data.programTitle.size() >= 1 && data.programTitle.size() <= 120)) &&
+        data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 100 &&
+        data.youtubeHandle is string && data.youtubeHandle.size() >= 2 && data.youtubeHandle.size() <= 80 &&
+        data.status in ['Submitted', 'Under Review', 'Shortlisted', 'Accepted', 'Rejected'] &&
+        data.publicApplicantNotes is string && data.publicApplicantNotes.size() <= 1000 &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmailLog(data, logId) {
+      return data.keys().hasAll(['id', 'applicationId', 'recipientName', 'recipientEmail', 'templateKey', 'subject', 'deliveryStatus', 'provider', 'errorMessage', 'triggeredBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'applicationId', 'recipientName', 'recipientEmail', 'templateKey', 'subject', 'deliveryStatus', 'provider', 'errorMessage', 'triggeredBy', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        isValidApplicationId(data.applicationId) &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 100 &&
+        data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 200 &&
+        data.templateKey in ['submitted', 'under_review', 'shortlisted', 'accepted', 'rejected'] &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200 &&
+        data.deliveryStatus in ['sent', 'preview_only', 'failed'] &&
+        data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 40 &&
+        data.errorMessage is string && data.errorMessage.size() <= 300 &&
+        data.triggeredBy is string && data.triggeredBy.size() >= 1 && data.triggeredBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data, logId) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorName', 'actorEmail', 'category', 'action', 'targetId', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorUid', 'actorName', 'actorEmail', 'category', 'action', 'targetId', 'summary', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.actorEmail is string && data.actorEmail.size() <= 200 &&
+        data.category in ['application', 'config', 'email', 'admin'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 100 &&
+        data.targetId is string && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+        data.createdAt is timestamp;
+    }
+
+    // 1. Admins & Managing Team Registry (Permission-Scoped RBAC + Atomic Invite Redemption)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || hasAdminPermission('manageTeam'));
+      allow list: if hasAdminPermission('manageTeam');
+      allow create: if isValidId(userId) &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        (
+          (hasAdminPermission('manageTeam') && incoming().grantedBy == request.auth.uid) ||
+          (
+            hasVerifiedEmail() &&
+            userId == request.auth.uid &&
+            incoming().email == request.auth.token.email.lower() &&
+            incoming().keys().hasAll(['inviteId']) &&
+            isValidInviteId(incoming().inviteId) &&
+            (!exists(/databases/$(database)/documents/admin_integrations/invite_config) ||
+              get(/databases/$(database)/documents/admin_integrations/invite_config).data.invitesEnabled == true) &&
+            exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)) &&
+            get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.status == 'pending' &&
+            get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.invitedEmail == request.auth.token.email.lower() &&
+            get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.expiresAt > request.time &&
+            incoming().grantedBy == get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.invitedBy &&
+            incoming().roleLabel == get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.roleLabel &&
+            (
+              (
+                !get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.keys().hasAny(['permissions']) &&
+                !incoming().keys().hasAny(['permissions'])
+              ) ||
+              (
+                get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.keys().hasAny(['permissions']) &&
+                incoming().keys().hasAll(['permissions']) &&
+                incoming().permissions == get(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.permissions
+              )
+            ) &&
+            getAfter(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.status == 'accepted' &&
+            getAfter(/databases/$(database)/documents/admin_invites/$(incoming().inviteId)).data.acceptedByUid == request.auth.uid
+          )
+        );
+      allow update: if isValidId(userId) &&
+        hasAdminPermission('manageTeam') &&
+        userId != request.auth.uid &&
+        isValidAdminRecord(incoming(), userId) &&
+        (!existing().keys().hasAny(['userId']) || incoming().userId == existing().userId) &&
+        (!existing().keys().hasAny(['email']) || incoming().email == existing().email) &&
+        (!existing().keys().hasAny(['grantedBy']) || incoming().grantedBy == existing().grantedBy) &&
+        (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['roleLabel', 'permissions']);
+      allow delete: if isValidId(userId) && hasAdminPermission('manageTeam') && userId != request.auth.uid;
+    }
+
+    // 2. Recruitment Config (Publicly readable 'global' config, Permission-Scoped Writes)
+    match /recruitment_config/{configId} {
+      allow get: if isValidId(configId) && (configId == 'global' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if (hasAdminPermission('customizeSite') || hasAdminPermission('managePrograms')) &&
+        isValidId(configId) &&
+        configId == 'global' &&
+        isValidRecruitmentConfig(incoming(), configId) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if (hasAdminPermission('customizeSite') || hasAdminPermission('managePrograms')) &&
+        isValidId(configId) &&
+        configId == 'global' &&
+        incoming().id == configId &&
+        (!existing().keys().hasAny(['id']) || incoming().id == existing().id) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            hasAdminPermission('customizeSite') &&
+            hasAdminPermission('managePrograms') &&
+            isValidRecruitmentConfig(incoming(), configId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'channelName', 'channelTagline', 'availability', 'availabilityBanner', 'requirements', 'questions', 'siteCustomization', 'programs', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            hasAdminPermission('customizeSite') &&
+            incoming().channelName is string && incoming().channelName.size() >= 2 && incoming().channelName.size() <= 100 &&
+            incoming().channelTagline is string && incoming().channelTagline.size() >= 2 && incoming().channelTagline.size() <= 240 &&
+            incoming().keys().hasAll(['siteCustomization']) &&
+            isValidSiteCustomization(incoming().siteCustomization) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'channelName', 'channelTagline', 'siteCustomization', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            hasAdminPermission('managePrograms') &&
+            incoming().availability in ['open', 'paused', 'closed'] &&
+            incoming().availabilityBanner is string && incoming().availabilityBanner.size() <= 220 &&
+            incoming().requirements is list && incoming().requirements.size() >= 1 && incoming().requirements.size() <= 20 &&
+            incoming().requirements[0] is string && incoming().requirements[0].size() >= 2 && incoming().requirements[0].size() <= 200 &&
+            incoming().questions is list && incoming().questions.size() >= 1 && incoming().questions.size() <= 20 &&
+            incoming().questions[0] is map && incoming().questions[0].keys().hasAll(['id', 'prompt', 'required']) &&
+            (!incoming().keys().hasAny(['programs']) || isValidProgramsList(incoming().programs)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'availability', 'availabilityBanner', 'requirements', 'questions', 'programs', 'updatedBy', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 3. Moderator Applications (Permission-Scoped Review & Delete; Applicants Can Create/Read Own)
+    match /applications/{applicationId} {
+      allow get: if isValidApplicationId(applicationId) && (
+        hasAdminPermission('reviewApplications') ||
+        (isVerified() && resource != null && 'applicantUid' in resource.data && resource.data.applicantUid == request.auth.uid)
+      );
+      allow list: if hasAdminPermission('reviewApplications') ||
+        (isVerified() && 'applicantUid' in resource.data && resource.data.applicantUid == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidApplicationId(applicationId) &&
+        isValidApplication(incoming(), applicationId) &&
+        incoming().keys().hasAll(['applicantUid']) &&
+        incoming().applicantUid is string &&
+        incoming().applicantUid == request.auth.uid &&
+        incoming().status == 'Submitted' &&
+        incoming().privateAdminNotes == '' &&
+        incoming().publicApplicantNotes == '' &&
+        incoming().reviewedBy == '' &&
+        incoming().acceptedPrivacyPolicy == true &&
+        incoming().confirmedAccuracy == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (!exists(/databases/$(database)/documents/recruitment_config/global) ||
+          !get(/databases/$(database)/documents/recruitment_config/global).data.keys().hasAny(['availability']) ||
+          get(/databases/$(database)/documents/recruitment_config/global).data.availability == 'open') &&
+        existsAfter(/databases/$(database)/documents/application_status_lookup/$(incoming().lookupHash));
+      allow update: if hasAdminPermission('reviewApplications') &&
+        isValidApplicationId(applicationId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'privateAdminNotes', 'publicApplicantNotes', 'discordUserId', 'reviewedBy', 'updatedAt']) &&
+        (!existing().keys().hasAny(['id']) || incoming().id == existing().id) &&
+        (!existing().keys().hasAny(['lookupHash']) || incoming().lookupHash == existing().lookupHash) &&
+        (!existing().keys().hasAny(['email']) || incoming().email == existing().email) &&
+        (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt) &&
+        incoming().status in ['Submitted', 'Under Review', 'Shortlisted', 'Accepted', 'Rejected'] &&
+        incoming().privateAdminNotes is string && incoming().privateAdminNotes.size() <= 2000 &&
+        incoming().publicApplicantNotes is string && incoming().publicApplicantNotes.size() <= 1000 &&
+        (!incoming().keys().hasAny(['discordUserId']) || (incoming().discordUserId is string && incoming().discordUserId.size() <= 32)) &&
+        incoming().reviewedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidApplicationId(applicationId) && hasAdminPermission('deleteApplications');
+
+      // 3b. 1-on-1 Portal Direct Messages (DM) between Reviewing Team and Verified Submitting Applicant
+      match /messages/{messageId} {
+        allow get: if isValidApplicationId(applicationId) &&
+          isValidId(messageId) &&
+          (
+            hasAdminPermission('reviewApplications') ||
+            (
+              isVerified() &&
+              exists(/databases/$(database)/documents/applications/$(applicationId)) &&
+              'applicantUid' in get(/databases/$(database)/documents/applications/$(applicationId)).data &&
+              get(/databases/$(database)/documents/applications/$(applicationId)).data.applicantUid == request.auth.uid
+            )
+          );
+        allow list: if isValidApplicationId(applicationId) && (
+          hasAdminPermission('reviewApplications') ||
+          (
+            isVerified() &&
+            exists(/databases/$(database)/documents/applications/$(applicationId)) &&
+            'applicantUid' in get(/databases/$(database)/documents/applications/$(applicationId)).data &&
+            get(/databases/$(database)/documents/applications/$(applicationId)).data.applicantUid == request.auth.uid
+          )
+        );
+        allow create: if isValidApplicationId(applicationId) &&
+          isValidId(messageId) &&
+          isValidDirectMessage(incoming(), messageId, applicationId) &&
+          incoming().createdAt == request.time &&
+          incoming().senderUid == request.auth.uid &&
+          exists(/databases/$(database)/documents/applications/$(applicationId)) &&
+          (
+            (hasAdminPermission('reviewApplications') && incoming().senderRole == 'admin') ||
+            (
+              isVerified() &&
+              incoming().senderRole == 'applicant' &&
+              'applicantUid' in get(/databases/$(database)/documents/applications/$(applicationId)).data &&
+              get(/databases/$(database)/documents/applications/$(applicationId)).data.applicantUid == request.auth.uid &&
+              (!exists(/databases/$(database)/documents/recruitment_config/global) ||
+                !get(/databases/$(database)/documents/recruitment_config/global).data.keys().hasAny(['siteCustomization']) ||
+                !get(/databases/$(database)/documents/recruitment_config/global).data.siteCustomization.keys().hasAny(['allowApplicantDm']) ||
+                get(/databases/$(database)/documents/recruitment_config/global).data.siteCustomization.allowApplicantDm == true)
+            )
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    // 4. Application Status Lookup (PII-Free Mirror Keyed by SHA-256(applicationId:email))
+    match /application_status_lookup/{lookupHash} {
+      allow get: if isValidSha256Hash(lookupHash);
+      allow list: if hasAdminPermission('reviewApplications');
+      allow create: if isValidSha256Hash(lookupHash) &&
+        isValidStatusLookup(incoming(), lookupHash) &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isVerified() &&
+            incoming().status == 'Submitted' &&
+            incoming().publicApplicantNotes == '' &&
+            incoming().submittedAt == request.time &&
+            existsAfter(/databases/$(database)/documents/applications/$(incoming().applicationId)) &&
+            getAfter(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.lookupHash == lookupHash
+          ) ||
+          (
+            hasAdminPermission('reviewApplications') &&
+            exists(/databases/$(database)/documents/applications/$(incoming().applicationId)) &&
+            get(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.lookupHash == lookupHash
+          )
+        );
+      allow update: if hasAdminPermission('reviewApplications') &&
+        isValidSha256Hash(lookupHash) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publicApplicantNotes', 'updatedAt']) &&
+        (!existing().keys().hasAny(['lookupHash']) || incoming().lookupHash == existing().lookupHash) &&
+        (!existing().keys().hasAny(['applicationId']) || incoming().applicationId == existing().applicationId) &&
+        (!existing().keys().hasAny(['submittedAt']) || incoming().submittedAt == existing().submittedAt) &&
+        incoming().status in ['Submitted', 'Under Review', 'Shortlisted', 'Accepted', 'Rejected'] &&
+        incoming().publicApplicantNotes is string && incoming().publicApplicantNotes.size() <= 1000 &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidSha256Hash(lookupHash) && hasAdminPermission('deleteApplications');
+    }
+
+    // 5. Email Delivery Logs (Tamper-Proof Updates, Scoped to Email & Application Review Permissions)
+    match /email_logs/{logId} {
+      allow get, list: if hasAdminPermission('manageEmails') || hasAdminPermission('reviewApplications');
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidEmailLog(incoming(), logId) &&
+        incoming().createdAt == request.time &&
+        (
+          hasAdminPermission('manageEmails') ||
+          hasAdminPermission('reviewApplications') ||
+          (
+            incoming().templateKey == 'submitted' &&
+            incoming().triggeredBy == 'applicant_submission' &&
+            logId == 'email_sub_' + incoming().applicationId &&
+            exists(/databases/$(database)/documents/applications/$(incoming().applicationId)) &&
+            'applicantUid' in get(/databases/$(database)/documents/applications/$(incoming().applicationId)).data &&
+            get(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.applicantUid == request.auth.uid
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(logId) && (hasAdminPermission('manageEmails') || hasAdminPermission('manageTeam'));
+    }
+
+    // 6. Activity Audit Logs (Tamper-Proof Updates; Team Members Write Own Logs, Team Managers Read & Clear)
+    match /activity_logs/{logId} {
+      allow get, list: if hasAdminPermission('manageTeam');
+      allow create: if isAdmin() &&
+        isValidId(logId) &&
+        isValidActivityLog(incoming(), logId) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && hasAdminPermission('manageTeam');
+    }
+
+    // 7. Admin Integrations (Discord Config -> manageDiscord; Invite Config -> manageTeam)
+    match /admin_integrations/{integrationId} {
+      allow get: if isValidId(integrationId) && (
+        (integrationId == 'discord' && hasAdminPermission('manageDiscord')) ||
+        (integrationId == 'invite_config' && hasAdminPermission('manageTeam'))
+      );
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(integrationId) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (integrationId == 'discord' && hasAdminPermission('manageDiscord') && isValidDiscordConfig(incoming())) ||
+          (integrationId == 'invite_config' && hasAdminPermission('manageTeam') && isValidInviteConfig(incoming()))
+        );
+      allow update: if isValidId(integrationId) &&
+        incoming().id == integrationId &&
+        (!existing().keys().hasAny(['id']) || incoming().id == existing().id) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            integrationId == 'discord' &&
+            hasAdminPermission('manageDiscord') &&
+            isValidDiscordConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            integrationId == 'invite_config' &&
+            hasAdminPermission('manageTeam') &&
+            isValidInviteConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'invitesEnabled', 'defaultExpiryHours', 'defaultRoleLabel', 'requireExactEmailMatch', 'customWelcomeNote', 'updatedBy', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 8. Admin Invites (Team Managers Create/Manage; Verified Invitee Reads & Claims Own Email-Bound Invite)
+    match /admin_invites/{inviteId} {
+      allow get: if isValidInviteId(inviteId) && (
+        hasAdminPermission('manageTeam') ||
+        (hasVerifiedEmail() && resource != null && 'invitedEmail' in resource.data && resource.data.invitedEmail == request.auth.token.email.lower())
+      );
+      allow list: if hasAdminPermission('manageTeam');
+      allow create: if hasAdminPermission('manageTeam') &&
+        isValidInviteId(inviteId) &&
+        isValidAdminInvite(incoming(), inviteId) &&
+        incoming().status == 'pending' &&
+        incoming().invitedBy == request.auth.uid &&
+        incoming().acceptedByUid == '' &&
+        incoming().createdAt == request.time &&
+        incoming().expiresAt > request.time;
+      allow update: if isValidInviteId(inviteId) &&
+        isValidAdminInvite(incoming(), inviteId) &&
+        (
+          (
+            hasAdminPermission('manageTeam') &&
+            incoming().id == existing().id &&
+            incoming().invitedEmail == existing().invitedEmail &&
+            incoming().invitedBy == existing().invitedBy &&
+            incoming().invitedByEmail == existing().invitedByEmail &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().status in ['pending', 'revoked'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roleLabel', 'expiresAt', 'welcomeNote', 'targetDiscordUserId', 'permissions'])
+          ) ||
+          (
+            hasVerifiedEmail() &&
+            existing().status == 'pending' &&
+            existing().invitedEmail == request.auth.token.email.lower() &&
+            existing().expiresAt > request.time &&
+            (!exists(/databases/$(database)/documents/admin_integrations/invite_config) ||
+              get(/databases/$(database)/documents/admin_integrations/invite_config).data.invitesEnabled == true) &&
+            incoming().status == 'accepted' &&
+            incoming().acceptedByUid == request.auth.uid &&
+            incoming().acceptedAt == request.time &&
+            incoming().id == existing().id &&
+            incoming().invitedEmail == existing().invitedEmail &&
+            incoming().invitedBy == existing().invitedBy &&
+            incoming().invitedByEmail == existing().invitedByEmail &&
+            incoming().roleLabel == existing().roleLabel &&
+            incoming().welcomeNote == existing().welcomeNote &&
+            incoming().expiresAt == existing().expiresAt &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt']) &&
+            existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data.inviteId == inviteId
+          )
+        );
+      allow delete: if isValidInviteId(inviteId) && hasAdminPermission('manageTeam');
+    }
+  }
+}

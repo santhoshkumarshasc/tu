@@ -1,0 +1,637 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType, testConnection } from './firebase';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  DEFAULT_RECRUITMENT_CONFIG,
+  resolveAdminPermissions,
+  type ActivityReportEntry,
+  type AdminInviteConfig,
+  type AdminInviteRecord,
+  type AdminPermissions,
+  type AdminRecord,
+  type DiscordNotificationConfig,
+  type EmailDeliveryLog,
+  type ModeratorApplication,
+  type RecruitmentConfig,
+} from './types';
+import {
+  getAdminSessionInfo,
+  mapActivityLogDoc,
+  mapAdminDoc,
+  mapAdminInviteConfigDoc,
+  mapAdminInviteDoc,
+  mapDiscordConfigDoc,
+  mapRecruitmentConfigDoc,
+  warmDiscordServerRelay,
+} from './services/firestoreService';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { SiteLayout, type PublicPage } from './components/SiteLayout';
+import { HomePage } from './components/pages/HomePage';
+import { SmpHubPage } from './components/pages/SmpHubPage';
+import { LeaderboardPage } from './components/pages/LeaderboardPage';
+import { TeamPage } from './components/pages/TeamPage';
+import { AboutPage } from './components/pages/AboutPage';
+import { RequirementsPage } from './components/pages/RequirementsPage';
+import { DashboardWorkspace } from './components/DashboardWorkspace';
+import { LegalAndNotFoundViews } from './components/LegalAndNotFoundViews';
+
+type ViewMode = PublicPage | 'admin' | 'privacy' | 'terms' | 'not_found';
+
+function getInitialViewFromPath(pathname: string): ViewMode {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/' || clean === '/home' || clean === '/apply' || clean === '/track') return 'home';
+  if (clean === '/smp' || clean === '/hub' || clean === '/server') return 'smp';
+  if (clean === '/leaderboard' || clean === '/rankings' || clean === '/top') return 'leaderboard';
+  if (clean === '/team' || clean === '/staff') return 'team';
+  if (clean === '/about') return 'about';
+  if (clean === '/requirements' || clean === '/rules') return 'requirements';
+  if (clean === '/admin' || clean === '/dashboard') return 'admin';
+  if (clean === '/privacy') return 'privacy';
+  if (clean === '/terms') return 'terms';
+  return 'not_found';
+}
+
+function getPathForView(view: ViewMode): string {
+  switch (view) {
+    case 'home':
+      return '/';
+    case 'smp':
+      return '/smp';
+    case 'leaderboard':
+      return '/leaderboard';
+    case 'team':
+      return '/team';
+    case 'about':
+      return '/about';
+    case 'requirements':
+      return '/requirements';
+    case 'admin':
+      return '/admin';
+    case 'privacy':
+      return '/privacy';
+    case 'terms':
+      return '/terms';
+    default:
+      return '/';
+  }
+}
+
+interface PageSeoMetadata {
+  title: string;
+  description: string;
+  canonicalUrl: string;
+  robots: 'index, follow' | 'noindex, nofollow';
+}
+
+function upsertMetaTag(
+  attribute: 'name' | 'property',
+  key: string,
+  content: string
+): void {
+  let tag = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute(attribute, key);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
+}
+
+function upsertCanonicalLink(href: string): void {
+  let link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'canonical');
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
+}
+
+function upsertJsonLdScript(payload: Record<string, unknown>): void {
+  let script = document.head.querySelector<HTMLScriptElement>(
+    'script#app-structured-data[type="application/ld+json"]'
+  );
+  if (!script) {
+    script = document.createElement('script');
+    script.id = 'app-structured-data';
+    script.type = 'application/ld+json';
+    document.head.appendChild(script);
+  }
+  script.textContent = JSON.stringify(payload);
+}
+
+function buildViewSeoMetadata(
+  view: ViewMode,
+  channelName: string
+): PageSeoMetadata {
+  const origin = window.location.origin;
+  const basePath = view === 'not_found' ? window.location.pathname || '/' : getPathForView(view);
+  const canonicalUrl = `${origin}${basePath}`;
+
+  switch (view) {
+    case 'smp':
+      return {
+        title: `SMP Hub, IP & Tools — ${channelName}`,
+        description: `Connect to ${channelName} SMP on Java, Bedrock, or PojavLauncher. Check live server status, browse commands, calculate Nether portal coordinates, and view weekly events.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'leaderboard':
+      return {
+        title: `Season 1 Leaderboard — ${channelName} SMP`,
+        description: `Explore Season 1 player rankings across playtime, economy, PvP duels, community builds, and weekend events on ${channelName} SMP.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'team':
+      return {
+        title: `Meet the Team — ${channelName} SMP`,
+        description: `Meet the owners, admins, moderators, builders, and helpers keeping ${channelName} SMP safe and welcoming.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'about':
+      return {
+        title: `About ${channelName} SMP — Features & Community`,
+        description: `Learn about ${channelName} SMP crossplay survival, land claims, player economy, clans, and community safety.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'requirements':
+      return {
+        title: `Server Rules & Joining Guide — ${channelName}`,
+        description: `Review ${channelName} SMP rules, punishment matrix, and the 4-step joining guide for Season 1.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'privacy':
+      return {
+        title: `Privacy Policy — ${channelName} SMP`,
+        description: `Read how ${channelName} protects player privacy without ever requesting Minecraft, Microsoft, or Google passwords.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'terms':
+      return {
+        title: `Community Terms — ${channelName} SMP`,
+        description: `Review the terms and fair-play guidelines for joining and participating in ${channelName} SMP.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'admin':
+      return {
+        title: `SMP Admin Workspace — ${channelName}`,
+        description: `Administrator management console for ${channelName} SMP settings, launch countdown, leaderboard, team roster, and Discord relays.`,
+        canonicalUrl,
+        robots: 'noindex, nofollow',
+      };
+    case 'not_found':
+      return {
+        title: `Page Not Found — ${channelName}`,
+        description: `The requested page could not be found on the ${channelName} SMP portal.`,
+        canonicalUrl,
+        robots: 'noindex, nofollow',
+      };
+    case 'home':
+    default:
+      return {
+        title: `${channelName} SMP — Tamil Minecraft Survival Community`,
+        description: `Explore ${channelName} SMP Season 1 on Java, Bedrock, or PojavLauncher with realms, survival commands, portal calculators, leaderboard, team, and rules.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+  }
+}
+
+export function App() {
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('invite') || null;
+  });
+  const [view, setView] = useState<ViewMode>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('invite')) return 'admin';
+    return getInitialViewFromPath(window.location.pathname);
+  });
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminPermissions, setAdminPermissions] = useState<AdminPermissions | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const adminViewedPublicRef = useRef(false);
+
+  const [config, setConfig] = useState<RecruitmentConfig>({
+    ...DEFAULT_RECRUITMENT_CONFIG,
+    updatedAt: null,
+  });
+  const [applications] = useState<ModeratorApplication[]>([]);
+  const [emailLogs, setEmailLogs] = useState<EmailDeliveryLog[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityReportEntry[]>([]);
+  const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [discordConfig, setDiscordConfig] = useState<DiscordNotificationConfig | null>(null);
+  const [inviteConfig, setInviteConfig] = useState<AdminInviteConfig | null>(null);
+  const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+
+  // Apply live site customization tokens to document root
+  useEffect(() => {
+    const custom = config.siteCustomization;
+    const root = document.documentElement;
+    root.style.setProperty('--brand-accent', custom.primaryAccentColor);
+    root.style.setProperty('--hero-start', custom.heroStartColor);
+    root.style.setProperty('--hero-end', custom.heroEndColor);
+    root.style.setProperty('--page-bg', custom.pageBgColor);
+    root.style.setProperty('--surface-tint', custom.surfaceTintColor);
+    root.style.setProperty('--ink-color', custom.inkColor);
+    root.style.setProperty(
+      '--font-poster',
+      `"${custom.displayFont}", -apple-system, BlinkMacSystemFont, sans-serif`
+    );
+    root.style.setProperty('--site-width', `${custom.containerWidth}%`);
+    root.style.setProperty(
+      '--card-radius',
+      custom.cardRadius === 'sharp' ? '8px' : custom.cardRadius === 'soft' ? '32px' : '24px'
+    );
+    root.style.setProperty(
+      '--btn-radius',
+      custom.cardRadius === 'sharp' ? '4px' : custom.cardRadius === 'soft' ? '9999px' : '12px'
+    );
+
+    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (iconLink && custom.logoUrl) {
+      iconLink.href = custom.logoUrl;
+    }
+  }, [config.siteCustomization]);
+
+  // Dynamic SEO & OpenGraph meta tag manager per view
+  useEffect(() => {
+    const seo = buildViewSeoMetadata(view, config.channelName);
+
+    document.title = seo.title;
+    upsertCanonicalLink(seo.canonicalUrl);
+    upsertMetaTag('name', 'description', seo.description);
+    upsertMetaTag('name', 'robots', seo.robots);
+    upsertMetaTag('property', 'og:type', 'website');
+    upsertMetaTag('property', 'og:site_name', config.channelName);
+    upsertMetaTag('property', 'og:title', seo.title);
+    upsertMetaTag('property', 'og:description', seo.description);
+    upsertMetaTag('property', 'og:url', seo.canonicalUrl);
+
+    const rawLogoUrl = config.siteCustomization.logoUrl?.trim();
+    if (rawLogoUrl) {
+      const absoluteLogoUrl = rawLogoUrl.startsWith('http')
+        ? rawLogoUrl
+        : `${window.location.origin}${rawLogoUrl.startsWith('/') ? '' : '/'}${rawLogoUrl}`;
+      upsertMetaTag('property', 'og:image', absoluteLogoUrl);
+      upsertMetaTag('name', 'twitter:image', absoluteLogoUrl);
+    }
+
+    upsertMetaTag('name', 'twitter:card', 'summary_large_image');
+    upsertMetaTag('name', 'twitter:title', seo.title);
+    upsertMetaTag('name', 'twitter:description', seo.description);
+
+    upsertJsonLdScript({
+      '@context': 'https://schema.org',
+      '@type': 'WebSite',
+      name: `${config.channelName} SMP`,
+      url: seo.canonicalUrl,
+      description: seo.description,
+    });
+  }, [view, config.channelName, config.siteCustomization.logoUrl]);
+
+  // Sync dark mode class for Admin Panel
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [darkMode]);
+
+  // Browser back/forward routing support
+  useEffect(() => {
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const inv = params.get('invite');
+      setInviteToken(inv || null);
+      if (inv) {
+        setView('admin');
+      } else {
+        setView(getInitialViewFromPath(window.location.pathname));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Validate Firestore connection on boot + public recruitment_config/global listener
+  useEffect(() => {
+    void testConnection();
+    const unsub = onSnapshot(
+      doc(db, 'recruitment_config', 'global'),
+      (snap) => {
+        if (snap.exists()) {
+          setConfig(mapRecruitmentConfigDoc(snap.data()));
+        } else {
+          setConfig({ ...DEFAULT_RECRUITMENT_CONFIG, updatedAt: null });
+        }
+      },
+      () => {
+        // Keep built-in defaults if offline or rules uninitialized
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // Firebase Auth state + Admin verification + direct entry to Admin page for admin accounts
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      if (!firebaseUser) {
+        adminViewedPublicRef.current = false;
+        setIsAdmin(false);
+        setAdminPermissions(null);
+        setEmailLogs([]);
+        setActivityLogs([]);
+        setAdmins([]);
+        setDiscordConfig(null);
+        setInviteConfig(null);
+        setAdminInvites([]);
+        setAuthReady(true);
+        return;
+      }
+      const session = await getAdminSessionInfo(firebaseUser);
+      setIsAdmin(session.isAdmin);
+      setAdminPermissions(session.permissions);
+      setAuthReady(true);
+
+      const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+      if (session.isAdmin && !adminViewedPublicRef.current && currentPath === '/') {
+        window.history.pushState({}, '', '/admin');
+        setView('admin');
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Keep delegated team member's own permissions synced in real time
+  const uid = user?.uid || null;
+  const userEmail = user?.email || '';
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin) return;
+    if (userEmail.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) return;
+
+    const unsub = onSnapshot(
+      doc(db, 'admins', uid),
+      (snap) => {
+        if (!snap.exists()) {
+          setIsAdmin(false);
+          setAdminPermissions(null);
+          return;
+        }
+        const data = snap.data();
+        setAdminPermissions(
+          resolveAdminPermissions(
+            data.permissions as Partial<AdminPermissions> | undefined,
+            true
+          )
+        );
+      },
+      () => {
+        // Ignore transient permission errors during sign-out
+      }
+    );
+    return () => unsub();
+  }, [authReady, uid, isAdmin, userEmail]);
+
+  // Permission-scoped admin live Firestore listeners
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin || !adminPermissions) return;
+
+    const unsubs: Array<() => void> = [];
+    setEmailLogs([]);
+
+    // Email logs listener omitted — application emails disabled
+
+    if (adminPermissions.manageTeam) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(100)),
+          (snap) => setActivityLogs(snap.docs.map((d) => mapActivityLogDoc(d.data()))),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'activity_logs')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'admins'), limit(50)),
+          (snap) => setAdmins(snap.docs.map((d) => mapAdminDoc(d.data()))),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'admins')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'admin_integrations', 'invite_config'),
+          (snap) =>
+            setInviteConfig(snap.exists() ? mapAdminInviteConfigDoc(snap.data()) : null),
+          (err) => handleFirestoreError(err, OperationType.GET, 'admin_integrations/invite_config')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'admin_invites'), orderBy('createdAt', 'desc'), limit(50)),
+          (snap) => setAdminInvites(snap.docs.map((d) => mapAdminInviteDoc(d.data()))),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'admin_invites')
+        )
+      );
+    } else {
+      setActivityLogs([]);
+      setAdmins([]);
+      setInviteConfig(null);
+      setAdminInvites([]);
+    }
+
+    if (adminPermissions.manageDiscord) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'admin_integrations', 'discord'),
+          (snap) => {
+            setDiscordConfig(snap.exists() ? mapDiscordConfigDoc(snap.data()) : null);
+            if (snap.exists()) {
+              void warmDiscordServerRelay();
+            }
+          },
+          (err) => handleFirestoreError(err, OperationType.GET, 'admin_integrations/discord')
+        )
+      );
+    } else {
+      setDiscordConfig(null);
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, uid, isAdmin, adminPermissions]);
+
+  const navigateTo = (nextView: ViewMode) => {
+    setAuthError(null);
+    const targetUrl = getPathForView(nextView);
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState({}, '', targetUrl);
+    }
+    setView(nextView);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const formatGoogleAuthError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const combined = `${code} ${msg}`.toLowerCase();
+    if (combined.includes('popup-closed-by-user')) {
+      return 'Google Sign-In window was closed before completing sign-in. Click Sign In again when ready.';
+    }
+    if (combined.includes('cancelled-popup-request')) {
+      return 'Another sign-in window is already open. Please finish or close it and try again.';
+    }
+    if (combined.includes('popup-blocked')) {
+      return 'Your browser blocked the Google Sign-In popup. Please allow popups for this site or open the portal in a full browser tab.';
+    }
+    if (combined.includes('network-request-failed')) {
+      return 'Network error while signing in with Google. Check your connection and try again.';
+    }
+    if (combined.includes('unauthorized-domain')) {
+      return 'This website domain is not yet authorized in Firebase Authentication settings.';
+    }
+    if (combined.includes('user-disabled')) {
+      return 'This Google account has been disabled in authentication settings.';
+    }
+    return msg || 'Google Sign-In failed. Please try again.';
+  };
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    adminViewedPublicRef.current = false;
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const session = await getAdminSessionInfo(cred.user);
+      setIsAdmin(session.isAdmin);
+      setAdminPermissions(session.permissions);
+      if (session.isAdmin) {
+        navigateTo('admin');
+      }
+    } catch (err) {
+      setAuthError(formatGoogleAuthError(err));
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthError(null);
+    adminViewedPublicRef.current = false;
+    await signOut(auth);
+    navigateTo('home');
+  };
+
+  return (
+    <ErrorBoundary>
+      {authError && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border-2 border-[#052E16] bg-[#DCFCE7] p-4 shadow-lg text-xs text-[#052E16] flex items-center justify-between gap-3">
+          <span>{authError}</span>
+          <button
+            type="button"
+            onClick={() => setAuthError(null)}
+            className="font-bold underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {view === 'privacy' || view === 'terms' || view === 'not_found' ? (
+        <LegalAndNotFoundViews
+          page={view}
+          channelName={config.channelName}
+          logoUrl={config.siteCustomization.logoUrl}
+          onBackHome={() => navigateTo('home')}
+        />
+      ) : view === 'admin' ? (
+        <DashboardWorkspace
+          user={user}
+          isAdmin={isAdmin}
+          adminPermissions={adminPermissions}
+          authReady={authReady}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onBackToWebsite={() => {
+            adminViewedPublicRef.current = true;
+            navigateTo('home');
+          }}
+          config={config}
+          applications={applications}
+          emailLogs={emailLogs}
+          activityLogs={activityLogs}
+          admins={admins}
+          discordConfig={discordConfig}
+          inviteConfig={inviteConfig}
+          adminInvites={adminInvites}
+          inviteToken={inviteToken}
+          onClearInviteToken={() => {
+            setInviteToken(null);
+            if (window.location.search.includes('invite=')) {
+              window.history.replaceState({}, '', '/admin');
+            }
+          }}
+          onAdminPromoted={async () => {
+            const session = await getAdminSessionInfo(auth.currentUser);
+            setIsAdmin(session.isAdmin);
+            setAdminPermissions(session.permissions);
+            setInviteToken(null);
+            window.history.replaceState({}, '', '/admin');
+            setView('admin');
+          }}
+        />
+      ) : (
+        <SiteLayout
+          activePage={view}
+          config={config}
+          user={user}
+          isAdmin={isAdmin}
+          onNavigate={navigateTo}
+          onOpenAdmin={() => navigateTo('admin')}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onOpenLegal={(page) => navigateTo(page)}
+        >
+          {view === 'home' && <HomePage config={config} onNavigate={navigateTo} />}
+          {view === 'smp' && (
+            <SmpHubPage
+              config={config}
+              onNavigateLeaderboard={() => navigateTo('leaderboard')}
+              onNavigateRules={() => navigateTo('requirements')}
+            />
+          )}
+          {view === 'leaderboard' && (
+            <LeaderboardPage config={config} onNavigate={navigateTo} />
+          )}
+          {view === 'team' && <TeamPage config={config} onNavigate={navigateTo} />}
+          {view === 'about' && <AboutPage config={config} onNavigate={navigateTo} />}
+          {view === 'requirements' && (
+            <RequirementsPage config={config} onNavigate={navigateTo} />
+          )}
+        </SiteLayout>
+      )}
+    </ErrorBoundary>
+  );
+}
+
+export default App;

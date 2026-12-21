@@ -1,0 +1,152 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-poster: "Barlow Condensed", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: "Barlow Condensed", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+    /* Tamil Ulagam Light Green Theme Tokens (customizable via Admin Panel) */
+    --brand-accent: #15803d;
+    --hero-start: #86efac;
+    --hero-end: #4ade80;
+    --page-bg: #f0fdf4;
+    --surface-tint: #dcfce7;
+    --ink-color: #052e16;
+    --gold-accent: #d97706;
+    --site-width: 90%;
+    --card-radius: 24px;
+    --btn-radius: 12px;
+  }
+
+  html {
+    font-family: var(--font-body);
+    scroll-behavior: smooth;
+  }
+
+  .font-poster,
+  .font-display {
+    font-family: var(--font-poster, var(--font-display));
+  }
+
+  .font-body {
+    font-family: var(--font-body);
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.site-container {
+  width: var(--site-width, 90%);
+  max-width: 1400px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.bg-poster-grid {
+  background-color: var(--page-bg, #f0fdf4);
+}
+
+.bg-poster-solid {
+  background-color: var(--page-bg, #f0fdf4);
+}
+
+.bg-hero-burgundy-grid,
+.bg-hero-emerald-grid {
+  background-color: #0b3b24;
+  background-image: none;
+}
+
+.site-accent-bg {
+  background-color: var(--brand-accent, #15803d);
+}
+
+.site-accent-text {
+  color: var(--brand-accent, #15803d);
+}
+
+.site-surface-bg {
+  background-color: var(--surface-tint, #dcfce7);
+}
+
+.site-ink-text {
+  color: var(--ink-color, #052e16);
+}
+
+.site-ink-border {
+  border-color: var(--ink-color, #052e16);
+}
+
+.site-card-radius,
+.card-radius {
+  border-radius: var(--card-radius, 24px);
+}
+
+.site-btn-radius,
+.btn-radius {
+  border-radius: var(--btn-radius, 12px);
+}
+
+.lb-spotlight {
+  background: linear-gradient(
+    180deg,
+    rgba(21, 128, 61, 0.16) 0%,
+    rgba(134, 239, 172, 0.14) 52%,
+    rgba(134, 239, 172, 0) 100%
+  );
+  clip-path: polygon(34% 0%, 66% 0%, 100% 100%, 0% 100%);
+}
+
+.lb-pedestal-1 {
+  background-image:
+    repeating-linear-gradient(
+      -52deg,
+      rgba(217, 119, 6, 0.14) 0px,
+      rgba(217, 119, 6, 0.14) 4px,
+      transparent 4px,
+      transparent 16px
+    ),
+    linear-gradient(180deg, #fef08a 0%, #fde047 100%);
+}
+
+.lb-pedestal-2 {
+  background-image:
+    repeating-linear-gradient(
+      -52deg,
+      rgba(5, 46, 22, 0.08) 0px,
+      rgba(5, 46, 22, 0.08) 4px,
+      transparent 4px,
+      transparent 16px
+    ),
+    linear-gradient(180deg, #e2e8f0 0%, #cbd5e1 100%);
+}
+
+.lb-pedestal-3 {
+  background-image:
+    repeating-linear-gradient(
+      -52deg,
+      rgba(154, 52, 18, 0.1) 0px,
+      rgba(154, 52, 18, 0.1) 4px,
+      transparent 4px,
+      transparent 16px
+    ),
+    linear-gradient(180deg, #fed7aa 0%, #fdba74 100%);
+}
+
+.team-popout-clip {
+  clip-path: inset(-240px 0px 0px 0px round 0px 0px 24px 24px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

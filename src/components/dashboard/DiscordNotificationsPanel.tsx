@@ -1,0 +1,984 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bell,
+  Bot,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Image as ImageIcon,
+  Loader2,
+  MessageSquare,
+  RefreshCw,
+  Save,
+  Send,
+  Server,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import {
+  DEFAULT_DISCORD_CONFIG,
+  type DiscordNotificationConfig,
+} from '../../types';
+import {
+  saveDiscordConfig,
+  sendTestDiscordDmNotification,
+  sendTestDiscordNotification,
+  syncCustomDiscordMediaToServer,
+  syncDiscordBotInfo,
+  warmDiscordServerRelay,
+  type DiscordRelayStatusInfo,
+  type SyncedDiscordBotProfile,
+} from '../../services/firestoreService';
+import { normalizeDiscordBotToken } from '../../validation/schemas';
+import { loadCustomPortalMedia, saveCustomPortalMedia } from '../../utils/imageUpload';
+import { ImageUploadField } from '../ImageUploadField';
+
+interface DiscordNotificationsPanelProps {
+  channelName: string;
+  discordConfig: DiscordNotificationConfig | null;
+}
+
+export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps> = ({
+  channelName,
+  discordConfig,
+}) => {
+  const active = discordConfig || { ...DEFAULT_DISCORD_CONFIG, updatedAt: null };
+  const initialCustomMedia = useMemo(() => loadCustomPortalMedia(), []);
+
+  const [enabled, setEnabled] = useState(active.enabled);
+  const [webhookUrl, setWebhookUrl] = useState(active.webhookUrl);
+  const [showWebhook, setShowWebhook] = useState(false);
+  const [botUsername, setBotUsername] = useState(active.botUsername);
+  const [avatarUrl, setAvatarUrl] = useState(
+    active.avatarUrl || initialCustomMedia.discordAvatarUrl || ''
+  );
+  const [embedImageUrl, setEmbedImageUrl] = useState(
+    initialCustomMedia.discordEmbedBannerUrl || ''
+  );
+  const [embedThumbnailUrl, setEmbedThumbnailUrl] = useState(
+    initialCustomMedia.discordEmbedThumbnailUrl || ''
+  );
+  const [mentionRoleId, setMentionRoleId] = useState(active.mentionRoleId);
+  const [embedColor, setEmbedColor] = useState(active.embedColor);
+  const [notifyOnSubmitted, setNotifyOnSubmitted] = useState(active.notifyOnSubmitted);
+  const [notifyOnStatusChange, setNotifyOnStatusChange] = useState(active.notifyOnStatusChange);
+  const [notifyOnAdminInvite, setNotifyOnAdminInvite] = useState(active.notifyOnAdminInvite);
+  const [dmEnabled, setDmEnabled] = useState(Boolean(active.dmEnabled));
+  const [dmRecipientUserIds, setDmRecipientUserIds] = useState(active.dmRecipientUserIds || '');
+  const [botToken, setBotToken] = useState(active.botToken || '');
+  const [notifyApplicantStatusDm, setNotifyApplicantStatusDm] = useState(
+    Boolean(active.notifyApplicantStatusDm ?? true)
+  );
+  const [showBotToken, setShowBotToken] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testingDm, setTestingDm] = useState(false);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [relayInfo, setRelayInfo] = useState<DiscordRelayStatusInfo | null>(null);
+
+  // Synced Discord Bot Information state
+  const [botProfile, setBotProfile] = useState<SyncedDiscordBotProfile | null>(null);
+  const [syncingBot, setSyncingBot] = useState(false);
+  const [botSyncError, setBotSyncError] = useState<string | null>(null);
+  const [autoApplyBotIdentity, setAutoApplyBotIdentity] = useState(true);
+  const lastSyncedTokenRef = useRef<string>('');
+  const userEditedTokenRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!discordConfig) return;
+    const savedMedia = loadCustomPortalMedia();
+    setEnabled(discordConfig.enabled);
+    setWebhookUrl(discordConfig.webhookUrl);
+    setBotUsername(discordConfig.botUsername);
+    setAvatarUrl(discordConfig.avatarUrl || savedMedia.discordAvatarUrl || '');
+    setMentionRoleId(discordConfig.mentionRoleId);
+    setEmbedColor(discordConfig.embedColor);
+    setNotifyOnSubmitted(discordConfig.notifyOnSubmitted);
+    setNotifyOnStatusChange(discordConfig.notifyOnStatusChange);
+    setNotifyOnAdminInvite(discordConfig.notifyOnAdminInvite);
+    setDmEnabled(Boolean(discordConfig.dmEnabled));
+    setDmRecipientUserIds(discordConfig.dmRecipientUserIds || '');
+    setBotToken(discordConfig.botToken || '');
+    setNotifyApplicantStatusDm(Boolean(discordConfig.notifyApplicantStatusDm ?? true));
+    userEditedTokenRef.current = false;
+  }, [discordConfig]);
+
+  const handleAvatarChange = (val: string) => {
+    setAvatarUrl(val);
+    saveCustomPortalMedia({ discordAvatarUrl: val });
+  };
+
+  const handleEmbedBannerChange = (val: string) => {
+    setEmbedImageUrl(val);
+    saveCustomPortalMedia({ discordEmbedBannerUrl: val });
+    void syncCustomDiscordMediaToServer({ embedImageUrl: val });
+  };
+
+  const handleEmbedThumbnailChange = (val: string) => {
+    setEmbedThumbnailUrl(val);
+    saveCustomPortalMedia({ discordEmbedThumbnailUrl: val });
+    void syncCustomDiscordMediaToServer({ embedThumbnailUrl: val });
+  };
+
+  const performBotInfoSync = useCallback(
+    async (options: {
+      tokenOverride?: string;
+      applyIdentity?: boolean;
+      showSuccessBanner?: boolean;
+      silentError?: boolean;
+    }) => {
+      const cleanToken =
+        options.tokenOverride !== undefined
+          ? normalizeDiscordBotToken(options.tokenOverride)
+          : undefined;
+
+      setSyncingBot(true);
+      setBotSyncError(null);
+      try {
+        const profile = await syncDiscordBotInfo(cleanToken);
+        setBotProfile(profile);
+        if (cleanToken) {
+          lastSyncedTokenRef.current = cleanToken;
+        }
+        if (options.applyIdentity) {
+          const syncedName = (profile.displayName || profile.username || '').trim();
+          if (syncedName) {
+            setBotUsername(syncedName.slice(0, 60));
+          }
+          if (profile.avatarUrl) {
+            setAvatarUrl(profile.avatarUrl);
+            saveCustomPortalMedia({ discordAvatarUrl: profile.avatarUrl });
+          }
+        }
+        if (options.showSuccessBanner) {
+          setBanner({
+            type: 'success',
+            text: `Synced Discord Bot "${profile.displayName}" (@${profile.tag}) · Connected to ${profile.guildCount} server(s).`,
+          });
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to sync Discord bot information.';
+        if (!options.silentError) {
+          setBotSyncError(msg);
+          setBotProfile(null);
+        }
+      } finally {
+        setSyncingBot(false);
+      }
+    },
+    []
+  );
+
+  // Warm relay on mount / config update and sync saved or server-env bot info silently
+  useEffect(() => {
+    void warmDiscordServerRelay().then((info) => {
+      if (info) {
+        setRelayInfo(info);
+        const savedToken = normalizeDiscordBotToken(discordConfig?.botToken || '');
+        if (savedToken.length >= 25 || info.dmBotConfigured) {
+          void performBotInfoSync({
+            tokenOverride: savedToken || undefined,
+            applyIdentity: false,
+            showSuccessBanner: false,
+            silentError: true,
+          });
+        }
+      }
+    });
+  }, [discordConfig?.updatedAt, discordConfig?.botToken, performBotInfoSync]);
+
+  // Automatically sync Discord Bot information ~600ms after the user enters or pastes a bot token
+  useEffect(() => {
+    if (!userEditedTokenRef.current) return;
+    const clean = normalizeDiscordBotToken(botToken);
+    if (!clean) {
+      setBotProfile(null);
+      setBotSyncError(null);
+      lastSyncedTokenRef.current = '';
+      return;
+    }
+    if (clean.length < 25 || /\s/.test(clean)) {
+      return;
+    }
+    if (clean === lastSyncedTokenRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void performBotInfoSync({
+        tokenOverride: clean,
+        applyIdentity: autoApplyBotIdentity,
+        showSuccessBanner: false,
+        silentError: false,
+      });
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+  }, [botToken, autoApplyBotIdentity, performBotInfoSync]);
+
+  const handleApplySyncedBotIdentity = () => {
+    if (!botProfile) return;
+    const syncedName = (botProfile.displayName || botProfile.username || '').trim();
+    if (syncedName) {
+      setBotUsername(syncedName.slice(0, 60));
+    }
+    if (botProfile.avatarUrl) {
+      setAvatarUrl(botProfile.avatarUrl);
+      saveCustomPortalMedia({ discordAvatarUrl: botProfile.avatarUrl });
+    }
+    setBanner({
+      type: 'success',
+      text: `Applied bot display name "${syncedName}" and avatar URL from Discord.`,
+    });
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    setSaving(true);
+    try {
+      await saveDiscordConfig({
+        enabled,
+        webhookUrl,
+        botUsername,
+        avatarUrl,
+        embedImageUrl,
+        embedThumbnailUrl,
+        mentionRoleId,
+        embedColor,
+        notifyOnSubmitted,
+        notifyOnStatusChange,
+        notifyOnAdminInvite,
+        dmEnabled,
+        dmRecipientUserIds,
+        botToken,
+        notifyApplicantStatusDm,
+      });
+      const status = await warmDiscordServerRelay();
+      if (status) setRelayInfo(status);
+      setBanner({
+        type: 'success',
+        text: 'Discord webhook, custom embed images & DM notification settings saved securely.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to save Discord settings.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestPing = async () => {
+    setBanner(null);
+    setTesting(true);
+    try {
+      const res = await sendTestDiscordNotification({
+        webhookUrl: webhookUrl.trim() || undefined,
+        botUsername,
+        avatarUrl: avatarUrl.trim() || undefined,
+        embedImageUrl: embedImageUrl.trim() || undefined,
+        embedThumbnailUrl: embedThumbnailUrl.trim() || undefined,
+        mentionRoleId,
+        embedColor,
+        channelName,
+      });
+      setBanner({
+        type: 'success',
+        text: res.message || 'Test ping delivered to your Discord channel!',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Test Discord alert failed.',
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleTestDm = async () => {
+    setBanner(null);
+    setTestingDm(true);
+    try {
+      const cleanToken = normalizeDiscordBotToken(botToken);
+      const res = await sendTestDiscordDmNotification({
+        botToken: cleanToken || undefined,
+        dmRecipientUserIds: dmRecipientUserIds.trim() || undefined,
+        embedImageUrl: embedImageUrl.trim() || undefined,
+        embedThumbnailUrl: embedThumbnailUrl.trim() || undefined,
+        channelName,
+      });
+      setBanner({
+        type: 'success',
+        text: res.message || 'Test Direct Message delivered on Discord!',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Test Discord DM failed.',
+      });
+    } finally {
+      setTestingDm(false);
+    }
+  };
+
+  const previewAvatarUrl = avatarUrl.trim() || botProfile?.avatarUrl || '';
+
+  return (
+    <div className="space-y-6">
+      {banner && (
+        <div
+          className={`site-btn-radius border-2 px-4 py-3 text-xs sm:text-sm font-bold flex items-center justify-between gap-3 ${
+            banner.type === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-600 text-emerald-900 dark:text-emerald-200'
+              : 'bg-rose-50 dark:bg-rose-950/60 border-rose-600 text-rose-900 dark:text-rose-200'
+          }`}
+        >
+          <span>{banner.text}</span>
+          <button type="button" onClick={() => setBanner(null)} className="underline text-xs shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Configuration Form */}
+        <form
+          onSubmit={handleSave}
+          className="lg:col-span-7 bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-6 shadow-[0_6px_0_var(--ink-color)] space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-zinc-900/15 dark:border-zinc-700">
+            <div>
+              <h3 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-none flex items-center gap-2">
+                <Bell className="w-5 h-5 site-accent-text shrink-0" />
+                Discord Webhook &amp; Embed Studio
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                Webhook URLs &amp; Bot Tokens are stored in admin-only storage and never exposed to
+                public applicants.
+              </p>
+            </div>
+
+            <label className="inline-flex items-center gap-2 cursor-pointer px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-xs font-extrabold uppercase">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={(e) => setEnabled(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600"
+              />
+              {enabled ? 'Enabled' : 'Disabled'}
+            </label>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5">
+              Discord Channel Webhook URL (<code className="font-mono normal-case">DISCORD_WEBHOOK_URL</code>)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type={showWebhook ? 'text' : 'password'}
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://discord.com/api/webhooks/123456789/abcdef..."
+                className="flex-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2 font-mono text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              <button
+                type="button"
+                onClick={() => setShowWebhook((s) => !s)}
+                aria-label={showWebhook ? 'Hide webhook URL' : 'Show webhook URL'}
+                className="px-3 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-bold"
+              >
+                {showWebhook ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+              In Discord: Server Settings → Integrations → Webhooks → Copy Webhook URL.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider mb-1.5">
+                Bot Display Name
+              </label>
+              <input
+                type="text"
+                required
+                value={botUsername}
+                onChange={(e) => setBotUsername(e.target.value)}
+                placeholder="Tamil Ulagam Bot"
+                className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider mb-1.5">
+                Embed Accent Color
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={embedColor}
+                  onChange={(e) => setEmbedColor(e.target.value.toUpperCase())}
+                  className="w-10 h-9 rounded border-2 site-ink-border cursor-pointer bg-transparent"
+                />
+                <input
+                  type="text"
+                  value={embedColor}
+                  onChange={(e) => setEmbedColor(e.target.value.toUpperCase())}
+                  className="flex-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider mb-1.5">
+                Optional Mention Role ID
+              </label>
+              <input
+                type="text"
+                value={mentionRoleId}
+                onChange={(e) => setMentionRoleId(e.target.value)}
+                placeholder="18-digit Discord Role ID"
+                className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2 font-mono text-xs sm:text-sm text-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+          </div>
+
+          {/* Custom Images for Discord Embed & Bot Avatar (Local File Upload + URL) */}
+          <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-btn-radius p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider site-accent-text flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4" />
+                  Custom Discord Embed &amp; Avatar Images (Local File Upload or URL)
+                </p>
+                <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                  Upload local PNG, JPG, WEBP, or GIF files directly from your computer or paste an
+                  image URL. Local files are automatically uploaded as native Discord embed
+                  attachments.
+                </p>
+              </div>
+            </div>
+
+            <ImageUploadField
+              label="Bot Avatar Image (Local File or URL)"
+              value={avatarUrl}
+              onChange={handleAvatarChange}
+              placeholder="Upload a local bot icon or paste https:// URL..."
+              previewShape="circle"
+              compact
+              compressOptions={{ maxWidth: 256, maxHeight: 256, quality: 0.88, maxDataUrlLength: 85_000 }}
+            />
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <ImageUploadField
+                label="Discord Embed Thumbnail (Corner Badge)"
+                value={embedThumbnailUrl}
+                onChange={handleEmbedThumbnailChange}
+                placeholder="Upload local thumbnail or paste https:// URL..."
+                previewShape="square"
+                compact
+                compressOptions={{ maxWidth: 256, maxHeight: 256, quality: 0.88, maxDataUrlLength: 85_000 }}
+              />
+
+              <ImageUploadField
+                label="Discord Embed Banner Image (Full Graphic)"
+                value={embedImageUrl}
+                onChange={handleEmbedBannerChange}
+                placeholder="Upload local banner image or paste https:// URL..."
+                previewShape="banner"
+                compact
+                compressOptions={{ maxWidth: 800, maxHeight: 420, quality: 0.84, maxDataUrlLength: 150_000 }}
+              />
+            </div>
+          </div>
+
+          <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-btn-radius p-4 space-y-2.5">
+            <p className="text-xs font-extrabold uppercase tracking-wider site-accent-text">
+              Alert Triggers
+            </p>
+            <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyOnSubmitted}
+                onChange={(e) => setNotifyOnSubmitted(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600"
+              />
+              <span>Notify when a verified applicant submits a new application</span>
+            </label>
+            <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyOnStatusChange}
+                onChange={(e) => setNotifyOnStatusChange(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600"
+              />
+              <span>Notify when an application moves status (Review / Shortlisted / Accepted / Rejected)</span>
+            </label>
+            <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyOnAdminInvite}
+                onChange={(e) => setNotifyOnAdminInvite(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600"
+              />
+              <span>Notify when a new admin team invitation is generated</span>
+            </label>
+            <label className="flex items-center gap-2.5 text-xs sm:text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyApplicantStatusDm}
+                onChange={(e) => setNotifyApplicantStatusDm(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600"
+              />
+              <span>
+                Allow Bot DM status updates directly to Applicants (via Discord User ID or shared
+                server username)
+              </span>
+            </label>
+          </div>
+
+          {/* Discord Direct Message (DM) Alert Option */}
+          <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-btn-radius p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider site-accent-text">
+                  Discord Bot Direct Message (DM) Option
+                </p>
+                <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                  Send private Discord DMs to listed reviewer User IDs using your{' '}
+                  <code className="font-mono">DISCORD_BOT_TOKEN</code> configured below (or server
+                  env fallback).
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer px-3 py-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-xs font-extrabold uppercase">
+                <input
+                  type="checkbox"
+                  checked={dmEnabled}
+                  onChange={(e) => setDmEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                {dmEnabled ? 'DM On' : 'DM Off'}
+              </label>
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider">
+                  Discord Bot Token (<code className="font-mono normal-case">DISCORD_BOT_TOKEN</code>)
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600 dark:text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoApplyBotIdentity}
+                    onChange={(e) => setAutoApplyBotIdentity(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-emerald-600"
+                  />
+                  Auto-sync Bot Name &amp; Avatar on enter
+                </label>
+              </div>
+              <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                <input
+                  type={showBotToken ? 'text' : 'password'}
+                  value={botToken}
+                  onChange={(e) => {
+                    userEditedTokenRef.current = true;
+                    setBotToken(e.target.value);
+                  }}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="MTIzNDU2Nzg5MDEyMzQ1Njc4.XXXXXX.YYYYYYYYYYYYYYYY"
+                  className="flex-1 min-w-[200px] site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3.5 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowBotToken((s) => !s)}
+                  aria-label={showBotToken ? 'Hide Discord bot token' : 'Show Discord bot token'}
+                  className="px-3 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-xs font-bold"
+                >
+                  {showBotToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingBot}
+                  onClick={() =>
+                    void performBotInfoSync({
+                      tokenOverride: botToken.trim() ? botToken : undefined,
+                      applyIdentity: autoApplyBotIdentity,
+                      showSuccessBanner: true,
+                      silentError: false,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-xs font-extrabold uppercase hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {syncingBot ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin site-accent-text" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 site-accent-text" />
+                  )}
+                  Sync Bot Info
+                </button>
+              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                Paste your bot token to automatically sync the live Discord Bot username, avatar,
+                ID, and connected servers.
+              </p>
+
+              {/* Syncing status / error / live synced bot profile card */}
+              {syncingBot && !botProfile && (
+                <div className="mt-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-zinc-700 dark:text-zinc-200">
+                  <Loader2 className="w-4 h-4 animate-spin site-accent-text shrink-0" />
+                  <span>Syncing Discord Bot profile &amp; server membership from Discord API...</span>
+                </div>
+              )}
+
+              {botSyncError && (
+                <div className="mt-2.5 site-btn-radius border-2 border-rose-600 bg-rose-50 dark:bg-rose-950/50 px-3.5 py-2.5 text-xs font-bold text-rose-900 dark:text-rose-200 flex items-center justify-between gap-2">
+                  <span>{botSyncError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBotSyncError(null)}
+                    className="underline text-[11px] shrink-0"
+                  >
+                    Hide
+                  </button>
+                </div>
+              )}
+
+              {botProfile && (
+                <div className="mt-3 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={botProfile.avatarUrl}
+                        alt={botProfile.displayName}
+                        className="w-11 h-11 rounded-full border-2 site-ink-border object-cover shrink-0 bg-[#5865F2]"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-extrabold text-sm text-zinc-900 dark:text-zinc-100 truncate">
+                            {botProfile.displayName}
+                          </span>
+                          <span className="inline-flex items-center gap-1 bg-[#5865F2] text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded uppercase">
+                            <Bot className="w-3 h-3" />
+                            {botProfile.verified ? 'Verified Bot' : 'Bot'}
+                          </span>
+                          <span className="inline-flex items-center gap-1 bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200 border border-emerald-600/40 text-[10px] font-extrabold px-1.5 py-0.5 rounded uppercase">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Synced Live
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-mono text-zinc-600 dark:text-zinc-400 truncate mt-0.5">
+                          @{botProfile.tag} · Bot ID: {botProfile.id}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleApplySyncedBotIdentity}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-[11px] font-extrabold uppercase hover:opacity-90 shrink-0"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 site-accent-text" />
+                      Apply Name &amp; Avatar
+                    </button>
+                  </div>
+
+                  <div className="pt-2 border-t border-zinc-900/10 dark:border-zinc-700/70 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-extrabold uppercase tracking-wider text-zinc-600 dark:text-zinc-300 flex items-center gap-1">
+                        <Server className="w-3.5 h-3.5 site-accent-text" />
+                        Connected Discord Servers ({botProfile.guildCount})
+                      </span>
+                      <span className="font-mono text-[10px] text-zinc-500">
+                        Source:{' '}
+                        {botProfile.tokenSource === 'input'
+                          ? 'Entered Token'
+                          : botProfile.tokenSource === 'saved_admin'
+                          ? 'Saved Admin Token'
+                          : 'Server Env Token'}
+                      </span>
+                    </div>
+
+                    {botProfile.guilds.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {botProfile.guilds.map((g) => (
+                          <span
+                            key={g.id}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-zinc-900/20 dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-[11px] font-bold text-zinc-800 dark:text-zinc-200"
+                            title={`Server ID: ${g.id}`}
+                          >
+                            {g.iconUrl ? (
+                              <img
+                                src={g.iconUrl}
+                                alt={g.name}
+                                className="w-4 h-4 rounded-full object-cover"
+                              />
+                            ) : (
+                              <span className="w-4 h-4 rounded-full bg-zinc-700 text-white text-[9px] flex items-center justify-center font-extrabold">
+                                {g.name.slice(0, 1).toUpperCase()}
+                              </span>
+                            )}
+                            <span className="truncate max-w-[160px]">{g.name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                        This bot is not in any Discord servers yet. Invite the bot to a server
+                        shared with your recipients so DMs can be delivered.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider mb-1">
+                Recipient Discord User IDs (Comma-Separated Snowflakes)
+              </label>
+              <input
+                type="text"
+                value={dmRecipientUserIds}
+                onChange={(e) => setDmRecipientUserIds(e.target.value)}
+                placeholder="123456789012345678, 987654321098765432"
+                className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3.5 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                Enable Discord Developer Mode → right-click your profile → Copy User ID. Tokens stay
+                restricted to verified administrators.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={testing}
+                onClick={handleTestPing}
+                className="inline-flex items-center gap-2 px-4 py-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+              >
+                {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                Test Webhook
+              </button>
+              <button
+                type="button"
+                disabled={testingDm}
+                onClick={handleTestDm}
+                className="inline-flex items-center gap-2 px-4 py-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+              >
+                {testingDm ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <MessageSquare className="w-4 h-4 site-accent-text" />
+                )}
+                Send Test DM
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-2 px-6 py-2.5 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)] hover:-translate-y-0.5 disabled:opacity-50 transition-transform whitespace-nowrap"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              Save Discord Config
+            </button>
+          </div>
+        </form>
+
+        {/* Right: Live Discord Embed Preview + Server Relay Details */}
+        <div className="lg:col-span-5 space-y-5">
+          <div className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-5 shadow-[0_6px_0_var(--ink-color)] space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-poster text-2xl font-extrabold uppercase flex items-center gap-2">
+                <MessageSquare className="w-5 h-5 site-accent-text" />
+                Live Discord Preview
+              </h4>
+              <span className="text-[11px] font-mono text-zinc-500">Embed Mockup</span>
+            </div>
+
+            {/* Discord Dark Surface Mockup */}
+            <div className="rounded-xl bg-[#313338] text-[#DBDEE1] p-4 space-y-2.5 font-sans text-xs">
+              <div className="flex items-center gap-2">
+                {previewAvatarUrl ? (
+                  <img
+                    src={previewAvatarUrl}
+                    alt={botUsername || 'Bot Avatar'}
+                    className="w-7 h-7 rounded-full object-cover shrink-0 bg-[#5865F2]"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-full bg-red-600 flex items-center justify-center text-white font-bold text-[11px] shrink-0">
+                    {botUsername.slice(0, 2).toUpperCase() || 'MB'}
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-white text-sm">
+                    {botUsername || 'Tamil Ulagam Bot'}
+                  </span>
+                  <span className="bg-[#5865F2] text-white text-[9px] font-bold px-1.5 py-0.5 rounded uppercase">
+                    APP
+                  </span>
+                  <span className="text-[10px] text-[#949BA4]">Today at 12:00 PM</span>
+                </div>
+              </div>
+
+              {mentionRoleId && (
+                <p className="text-[#C9CDFB] font-medium">@Role_{mentionRoleId.slice(-4)}</p>
+              )}
+
+              <div
+                className="bg-[#2B2D31] rounded p-3 space-y-2.5 border border-white/10"
+                style={{ boxShadow: `inset 4px 0 0 ${embedColor}` }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <p className="font-bold text-white text-sm">
+                      New YouTube Moderator Application
+                    </p>
+                    <p className="text-[#DBDEE1]/90 leading-relaxed">
+                      <strong>Alex Rivera</strong> (@alexstreams) just submitted an application to{' '}
+                      <strong>{channelName}</strong>.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                      <div>
+                        <span className="font-bold text-white block">Application ID</span>
+                        <span className="font-mono text-[#B5BAC1]">YTMOD-2026-8K4M2P</span>
+                      </div>
+                      <div>
+                        <span className="font-bold text-white block">Role Track</span>
+                        <span className="text-[#B5BAC1]">Livestream Moderator</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {embedThumbnailUrl.trim() && (
+                    <img
+                      src={embedThumbnailUrl}
+                      alt="Embed Thumbnail"
+                      className="w-16 h-16 rounded-lg object-cover shrink-0 border border-white/15 bg-[#1E1F22]"
+                    />
+                  )}
+                </div>
+
+                {embedImageUrl.trim() && (
+                  <div className="pt-1">
+                    <img
+                      src={embedImageUrl}
+                      alt="Embed Banner"
+                      className="w-full max-h-44 rounded-lg object-cover border border-white/15 bg-[#1E1F22]"
+                    />
+                  </div>
+                )}
+
+                <p className="text-[10px] text-[#949BA4] pt-1 border-t border-white/10">
+                  {channelName} · New Application
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-5 space-y-3 text-xs">
+            <p className="font-bold uppercase tracking-wider site-accent-text flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4" />
+              Server Relay Readiness
+            </p>
+            <div className="space-y-2 text-zinc-700 dark:text-zinc-300">
+              <p className="flex items-center justify-between gap-2">
+                <span>Admin `DISCORD_WEBHOOK_URL`:</span>
+                <strong className="font-mono">
+                  {enabled && webhookUrl ? 'Ready' : webhookUrl ? 'Saved (Off)' : 'Not Set'}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>Admin `DISCORD_BOT_TOKEN`:</span>
+                <strong className="font-mono flex items-center gap-1">
+                  {botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
+                    </>
+                  ) : (
+                    'Unset in Admin'
+                  )}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>Synced Discord Bot Profile:</span>
+                <strong className="font-mono flex items-center gap-1">
+                  {botProfile ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> @{botProfile.tag} (
+                      {botProfile.guildCount} srv)
+                    </>
+                  ) : syncingBot ? (
+                    'Syncing...'
+                  ) : (
+                    'Awaiting Token Sync'
+                  )}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>Custom Embed Images:</span>
+                <strong className="font-mono">
+                  {embedImageUrl.trim() || embedThumbnailUrl.trim()
+                    ? [
+                        embedThumbnailUrl.trim() ? 'Thumbnail' : '',
+                        embedImageUrl.trim() ? 'Banner' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' + ')
+                    : 'None Set'}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>Webhook Relay Memory:</span>
+                <strong className="font-mono">
+                  {relayInfo?.relayWarm ? 'Active in Memory' : 'Saves on Next Sync'}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>DM Bot Relay Memory:</span>
+                <strong className="font-mono">
+                  {relayInfo?.dmRelayWarm ? 'Active in Memory' : 'Not Active'}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>Env Fallback (`DISCORD_WEBHOOK_URL`):</span>
+                <strong className="font-mono flex items-center gap-1">
+                  {relayInfo?.envConfigured ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Configured
+                    </>
+                  ) : (
+                    'Optional / Unset'
+                  )}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>Env Fallback (`DISCORD_BOT_TOKEN`):</span>
+                <strong className="font-mono flex items-center gap-1">
+                  {relayInfo?.dmBotEnvConfigured ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Configured
+                    </>
+                  ) : (
+                    'Optional / Unset'
+                  )}
+                </strong>
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

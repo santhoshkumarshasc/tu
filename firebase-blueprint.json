@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registry of channel owners and delegated administrators permitted to review moderator applications.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roleLabel": { "type": "string", "maxLength": 60 },
+        "inviteId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "permissions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "grantedBy", "createdAt"]
+    },
+    "DiscordIntegrationConfig": {
+      "title": "DiscordIntegrationConfig",
+      "description": "Admin-only Discord webhook and bot token notification settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "webhookUrl": { "type": "string", "maxLength": 300 },
+        "botUsername": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 400 },
+        "mentionRoleId": { "type": "string", "maxLength": 32 },
+        "embedColor": { "type": "string", "minLength": 7, "maxLength": 7 },
+        "notifyOnSubmitted": { "type": "boolean" },
+        "notifyOnStatusChange": { "type": "boolean" },
+        "notifyOnAdminInvite": { "type": "boolean" },
+        "dmEnabled": { "type": "boolean" },
+        "dmRecipientUserIds": { "type": "string", "maxLength": 300 },
+        "botToken": { "type": "string", "maxLength": 200 },
+        "notifyApplicantStatusDm": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "enabled", "webhookUrl", "botUsername", "avatarUrl", "mentionRoleId", "embedColor", "notifyOnSubmitted", "notifyOnStatusChange", "notifyOnAdminInvite", "updatedBy", "updatedAt"]
+    },
+    "AdminInviteConfig": {
+      "title": "AdminInviteConfig",
+      "description": "Admin-only defaults and policy switches for issuing team reviewer invitations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitesEnabled": { "type": "boolean" },
+        "defaultExpiryHours": { "type": "number" },
+        "defaultRoleLabel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "requireExactEmailMatch": { "type": "boolean" },
+        "customWelcomeNote": { "type": "string", "maxLength": 400 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invitesEnabled", "defaultExpiryHours", "defaultRoleLabel", "requireExactEmailMatch", "customWelcomeNote", "updatedBy", "updatedAt"]
+    },
+    "AdminInviteRecord": {
+      "title": "AdminInviteRecord",
+      "description": "Email-locked cryptographic invitation allowing an invited Google account to claim reviewer access once.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 24, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitedEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invitedByEmail": { "type": "string", "maxLength": 200 },
+        "roleLabel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "welcomeNote": { "type": "string", "maxLength": 400 },
+        "targetDiscordUserId": { "type": "string", "maxLength": 32 },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "invitedEmail", "invitedBy", "invitedByEmail", "roleLabel", "welcomeNote", "status", "acceptedByUid", "expiresAt", "createdAt"]
+    },
+    "RecruitmentConfig": {
+      "title": "RecruitmentConfig",
+      "description": "Publicly readable channel recruitment configuration, full website customization, and multiple application programs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "channelTagline": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "availability": { "type": "string", "enum": ["open", "paused", "closed"] },
+        "availabilityBanner": { "type": "string", "maxLength": 220 },
+        "requirements": { "type": "array" },
+        "questions": { "type": "array" },
+        "siteCustomization": { "type": "object" },
+        "programs": { "type": "array" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channelName", "channelTagline", "availability", "availabilityBanner", "requirements", "questions", "updatedBy", "updatedAt"]
+    },
+    "ModeratorApplication": {
+      "title": "ModeratorApplication",
+      "description": "Full YouTube moderator or community staff application record (PII strictly restricted to administrators and the submitting owner).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 17, "maxLength": 17, "pattern": "^YTMOD-[0-9]{4}-[A-Z0-9]{6}$" },
+        "lookupHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "applicantUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "programId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "programTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "age": { "type": "number" },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "discordHandle": { "type": "string", "maxLength": 64 },
+        "discordUserId": { "type": "string", "maxLength": 32 },
+        "preferredContact": { "type": "string", "enum": ["Portal DM", "Discord DM", "Email"] },
+        "youtubeChannelName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "youtubeChannelUrl": { "type": "string", "minLength": 12, "maxLength": 300 },
+        "youtubeHandle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "subscriberCount": { "type": "string", "maxLength": 40 },
+        "channelCreationYear": { "type": "string", "maxLength": 10 },
+        "previouslyModerator": { "type": "string", "enum": ["Yes", "No"] },
+        "watchingDuration": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "livestreamFrequency": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "chatActivity": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "moderatedOtherChannels": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "answers": { "type": "object" },
+        "acceptedPrivacyPolicy": { "type": "boolean" },
+        "confirmedAccuracy": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Shortlisted", "Accepted", "Rejected"] },
+        "privateAdminNotes": { "type": "string", "maxLength": 2000 },
+        "publicApplicantNotes": { "type": "string", "maxLength": 1000 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "lookupHash",
+        "applicantUid",
+        "fullName",
+        "email",
+        "age",
+        "country",
+        "youtubeChannelName",
+        "youtubeChannelUrl",
+        "youtubeHandle",
+        "subscriberCount",
+        "channelCreationYear",
+        "previouslyModerator",
+        "watchingDuration",
+        "livestreamFrequency",
+        "chatActivity",
+        "moderatedOtherChannels",
+        "answers",
+        "acceptedPrivacyPolicy",
+        "confirmedAccuracy",
+        "status",
+        "privateAdminNotes",
+        "publicApplicantNotes",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApplicationStatusLookup": {
+      "title": "ApplicationStatusLookup",
+      "description": "PII-isolated status tracking mirror keyed by SHA-256(applicationId:email) so applicants can check status safely.",
+      "type": "object",
+      "properties": {
+        "lookupHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "applicationId": { "type": "string", "minLength": 17, "maxLength": 17, "pattern": "^YTMOD-[0-9]{4}-[A-Z0-9]{6}$" },
+        "programId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "programTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "applicantName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "youtubeHandle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Shortlisted", "Accepted", "Rejected"] },
+        "publicApplicantNotes": { "type": "string", "maxLength": 1000 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lookupHash", "applicationId", "applicantName", "youtubeHandle", "status", "publicApplicantNotes", "submittedAt", "updatedAt"]
+    },
+    "EmailDeliveryLog": {
+      "title": "EmailDeliveryLog",
+      "description": "Immutable delivery record for automatic applicant notification emails across all 5 statuses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationId": { "type": "string", "minLength": 17, "maxLength": 17, "pattern": "^YTMOD-[0-9]{4}-[A-Z0-9]{6}$" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "recipientEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "templateKey": { "type": "string", "enum": ["submitted", "under_review", "shortlisted", "accepted", "rejected"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "deliveryStatus": { "type": "string", "enum": ["sent", "preview_only", "failed"] },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "errorMessage": { "type": "string", "maxLength": 300 },
+        "triggeredBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "applicationId", "recipientName", "recipientEmail", "templateKey", "subject", "deliveryStatus", "provider", "errorMessage", "triggeredBy", "createdAt"]
+    },
+    "ActivityReportEntry": {
+      "title": "ActivityReportEntry",
+      "description": "Immutable activity audit log entry for channel owner & admin review actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["application", "config", "email", "admin"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorName", "actorEmail", "category", "action", "targetId", "summary", "createdAt"]
+    },
+    "ApplicationDirectMessage": {
+      "title": "ApplicationDirectMessage",
+      "description": "1-on-1 direct message between channel administrators and the verified submitting applicant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationId": { "type": "string", "minLength": 17, "maxLength": 17, "pattern": "^YTMOD-[0-9]{4}-[A-Z0-9]{6}$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderRole": { "type": "string", "enum": ["admin", "applicant"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderEmail": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "applicationId", "senderUid", "senderRole", "senderName", "senderEmail", "body", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Delegated admin registry for channel owner review permissions."
+    },
+    "/recruitment_config/{configId}": {
+      "schema": { "$ref": "#/entities/RecruitmentConfig" },
+      "description": "Global recruitment settings, full site customization, and application programs."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/ModeratorApplication" },
+      "description": "Private applications readable by verified admins and the submitting applicant UID."
+    },
+    "/applications/{applicationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ApplicationDirectMessage" },
+      "description": "1-on-1 direct message thread readable and appendable by admins or the verified submitting applicant."
+    },
+    "/application_status_lookup/{lookupHash}": {
+      "schema": { "$ref": "#/entities/ApplicationStatusLookup" },
+      "description": "PII-free status lookup mirror keyed by SHA-256(applicationId:email)."
+    },
+    "/email_logs/{logId}": {
+      "schema": { "$ref": "#/entities/EmailDeliveryLog" },
+      "description": "Immutable delivery audit log for automated applicant email notifications."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityReportEntry" },
+      "description": "Immutable audit trail of owner review and configuration changes."
+    },
+    "/admin_integrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/DiscordIntegrationConfig" },
+      "description": "Admin-only secret Discord webhook and admin invite configuration."
+    },
+    "/admin_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInviteRecord" },
+      "description": "Email-bound reviewer invitation tokens redeemable atomically into /admins."
+    }
+  }
+}
