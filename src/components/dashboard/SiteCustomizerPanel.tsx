@@ -359,10 +359,9 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     }
   };
 
-  const smpCommands: SmpCommandItem[] =
-    draft.smpCommands && draft.smpCommands.length > 0
-      ? draft.smpCommands
-      : DEFAULT_SMP_COMMANDS;
+  const smpCommands: SmpCommandItem[] = Array.isArray(draft.smpCommands)
+    ? draft.smpCommands
+    : DEFAULT_SMP_COMMANDS;
 
   const addSmpCommand = () => {
     const nextCmd: SmpCommandItem = {
@@ -388,8 +387,9 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     );
   };
 
-  const smpRules: SmpRuleItem[] =
-    draft.smpRules && draft.smpRules.length > 0 ? draft.smpRules : DEFAULT_SMP_RULES;
+  const smpRules: SmpRuleItem[] = Array.isArray(draft.smpRules)
+    ? draft.smpRules
+    : DEFAULT_SMP_RULES;
 
   const addSmpRule = () => {
     const nextRule: SmpRuleItem = {
@@ -415,14 +415,11 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     );
   };
 
-  const shieldPillars: string[] =
-    draft.shieldBannerPillars && draft.shieldBannerPillars.length > 0
-      ? [
-          draft.shieldBannerPillars[0] || 'Fair Play',
-          draft.shieldBannerPillars[1] || 'Land Claims',
-          draft.shieldBannerPillars[2] || 'Active Staff',
-        ]
-      : ['Fair Play', 'Land Claims', 'Active Staff'];
+  const shieldPillars: string[] = [
+    draft.shieldBannerPillars?.[0] ?? 'Fair Play',
+    draft.shieldBannerPillars?.[1] ?? 'Land Claims',
+    draft.shieldBannerPillars?.[2] ?? 'Active Staff',
+  ];
 
   const updateShieldPillar = (idx: number, value: string) => {
     const next = [...shieldPillars];
@@ -475,10 +472,10 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
         setStatusMessage(null);
         return;
       }
-      if (typeof parsed.channelName === 'string' && parsed.channelName.trim().length >= 2) {
+      if (typeof parsed.channelName === 'string') {
         setChannelName(parsed.channelName.trim().slice(0, 100));
       }
-      if (typeof parsed.channelTagline === 'string' && parsed.channelTagline.trim().length >= 2) {
+      if (typeof parsed.channelTagline === 'string') {
         setChannelTagline(parsed.channelTagline.trim().slice(0, 240));
       }
       setDraft(result.data as SiteCustomization);
@@ -519,7 +516,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     'font-poster text-2xl sm:text-3xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-none';
 
   return (
-    <form onSubmit={handleSave} className="space-y-6">
+    <form onSubmit={handleSave} noValidate className="space-y-6">
       {/* Top Action Toolbar */}
       <div className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-5 shadow-[0_6px_0_var(--ink-color)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -696,7 +693,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   ['inkColor', 'Border & Ink Color', 'Card outlines & primary text', '#052E16'],
                 ] as const
               ).map(([field, label, hint, fallbackHex]) => {
-                const rawHex = draft[field] || fallbackHex;
+                const rawHex = draft[field] ?? fallbackHex;
                 const pickerHex = HEX_COLOR_PATTERN.test(rawHex) ? rawHex : fallbackHex;
                 return (
                   <div
@@ -726,6 +723,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                         type="text"
                         maxLength={7}
                         value={rawHex}
+                        placeholder={fallbackHex}
                         onChange={(e) => updateField(field, e.target.value.toUpperCase())}
                         className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-1.5 font-mono text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
@@ -990,7 +988,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                 <label className={labelClass}>Website / Channel Name</label>
                 <input
                   type="text"
-                  required
                   value={channelName}
                   onChange={(e) => setChannelName(e.target.value)}
                   className={inputClass}

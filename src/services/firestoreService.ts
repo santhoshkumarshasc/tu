@@ -2522,23 +2522,25 @@ function mergeSiteCustomization(raw: unknown): SiteCustomization {
         : {}),
     },
     leaderboardSeasonLabel:
-      typeof obj.leaderboardSeasonLabel === 'string' && obj.leaderboardSeasonLabel.trim()
+      typeof obj.leaderboardSeasonLabel === 'string'
         ? obj.leaderboardSeasonLabel
         : DEFAULT_SITE_CUSTOMIZATION.leaderboardSeasonLabel,
     leaderboardEntries: Array.isArray(obj.leaderboardEntries)
       ? (obj.leaderboardEntries as SiteCustomization['leaderboardEntries'])
       : DEFAULT_SITE_CUSTOMIZATION.leaderboardEntries,
-    teamMembers:
-      Array.isArray(obj.teamMembers) && obj.teamMembers.length > 0
-        ? (obj.teamMembers as SiteCustomization['teamMembers'])
-        : DEFAULT_SITE_CUSTOMIZATION.teamMembers,
+    teamMembers: Array.isArray(obj.teamMembers)
+      ? (obj.teamMembers as SiteCustomization['teamMembers'])
+      : DEFAULT_SITE_CUSTOMIZATION.teamMembers,
   };
 }
 
 export function mapRecruitmentConfigDoc(data: Record<string, unknown>): RecruitmentConfig {
-  const rawName = String(data.channelName || '').trim();
+  const hasChannelName = typeof data.channelName === 'string';
+  const rawName = hasChannelName ? String(data.channelName).trim() : '';
   const isLegacyDefault =
-    !rawName || rawName === 'TubeGuard Studio' || rawName === 'SodaCraftTamil';
+    Object.keys(data).length === 0 ||
+    rawName === 'TubeGuard Studio' ||
+    rawName === 'SodaCraftTamil';
   if (isLegacyDefault) {
     return {
       ...DEFAULT_RECRUITMENT_CONFIG,
@@ -2546,7 +2548,9 @@ export function mapRecruitmentConfigDoc(data: Record<string, unknown>): Recruitm
       updatedAt: toDate(data.updatedAt),
     };
   }
-  const resolvedName = rawName;
+  const resolvedName = hasChannelName
+    ? String(data.channelName)
+    : DEFAULT_RECRUITMENT_CONFIG.channelName;
 
   const mapQuestion = (q: ApplicationQuestion, idx: number): ApplicationQuestion => ({
     id: String(q?.id || `q_${idx + 1}`),
@@ -2567,8 +2571,8 @@ export function mapRecruitmentConfigDoc(data: Record<string, unknown>): Recruitm
 
   const programs: ApplicationProgram[] = Array.isArray(data.programs)
     ? (data.programs as ApplicationProgram[]).map((p, idx) => ({
-        id: String(p.id || `program-${idx + 1}`),
-        title: String(p.title || 'Moderator Application'),
+        id: typeof p.id === 'string' && p.id ? p.id : `program-${idx + 1}`,
+        title: typeof p.title === 'string' ? p.title : 'Moderator Application',
         badge: String(p.badge || ''),
         description: String(p.description || ''),
         availability: (p.availability as ApplicationProgram['availability']) || 'open',
@@ -2605,11 +2609,15 @@ export function mapRecruitmentConfigDoc(data: Record<string, unknown>): Recruitm
   return {
     id: String(data.id || 'global'),
     channelName: resolvedName,
-    channelTagline: String(data.channelTagline || DEFAULT_RECRUITMENT_CONFIG.channelTagline),
+    channelTagline:
+      typeof data.channelTagline === 'string'
+        ? data.channelTagline
+        : DEFAULT_RECRUITMENT_CONFIG.channelTagline,
     availability: (data.availability as RecruitmentConfig['availability']) || 'open',
-    availabilityBanner: String(
-      data.availabilityBanner || DEFAULT_RECRUITMENT_CONFIG.availabilityBanner
-    ),
+    availabilityBanner:
+      typeof data.availabilityBanner === 'string'
+        ? data.availabilityBanner
+        : DEFAULT_RECRUITMENT_CONFIG.availabilityBanner,
     requirements,
     questions,
     siteCustomization: mergeSiteCustomization(data.siteCustomization),
@@ -2719,10 +2727,14 @@ export function mapDiscordConfigDoc(data: Record<string, unknown>): DiscordNotif
     id: 'discord',
     enabled: Boolean(data.enabled ?? DEFAULT_DISCORD_CONFIG.enabled),
     webhookUrl: String(data.webhookUrl || ''),
-    botUsername: String(data.botUsername || DEFAULT_DISCORD_CONFIG.botUsername),
+    botUsername:
+      typeof data.botUsername === 'string'
+        ? data.botUsername
+        : DEFAULT_DISCORD_CONFIG.botUsername,
     avatarUrl: String(data.avatarUrl || ''),
     mentionRoleId: String(data.mentionRoleId || ''),
-    embedColor: String(data.embedColor || DEFAULT_DISCORD_CONFIG.embedColor),
+    embedColor:
+      typeof data.embedColor === 'string' ? data.embedColor : DEFAULT_DISCORD_CONFIG.embedColor,
     notifyOnSubmitted: Boolean(
       data.notifyOnSubmitted ?? DEFAULT_DISCORD_CONFIG.notifyOnSubmitted
     ),
@@ -2764,9 +2776,10 @@ export function mapAdminInviteConfigDoc(data: Record<string, unknown>): AdminInv
       typeof data.defaultExpiryHours === 'number'
         ? data.defaultExpiryHours
         : DEFAULT_ADMIN_INVITE_CONFIG.defaultExpiryHours,
-    defaultRoleLabel: String(
-      data.defaultRoleLabel || DEFAULT_ADMIN_INVITE_CONFIG.defaultRoleLabel
-    ),
+    defaultRoleLabel:
+      typeof data.defaultRoleLabel === 'string'
+        ? data.defaultRoleLabel
+        : DEFAULT_ADMIN_INVITE_CONFIG.defaultRoleLabel,
     requireExactEmailMatch: Boolean(
       data.requireExactEmailMatch ?? DEFAULT_ADMIN_INVITE_CONFIG.requireExactEmailMatch
     ),

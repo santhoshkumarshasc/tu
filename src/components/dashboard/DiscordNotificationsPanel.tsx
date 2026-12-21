@@ -283,8 +283,8 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         embedImageUrl: embedImageUrl.trim() || undefined,
         embedThumbnailUrl: embedThumbnailUrl.trim() || undefined,
         mentionRoleId,
-        embedColor,
-        channelName,
+        embedColor: embedColor.trim() || undefined,
+        channelName: channelName.trim() || 'Tamil Ulagam',
       });
       setBanner({
         type: 'success',
@@ -310,7 +310,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         dmRecipientUserIds: dmRecipientUserIds.trim() || undefined,
         embedImageUrl: embedImageUrl.trim() || undefined,
         embedThumbnailUrl: embedThumbnailUrl.trim() || undefined,
-        channelName,
+        channelName: channelName.trim() || 'Tamil Ulagam',
       });
       setBanner({
         type: 'success',
@@ -349,6 +349,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         {/* Left: Configuration Form */}
         <form
           onSubmit={handleSave}
+          noValidate
           className="lg:col-span-7 bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-6 shadow-[0_6px_0_var(--ink-color)] space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-zinc-900/15 dark:border-zinc-700">
@@ -409,7 +410,6 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               </label>
               <input
                 type="text"
-                required
                 value={botUsername}
                 onChange={(e) => setBotUsername(e.target.value)}
                 placeholder="Tamil Ulagam Bot"
@@ -424,13 +424,14 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               <div className="flex items-center gap-2">
                 <input
                   type="color"
-                  value={embedColor}
+                  value={/^#[0-9A-Fa-f]{6}$/.test(embedColor) ? embedColor : '#047857'}
                   onChange={(e) => setEmbedColor(e.target.value.toUpperCase())}
                   className="w-10 h-9 rounded border-2 site-ink-border cursor-pointer bg-transparent"
                 />
                 <input
                   type="text"
                   value={embedColor}
+                  placeholder="#047857"
                   onChange={(e) => setEmbedColor(e.target.value.toUpperCase())}
                   className="flex-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100"
                 />

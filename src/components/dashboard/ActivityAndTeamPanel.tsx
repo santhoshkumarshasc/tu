@@ -499,6 +499,7 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleSaveInvitePolicy}
+          noValidate
           className="lg:col-span-4 bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-6 shadow-[0_6px_0_var(--ink-color)] space-y-4"
         >
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-900/15 dark:border-zinc-700">
@@ -523,7 +524,6 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
             </label>
             <input
               type="text"
-              required
               value={defaultRoleLabel}
               onChange={(e) => setDefaultRoleLabel(e.target.value)}
               placeholder="Moderator Reviewer"
@@ -539,7 +539,6 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
               type="number"
               min={1}
               max={720}
-              required
               value={defaultExpiryHours}
               onChange={(e) => setDefaultExpiryHours(Number(e.target.value))}
               className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2 font-mono text-sm text-zinc-900 dark:text-zinc-100"
@@ -640,7 +639,6 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
                 </label>
                 <input
                   type="text"
-                  required
                   value={inviteRoleLabel}
                   onChange={(e) => setInviteRoleLabel(e.target.value)}
                   placeholder="Moderator Reviewer"
@@ -936,7 +934,6 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
             />
             <input
               type="text"
-              required
               value={directRoleLabel}
               onChange={(e) => setDirectRoleLabel(e.target.value)}
               placeholder="Role Label"

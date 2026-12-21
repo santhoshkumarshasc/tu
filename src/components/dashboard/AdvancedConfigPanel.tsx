@@ -1285,11 +1285,11 @@ export const AdvancedConfigPanel: React.FC<AdvancedConfigPanelProps> = ({
     }
 
     const nextChannelName =
-      restoreScopes.branding && typeof g.channelName === 'string' && g.channelName.trim().length >= 2
+      restoreScopes.branding && typeof g.channelName === 'string'
         ? g.channelName.trim()
         : config.channelName;
     const nextChannelTagline =
-      restoreScopes.branding && typeof g.channelTagline === 'string' && g.channelTagline.trim().length >= 2
+      restoreScopes.branding && typeof g.channelTagline === 'string'
         ? g.channelTagline.trim()
         : config.channelTagline;
 
@@ -1628,7 +1628,7 @@ export const AdvancedConfigPanel: React.FC<AdvancedConfigPanelProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-extrabold text-sm text-zinc-900 dark:text-zinc-100 truncate">
-                          {prog.title}
+                          {prog.title || '(Untitled Program)'}
                         </span>
                         <span
                           className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${

@@ -146,7 +146,10 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
       const { showSpinner = true, signal } = options;
       const targetHost =
         (smp.statusQueryHost || '').trim() ||
-        (edition === 'bedrock' ? `${smp.bedrockIp}:${smp.bedrockPort}` : smp.javaIp);
+        (edition === 'bedrock'
+          ? [smp.bedrockIp, smp.bedrockPort].filter(Boolean).join(':')
+          : smp.javaIp);
+      if (!targetHost) return;
       if (showSpinner) {
         setStatusLoading(true);
       }

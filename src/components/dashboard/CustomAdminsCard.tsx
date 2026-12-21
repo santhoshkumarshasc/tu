@@ -266,11 +266,9 @@ export const CustomAdminsCard: React.FC<CustomAdminsCardProps> = ({
             />
           </div>
           <div>
-            <label className={labelClass}>Custom Role Label *</label>
+            <label className={labelClass}>Custom Role Label</label>
             <input
               type="text"
-              required
-              minLength={2}
               maxLength={60}
               value={roleLabel}
               onChange={(e) => setRoleLabel(e.target.value)}

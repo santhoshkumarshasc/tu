@@ -211,12 +211,12 @@ export const trackingLookupSchema = z.object({
 });
 
 const questionItemSchema = z.object({
-  id: z.string().trim().min(1).max(64),
-  prompt: z.string().trim().min(3, 'Question prompt must be at least 3 characters.').max(220),
+  id: z.string().trim().max(64),
+  prompt: z.string().trim().max(220),
   placeholder: z.string().trim().max(160).optional(),
   required: z.boolean(),
   type: z.enum(['textarea', 'short_text', 'select', 'yes_no']).optional().default('textarea'),
-  options: z.array(z.string().trim().min(1).max(120)).max(15).optional(),
+  options: z.array(z.string().trim().max(120)).max(15).optional(),
 });
 
 const sectionHeadingsSchema = z
@@ -232,12 +232,14 @@ export const applicationProgramSchema = z.object({
   id: z
     .string()
     .trim()
-    .min(2, 'Program ID must be at least 2 characters.')
     .max(64)
-    .regex(/^[a-zA-Z0-9_-]+$/, 'Program ID may only contain letters, numbers, dashes, or underscores.'),
-  title: z.string().trim().min(2, 'Program title is required.').max(120),
+    .refine(
+      (v) => !v || /^[a-zA-Z0-9_-]+$/.test(v),
+      'Program ID may only contain letters, numbers, dashes, or underscores.'
+    ),
+  title: z.string().trim().max(120),
   badge: z.string().trim().max(48).default(''),
-  description: z.string().trim().min(4, 'Program description is required.').max(300),
+  description: z.string().trim().max(300),
   availability: z.enum(['open', 'paused', 'closed']),
   accentColor: z
     .string()
@@ -250,7 +252,7 @@ export const applicationProgramSchema = z.object({
   successMessage: z.string().trim().max(500).optional(),
   sectionHeadings: sectionHeadingsSchema,
   requirements: z
-    .array(z.string().trim().min(2).max(200))
+    .array(z.string().trim().max(200))
     .max(20),
   questions: z
     .array(questionItemSchema)
@@ -258,12 +260,12 @@ export const applicationProgramSchema = z.object({
 });
 
 export const smpServerConfigSchema = z.object({
-  javaIp: z.string().trim().min(1).max(120),
-  javaPort: z.string().trim().min(1).max(10),
-  bedrockIp: z.string().trim().min(1).max(120),
-  bedrockPort: z.string().trim().min(1).max(10),
-  version: z.string().trim().min(1).max(40),
-  seasonName: z.string().trim().min(1).max(80),
+  javaIp: z.string().trim().max(120),
+  javaPort: z.string().trim().max(10),
+  bedrockIp: z.string().trim().max(120),
+  bedrockPort: z.string().trim().max(10),
+  version: z.string().trim().max(40),
+  seasonName: z.string().trim().max(80),
   difficulty: z.enum(['Easy', 'Normal', 'Hard']),
   crossplayEnabled: z.boolean(),
   whitelistRequired: z.boolean(),
@@ -291,11 +293,11 @@ export const smpServerConfigSchema = z.object({
 });
 
 export const smpWarpItemSchema = z.object({
-  id: z.string().trim().min(1).max(64),
-  name: z.string().trim().min(2).max(80),
+  id: z.string().trim().max(64),
+  name: z.string().trim().max(80),
   dimension: z.enum(['Overworld', 'Nether', 'The End']),
   coords: z.string().trim().max(80),
-  command: z.string().trim().min(1).max(60),
+  command: z.string().trim().max(60),
   summary: z.string().trim().max(260),
   imageUrl: z
     .string()
@@ -309,9 +311,9 @@ export const smpWarpItemSchema = z.object({
 });
 
 export const smpEventItemSchema = z.object({
-  id: z.string().trim().min(1).max(64),
-  title: z.string().trim().min(2).max(100),
-  schedule: z.string().trim().min(1).max(80),
+  id: z.string().trim().max(64),
+  title: z.string().trim().max(100),
+  schedule: z.string().trim().max(80),
   mode: z.string().trim().max(80),
   reward: z.string().trim().max(120),
   summary: z.string().trim().max(320),
@@ -325,18 +327,18 @@ export const smpEventItemSchema = z.object({
 
 export const launchCountdownSchema = z.object({
   enabled: z.boolean(),
-  label: z.string().trim().min(1).max(80),
+  label: z.string().trim().max(80),
   targetIso: z
     .string()
     .trim()
     .max(64)
     .refine((v) => !v || !Number.isNaN(Date.parse(v)), 'Launch countdown target must be a valid date/time.'),
-  liveMessage: z.string().trim().min(1).max(120),
+  liveMessage: z.string().trim().max(120),
 });
 
 export const leaderboardEntrySchema = z.object({
-  id: z.string().trim().min(1).max(64),
-  ign: z.string().trim().min(2).max(40),
+  id: z.string().trim().max(64),
+  ign: z.string().trim().max(40),
   category: z.enum(['Playtime', 'Balance', 'Kills', 'Builds', 'Events']),
   value: z.number().finite().min(0).max(1_000_000_000),
   unit: z.string().trim().max(24),
@@ -345,15 +347,16 @@ export const leaderboardEntrySchema = z.object({
 });
 
 export const teamSocialLinkSchema = z.object({
-  id: z.string().trim().min(1).max(64),
-  label: z.string().trim().min(1, 'Social link label is required.').max(32),
+  id: z.string().trim().max(64),
+  label: z.string().trim().max(32),
   url: z
     .string()
     .trim()
-    .min(8, 'Enter a valid social link URL (https://...).')
     .max(300)
+    .transform((v) => (v === 'https://' || v === 'http://' ? '' : v))
     .refine(
       (v) => {
+        if (!v) return true;
         try {
           const parsed = new URL(v);
           return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -366,10 +369,10 @@ export const teamSocialLinkSchema = z.object({
 });
 
 export const teamMemberSchema = z.object({
-  id: z.string().trim().min(1).max(64),
-  name: z.string().trim().min(2).max(80),
-  ign: z.string().trim().min(2).max(40),
-  role: z.string().trim().min(2).max(80),
+  id: z.string().trim().max(64),
+  name: z.string().trim().max(80),
+  ign: z.string().trim().max(40),
+  role: z.string().trim().max(80),
   category: z.enum(['Owner', 'Admin', 'Moderator', 'Builder', 'Helper']),
   bio: z.string().trim().max(320),
   avatarUrl: z
@@ -389,26 +392,44 @@ export const teamMemberSchema = z.object({
 });
 
 export const smpCommandItemSchema = z.object({
-  command: z.string().trim().min(1).max(80),
+  command: z.string().trim().max(80),
   category: z.enum(['Claims', 'Economy', 'Teams', 'Warps', 'Safety']),
-  description: z.string().trim().min(2).max(260),
+  description: z.string().trim().max(260),
   example: z.string().trim().max(100).optional(),
 });
 
 export const smpRuleItemSchema = z.object({
-  num: z.string().trim().min(1).max(10),
-  title: z.string().trim().min(2).max(100),
-  detail: z.string().trim().min(2).max(320),
-  penalty: z.string().trim().min(1).max(120),
+  num: z.string().trim().max(10),
+  title: z.string().trim().max(100),
+  detail: z.string().trim().max(320),
+  penalty: z.string().trim().max(120),
 });
 
 export const siteCustomizationSchema = z.object({
-  primaryAccentColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid primary accent color.'),
-  heroStartColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid hero gradient start color.'),
-  heroEndColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid hero gradient end color.'),
-  pageBgColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid page background color.'),
-  surfaceTintColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid soft surface color.'),
-  inkColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid border/ink color.'),
+  primaryAccentColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid primary accent color.'),
+  heroStartColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid hero gradient start color.'),
+  heroEndColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid hero gradient end color.'),
+  pageBgColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid page background color.'),
+  surfaceTintColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid soft surface color.'),
+  inkColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid border/ink color.'),
   headerBgColor: z
     .string()
     .trim()
@@ -510,7 +531,7 @@ export const siteCustomizationSchema = z.object({
     .trim()
     .max(220_000, 'Uploaded logo image is too large.')
     .refine(
-      (v) => isSafeSiteImageSource(v, false),
+      (v) => isSafeSiteImageSource(v, true),
       'Logo must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
     ),
   mascotUrl: z
@@ -524,14 +545,14 @@ export const siteCustomizationSchema = z.object({
   showMascot: z.boolean(),
   heroLayout: z.enum(['text_left', 'text_right', 'centered']),
 
-  headerCtaLabel: z.string().trim().min(1).max(40),
-  navHomeLabel: z.string().trim().min(1).max(32),
+  headerCtaLabel: z.string().trim().max(40),
+  navHomeLabel: z.string().trim().max(32),
   navSmpLabel: z.string().trim().max(32).optional(),
   navLeaderboardLabel: z.string().trim().max(32).optional(),
   navTeamLabel: z.string().trim().max(32).optional(),
-  navAboutLabel: z.string().trim().min(1).max(32),
-  navRequirementsLabel: z.string().trim().min(1).max(32),
-  navTrackLabel: z.string().trim().min(1).max(32),
+  navAboutLabel: z.string().trim().max(32),
+  navRequirementsLabel: z.string().trim().max(32),
+  navTrackLabel: z.string().trim().max(32),
   showSmpNav: z.boolean().optional(),
   showLeaderboardNav: z.boolean().optional(),
   showTeamNav: z.boolean().optional(),
@@ -550,10 +571,10 @@ export const siteCustomizationSchema = z.object({
     .refine((v) => !v || isSafeAssetOrHttpUrl(v, true), 'Announcement link must start with https://.')
     .optional(),
 
-  heroEyebrow: z.string().trim().min(1).max(100),
-  heroTitle: z.string().trim().min(2).max(120),
-  heroPrimaryCta: z.string().trim().min(1).max(40),
-  heroSecondaryCta: z.string().trim().min(1).max(40),
+  heroEyebrow: z.string().trim().max(100),
+  heroTitle: z.string().trim().max(120),
+  heroPrimaryCta: z.string().trim().max(40),
+  heroSecondaryCta: z.string().trim().max(40),
   heroLeftText: z.string().trim().max(40).optional(),
   heroRightText: z.string().trim().max(40).optional(),
   heroWatermarkText: z.string().trim().max(60).optional(),
@@ -565,63 +586,63 @@ export const siteCustomizationSchema = z.object({
   realmsSectionTitle: z.string().trim().max(80).optional(),
   showShieldBanner: z.boolean().optional(),
   shieldBannerTitle: z.string().trim().max(80).optional(),
-  shieldBannerPillars: z.array(z.string().trim().min(1).max(40)).max(6).optional(),
+  shieldBannerPillars: z.array(z.string().trim().max(40)).max(6).optional(),
   promoBannerTitle: z.string().trim().max(80).optional(),
   promoBannerBody: z.string().trim().max(280).optional(),
   showDirectorySection: z.boolean(),
   showChatDemoSection: z.boolean(),
-  chatDemoEyebrow: z.string().trim().min(1).max(80),
-  chatDemoTitle: z.string().trim().min(2).max(120),
-  chatDemoDescription: z.string().trim().min(2).max(360),
+  chatDemoEyebrow: z.string().trim().max(80),
+  chatDemoTitle: z.string().trim().max(120),
+  chatDemoDescription: z.string().trim().max(360),
   chatScenarios: z
     .array(
       z.object({
-        id: z.string().trim().min(1).max(40),
-        tab: z.string().trim().min(1).max(32),
-        viewer: z.string().trim().min(1).max(48),
-        message: z.string().trim().min(1).max(240),
-        modAction: z.string().trim().min(1).max(160),
-        reply: z.string().trim().min(1).max(240),
+        id: z.string().trim().max(40),
+        tab: z.string().trim().max(32),
+        viewer: z.string().trim().max(48),
+        message: z.string().trim().max(240),
+        modAction: z.string().trim().max(160),
+        reply: z.string().trim().max(240),
       })
     )
     .max(8),
 
-  aboutEyebrow: z.string().trim().min(1).max(80),
-  aboutTitle: z.string().trim().min(2).max(120),
-  aboutSubtitle: z.string().trim().min(2).max(400),
-  aboutPermissionTitle: z.string().trim().min(2).max(120),
-  aboutPermissionBody: z.string().trim().min(4).max(800),
+  aboutEyebrow: z.string().trim().max(80),
+  aboutTitle: z.string().trim().max(120),
+  aboutSubtitle: z.string().trim().max(400),
+  aboutPermissionTitle: z.string().trim().max(120),
+  aboutPermissionBody: z.string().trim().max(800),
   aboutResponsibilities: z
     .array(
       z.object({
-        num: z.string().trim().min(1).max(10),
-        title: z.string().trim().min(2).max(100),
-        detail: z.string().trim().min(2).max(280),
+        num: z.string().trim().max(10),
+        title: z.string().trim().max(100),
+        detail: z.string().trim().max(280),
       })
     )
     .max(12),
 
-  requirementsEyebrow: z.string().trim().min(1).max(80),
-  requirementsTitle: z.string().trim().min(2).max(120),
-  requirementsSubtitle: z.string().trim().min(2).max(360),
-  processTitle: z.string().trim().min(2).max(100),
+  requirementsEyebrow: z.string().trim().max(80),
+  requirementsTitle: z.string().trim().max(120),
+  requirementsSubtitle: z.string().trim().max(360),
+  processTitle: z.string().trim().max(100),
   processSteps: z
     .array(
       z.object({
-        num: z.string().trim().min(1).max(10),
-        label: z.string().trim().min(2).max(100),
-        detail: z.string().trim().min(2).max(280),
+        num: z.string().trim().max(10),
+        label: z.string().trim().max(100),
+        detail: z.string().trim().max(280),
       })
     )
     .max(10),
 
-  applyTitle: z.string().trim().min(2).max(120),
-  applySubtitle: z.string().trim().min(2).max(360),
-  trackTitle: z.string().trim().min(2).max(120),
-  trackSubtitle: z.string().trim().min(2).max(360),
+  applyTitle: z.string().trim().max(120),
+  applySubtitle: z.string().trim().max(360),
+  trackTitle: z.string().trim().max(120),
+  trackSubtitle: z.string().trim().max(360),
 
-  footerDescription: z.string().trim().min(2).max(400),
-  footerCopyright: z.string().trim().min(2).max(200),
+  footerDescription: z.string().trim().max(400),
+  footerCopyright: z.string().trim().max(200),
   youtubeChannelLink: z
     .string()
     .trim()
@@ -654,12 +675,12 @@ export const siteCustomizationSchema = z.object({
 });
 
 export const recruitmentConfigSchema = z.object({
-  channelName: z.string().trim().min(2, 'Channel name is required.').max(100),
-  channelTagline: z.string().trim().min(2, 'Tagline is required.').max(240),
+  channelName: z.string().trim().max(100),
+  channelTagline: z.string().trim().max(240),
   availability: z.enum(['open', 'paused', 'closed']),
   availabilityBanner: z.string().trim().max(220),
   requirements: z
-    .array(z.string().trim().min(2, 'Requirement text cannot be empty.').max(200))
+    .array(z.string().trim().max(200))
     .max(20),
   questions: z
     .array(questionItemSchema)
@@ -715,7 +736,7 @@ export const discordConfigSchema = z
   .object({
     enabled: z.boolean(),
     webhookUrl: z.string().trim().max(300),
-    botUsername: z.string().trim().min(1, 'Bot display name is required.').max(80),
+    botUsername: z.string().trim().max(80),
     avatarUrl: z
       .string()
       .trim()
@@ -726,7 +747,10 @@ export const discordConfigSchema = z
       .trim()
       .max(32)
       .refine((v) => !v || /^\d{15,24}$/.test(v), 'Discord Role ID must be a numeric Snowflake ID.'),
-    embedColor: z.string().regex(HEX_COLOR_REGEX, 'Embed color must be a 6-digit hex code.'),
+    embedColor: z
+      .string()
+      .trim()
+      .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Embed color must be a 6-digit hex code.'),
     notifyOnSubmitted: z.boolean(),
     notifyOnStatusChange: z.boolean(),
     notifyOnAdminInvite: z.boolean(),
@@ -756,20 +780,12 @@ export const discordConfigSchema = z
   .refine(
     (data) => !data.webhookUrl || DISCORD_WEBHOOK_URL_REGEX.test(data.webhookUrl),
     'Webhook URL must be a valid https://discord.com/api/webhooks/... URL.'
-  )
-  .refine(
-    (data) => !data.enabled || Boolean(data.webhookUrl),
-    'Enter a Discord Webhook URL before enabling channel webhook notifications.'
-  )
-  .refine(
-    (data) => !data.dmEnabled || parseSnowflakeIds(data.dmRecipientUserIds || '').length > 0,
-    'Enter at least one Discord User ID before enabling Discord DM notifications.'
   );
 
 export const adminInviteConfigSchema = z.object({
   invitesEnabled: z.boolean(),
   defaultExpiryHours: z.number().int().min(1, 'Minimum expiry is 1 hour.').max(720, 'Maximum expiry is 720 hours (30 days).'),
-  defaultRoleLabel: z.string().trim().min(2, 'Default role label is required.').max(60),
+  defaultRoleLabel: z.string().trim().max(60),
   requireExactEmailMatch: z.boolean(),
   customWelcomeNote: z.string().trim().max(400),
 });
@@ -796,7 +812,7 @@ export const updateAdminMemberPermissionsSchema = z.object({
     .min(1)
     .max(128)
     .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid Firebase UID.'),
-  roleLabel: z.string().trim().min(2, 'Role label must be at least 2 characters.').max(60),
+  roleLabel: z.string().trim().max(60),
   permissions: adminPermissionsSchema,
 });
 
@@ -808,7 +824,7 @@ export const customAdminAccountSchema = z.object({
     .email('Enter a valid Google account email address.')
     .max(200),
   displayName: z.string().trim().max(80).default(''),
-  roleLabel: z.string().trim().min(2, 'Role label must be at least 2 characters.').max(60),
+  roleLabel: z.string().trim().max(60),
   status: z.enum(['active', 'disabled']).default('active'),
   notes: z.string().trim().max(300).default(''),
   permissions: adminPermissionsSchema,
@@ -816,7 +832,7 @@ export const customAdminAccountSchema = z.object({
 
 export const createAdminInviteSchema = z.object({
   invitedEmail: z.string().trim().email('Enter a valid email address for the invited admin.').max(200),
-  roleLabel: z.string().trim().min(2, 'Role label is required.').max(60),
+  roleLabel: z.string().trim().max(60),
   expiryHours: z.number().int().min(1).max(720),
   welcomeNote: z.string().trim().max(400),
   targetDiscordUserId: z

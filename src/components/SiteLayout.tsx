@@ -343,7 +343,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                     {config.channelName}
                   </p>
                   <p className="text-[11px] font-bold uppercase tracking-[0.16em] site-on-dark-accent mt-1">
-                    {smp.seasonName} · Minecraft SMP
+                    {smp.seasonName ? `${smp.seasonName} · ` : ''}Minecraft SMP
                   </p>
                 </div>
               </div>
@@ -351,24 +351,30 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 {resolveBrandTokens(custom.footerDescription, config.channelName)}
               </p>
               <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleCopyFooterIp}
-                  className="inline-flex cursor-pointer items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-mono font-bold text-white transition-colors"
-                >
-                  {copiedIp ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 site-on-dark-accent" />
-                      <span>Copied {smp.javaIp}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5 site-on-dark-accent" />
-                      <span>{smp.javaIp}</span>
-                      <span className="site-on-dark-muted opacity-75 tabular-nums">· PE :{smp.bedrockPort}</span>
-                    </>
-                  )}
-                </button>
+                {(smp.javaIp || smp.bedrockPort) && (
+                  <button
+                    type="button"
+                    onClick={handleCopyFooterIp}
+                    className="inline-flex cursor-pointer items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-mono font-bold text-white transition-colors"
+                  >
+                    {copiedIp ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 site-on-dark-accent" />
+                        <span>Copied {smp.javaIp}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 site-on-dark-accent" />
+                        {smp.javaIp && <span>{smp.javaIp}</span>}
+                        {smp.bedrockPort && (
+                          <span className="site-on-dark-muted opacity-75 tabular-nums">
+                            {smp.javaIp ? '· ' : ''}PE :{smp.bedrockPort}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                )}
                 {custom.footerContactEmail && (
                   <a
                     href={`mailto:${custom.footerContactEmail}`}
@@ -448,7 +454,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 
           <div className="pt-5 flex flex-wrap items-center justify-between gap-4 text-xs site-on-dark-muted opacity-80">
             <span>
-              © {new Date().getFullYear()} {config.channelName}.{' '}
+              © {new Date().getFullYear()} {config.channelName ? `${config.channelName}. ` : ''}
               {resolveBrandTokens(custom.footerCopyright, config.channelName)}
             </span>
             <div className="flex items-center gap-5">

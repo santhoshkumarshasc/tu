@@ -255,12 +255,12 @@ export function App() {
   useEffect(() => {
     const custom = config.siteCustomization;
     const root = document.documentElement;
-    root.style.setProperty('--brand-accent', custom.primaryAccentColor);
-    root.style.setProperty('--hero-start', custom.heroStartColor);
-    root.style.setProperty('--hero-end', custom.heroEndColor);
-    root.style.setProperty('--page-bg', custom.pageBgColor);
-    root.style.setProperty('--surface-tint', custom.surfaceTintColor);
-    root.style.setProperty('--ink-color', custom.inkColor);
+    root.style.setProperty('--brand-accent', custom.primaryAccentColor || '#16A34A');
+    root.style.setProperty('--hero-start', custom.heroStartColor || '#14532D');
+    root.style.setProperty('--hero-end', custom.heroEndColor || '#0B3B24');
+    root.style.setProperty('--page-bg', custom.pageBgColor || '#F0FDF4');
+    root.style.setProperty('--surface-tint', custom.surfaceTintColor || '#DCFCE7');
+    root.style.setProperty('--ink-color', custom.inkColor || '#052E16');
     root.style.setProperty('--header-bg', custom.headerBgColor || '#0B3B24');
     root.style.setProperty('--footer-bg', custom.footerBgColor || '#0B2217');
     root.style.setProperty(
