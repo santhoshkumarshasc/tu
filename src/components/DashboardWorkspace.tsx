@@ -19,6 +19,7 @@ import {
   Paintbrush,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
@@ -132,6 +133,17 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('customizer');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [adminShineEnabled, setAdminShineEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('tu_admin_shine_enabled');
+    return saved !== null ? saved === 'true' : true;
+  });
+
+  const toggleAdminShine = () => {
+    const next = !adminShineEnabled;
+    setAdminShineEnabled(next);
+    localStorage.setItem('tu_admin_shine_enabled', String(next));
+  };
 
   // Invite redemption states when !isAdmin && inviteToken
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -509,7 +521,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     }`;
 
   return (
-    <div className={`min-h-screen flex flex-col overflow-x-hidden ${shellCanvasClass}`}>
+    <div className={`min-h-screen flex flex-col overflow-x-hidden ${shellCanvasClass} ${adminShineEnabled ? '' : 'admin-shine-disabled'}`}>
       {/* TOP NAVIGATION BAR — Exact 3-Zone Contract matching Public Website */}
       <header className="sticky top-0 z-30 bg-[#F0FDF4]/95 dark:bg-[#1B1317]/95 backdrop-blur-xs border-b-2 site-ink-border dark:border-zinc-700">
         <div className="site-container py-3 sm:py-3.5 flex items-center justify-between gap-4 sm:gap-8">
@@ -554,8 +566,22 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             ))}
           </nav>
 
-          {/* Zone 3: Primary Public Site Action + Mobile Hamburger */}
+          {/* Zone 3: Primary Public Site Action + Shine Toggle + Mobile Hamburger */}
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={toggleAdminShine}
+              title="Toggle Sheen/Shine Effect on Admin Panel"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 text-xs font-extrabold uppercase tracking-wider transition-colors ${
+                adminShineEnabled
+                  ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                  : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+              Shine: {adminShineEnabled ? 'ON' : 'OFF'}
+            </button>
+
             <button
               type="button"
               onClick={onBackToWebsite}
@@ -611,23 +637,33 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 <ExternalLink className="w-4 h-4" />
                 View Public Site
               </button>
-              <div className="pt-2 border-t border-zinc-900/15 dark:border-zinc-700 flex items-center justify-between gap-3">
+              <div className="pt-2 border-t border-zinc-900/15 dark:border-zinc-700 flex flex-col gap-2">
                 <button
                   type="button"
-                  onClick={onToggleDarkMode}
-                  className="inline-flex items-center gap-2 text-xs font-bold py-1.5"
+                  onClick={toggleAdminShine}
+                  className="text-left inline-flex items-center gap-2 text-xs font-bold py-1.5"
                 >
-                  {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                  {darkMode ? 'Light Poster Theme' : 'Dark Poster Theme'}
+                  <Sparkles className="w-4 h-4 text-amber-500" />
+                  Admin Shine FX: {adminShineEnabled ? 'ON' : 'OFF'}
                 </button>
-                <button
-                  type="button"
-                  onClick={onSignOut}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold site-accent-text py-1.5"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Sign Out
-                </button>
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={onToggleDarkMode}
+                    className="inline-flex items-center gap-2 text-xs font-bold py-1.5"
+                  >
+                    {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                    {darkMode ? 'Light Poster Theme' : 'Dark Poster Theme'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold site-accent-text py-1.5"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Sign Out
+                  </button>
+                </div>
               </div>
             </div>
           </div>

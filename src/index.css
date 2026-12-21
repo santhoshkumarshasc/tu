@@ -277,6 +277,11 @@
   pointer-events: none;
 }
 
+.admin-shine-disabled .admin-sheen::after {
+  animation: none !important;
+  display: none !important;
+}
+
 @keyframes hero-glow-breathe {
   0%, 100% {
     opacity: 0.22;
