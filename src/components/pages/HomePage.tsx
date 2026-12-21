@@ -76,10 +76,29 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
   const featureWarp = configuredWarps[0];
   const secondaryWarp = configuredWarps[1] || configuredWarps[0];
 
+  const showHeroDock = custom.showHeroDock !== false;
+  const showRealmsSection = custom.showRealmsSection !== false;
+  const showShieldBanner = custom.showShieldBanner !== false;
+  const leftCallout = custom.heroCalloutLeft?.trim() || 'Java & Bedrock Crossplay';
+  const rightCallout =
+    custom.heroCalloutRight?.trim() || `${smp.seasonName} · ${smp.version}`;
+  const dockTagline =
+    custom.heroDockTagline?.trim() ||
+    'Friendly Tamil survival built for crossplay adventure.';
+  const realmsTitle = custom.realmsSectionTitle?.trim() || 'EXPLORE THE REALMS';
+  const shieldTitle = custom.shieldBannerTitle?.trim() || 'FAIR & PROTECTED';
+  const shieldPillars = Array.isArray(custom.shieldBannerPillars)
+    ? custom.shieldBannerPillars
+    : ['Land Claims', 'CoreProtect', 'Active Staff'];
+  const promoTitle = custom.promoBannerTitle?.trim() || `${smp.seasonName} — READY`;
+  const promoBody =
+    custom.promoBannerBody?.trim() ||
+    'Explore the Season 1 leaderboard, meet the moderators, or review the fair-play rules before diving into survival.';
+
   return (
     <div className="pb-14 sm:pb-20">
-      {/* FULL-BLEED STACKWELL-STYLE DEEP FOREST HERO BAND */}
-      <section className="relative bg-[#0B3B24] text-white overflow-hidden">
+      {/* FULL-BLEED THEMEABLE HERO BAND */}
+      <section className="relative site-hero-band text-white overflow-hidden">
         {/* Giant faint ghost watermark behind */}
         <div
           aria-hidden="true"
@@ -113,7 +132,7 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
             {/* Left editorial pointer callout */}
             <div className="hidden lg:flex items-center gap-3 absolute left-6 xl:left-16 top-[56%] z-30 pointer-events-none">
               <span className="text-xs font-medium tracking-wide text-emerald-50/90 whitespace-nowrap">
-                Java, Bedrock &amp; Pojav Crossplay
+                {leftCallout}
               </span>
               <span className="w-16 xl:w-24 h-px bg-white/60" />
               <span className="w-3.5 h-3.5 rounded-full border-2 border-white flex items-center justify-center">
@@ -128,42 +147,45 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
               </span>
               <span className="w-16 xl:w-24 h-px bg-white/60" />
               <span className="text-xs font-medium tracking-wide text-emerald-50/90 whitespace-nowrap">
-                {smp.seasonName} · {smp.version}
+                {rightCallout}
               </span>
             </div>
 
             {/* Front layer: Borderless Grounded Logo overlapping the headline */}
-            <motion.div
-              initial={{ opacity: 0, y: 18, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0.45 }}
-              className="relative z-20 flex flex-col items-center justify-end pt-10 sm:pt-12"
-            >
-              {!mascotFailed && custom.mascotUrl ? (
-                <img
-                  src={custom.mascotUrl}
-                  alt={`${config.channelName} Logo`}
-                  referrerPolicy="no-referrer"
-                  onError={() => setMascotFailed(true)}
-                  className="h-[245px] sm:h-[325px] md:h-[365px] lg:h-[405px] w-auto object-contain object-bottom -mb-14 sm:-mb-20 drop-shadow-[0_24px_34px_rgba(0,0,0,0.45)] select-none"
-                />
-              ) : (
-                <div className="h-56 w-56 rounded-3xl bg-green-600 flex items-center justify-center text-white font-poster text-3xl uppercase">
-                  {config.channelName}
-                </div>
-              )}
-            </motion.div>
+            {custom.showMascot && (
+              <motion.div
+                initial={{ opacity: 0, y: 18, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.45 }}
+                className="relative z-20 flex flex-col items-center justify-end pt-10 sm:pt-12"
+              >
+                {!mascotFailed && custom.mascotUrl ? (
+                  <img
+                    src={custom.mascotUrl}
+                    alt={`${config.channelName} Logo`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setMascotFailed(true)}
+                    className="h-[245px] sm:h-[325px] md:h-[365px] lg:h-[405px] w-auto object-contain object-bottom -mb-14 sm:-mb-20 drop-shadow-[0_24px_34px_rgba(0,0,0,0.45)] select-none"
+                  />
+                ) : (
+                  <div className="h-56 w-56 rounded-3xl site-accent-bg flex items-center justify-center text-white font-poster text-3xl uppercase">
+                    {config.channelName}
+                  </div>
+                )}
+              </motion.div>
+            )}
           </div>
         </div>
 
-        {/* Bottom Organic Curved Notch transitioning smoothly to Light Green Canvas */}
-        <div className="relative h-12 sm:h-16 w-full bg-[#0B3B24]">
-          <div className="absolute inset-x-0 bottom-0 h-full bg-[#F0FDF4] rounded-t-[44px] sm:rounded-t-[64px] max-w-[92%] sm:max-w-[540px] mx-auto" />
-          <div className="absolute inset-x-0 bottom-0 h-3 bg-[#F0FDF4]" />
+        {/* Bottom Organic Curved Notch transitioning smoothly to Page Background */}
+        <div className="relative h-12 sm:h-16 w-full site-hero-band">
+          <div className="absolute inset-x-0 bottom-0 h-full site-page-bg rounded-t-[44px] sm:rounded-t-[64px] max-w-[92%] sm:max-w-[540px] mx-auto" />
+          <div className="absolute inset-x-0 bottom-0 h-3 site-page-bg" />
         </div>
       </section>
 
       {/* FLOATING 3-PART HERO DOCK (Left Card · Center Arch CTA · Right Stat Card) */}
+      {showHeroDock && (
       <section className="site-container relative z-20 -mt-14 sm:-mt-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left Floating White Quick-Join Card */}
@@ -217,20 +239,20 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
               <button
                 type="button"
                 onClick={() => onNavigate('smp')}
-                className="cursor-pointer inline-flex items-center gap-2 px-7 py-3 rounded-full bg-[#0B3B24] text-white text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow-[0_8px_22px_rgba(5,46,22,0.22)] hover:bg-[#14532D] transition-colors"
+                className="cursor-pointer inline-flex items-center gap-2 px-7 py-3 rounded-full site-header-bg text-white text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow-[0_8px_22px_rgba(5,46,22,0.22)] hover:opacity-90 transition-opacity"
               >
-                Explore SMP Hub
+                {custom.heroPrimaryCta || 'Explore SMP Hub'}
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('leaderboard')}
-                className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white text-[#0B3B24] border border-[#0B3B24]/20 text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow-[0_6px_16px_rgba(5,46,22,0.08)] hover:bg-[#DCFCE7] transition-colors"
+                className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white site-ink-text border border-[#0B3B24]/20 text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow-[0_6px_16px_rgba(5,46,22,0.08)] hover:site-surface-bg transition-colors"
               >
-                Leaderboard
+                {custom.heroSecondaryCta || 'Leaderboard'}
               </button>
             </div>
-            <p className="font-body font-bold text-lg sm:text-2xl text-[#052E16] max-w-md leading-snug">
-              Friendly Tamil survival built for crossplay adventure.
+            <p className="font-body font-bold text-lg sm:text-2xl site-ink-text max-w-md leading-snug">
+              {resolveBrandTokens(dockTagline, config.channelName)}
             </p>
           </div>
 
@@ -245,7 +267,7 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                 {smp.version.replace(/[^0-9.]/g, '') || '1.21.4'}
               </p>
               <p className="text-xs font-medium text-emerald-100/80">
-                {copiedKey === 'bedrock' ? 'Bedrock IP copied!' : 'Java · Bedrock · Pojav Ready'}
+                {copiedKey === 'bedrock' ? 'Bedrock IP copied!' : 'Java · Bedrock Ready'}
               </p>
               <p className="font-mono text-[11px] text-green-300 pt-1">
                 PE :{smp.bedrockPort}
@@ -270,12 +292,14 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
           </div>
         </div>
       </section>
+      )}
 
       {/* THE LINEUP -> EXPLORE THE REALMS */}
+      {showRealmsSection && (
       <section className="site-container mt-14 sm:mt-20 space-y-6">
         <div className="text-center space-y-4">
-          <h2 className="font-poster text-4xl sm:text-5xl font-extrabold uppercase tracking-wide text-[#052E16]">
-            EXPLORE THE REALMS
+          <h2 className="font-poster text-4xl sm:text-5xl font-extrabold uppercase tracking-wide site-ink-text">
+            {resolveBrandTokens(realmsTitle, config.channelName)}
           </h2>
 
           {availableDimensions.length > 1 && (
@@ -368,12 +392,14 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
           </div>
         )}
       </section>
+      )}
 
-      {/* "ZERO SHORTCUTS" -> FAIR & PROTECTED DEEP GREEN BANNER */}
+      {/* FAIR & PROTECTED BANNER */}
+      {showShieldBanner && (
       <section className="site-container mt-14 sm:mt-18">
-        <div className="bg-[#14532D] text-white rounded-3xl p-5 sm:p-8 lg:p-10 shadow-[0_18px_40px_rgba(5,46,22,0.18)] grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
+        <div className="site-banner-bg text-white rounded-3xl p-5 sm:p-8 lg:p-10 shadow-[0_18px_40px_rgba(5,46,22,0.18)] grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
           <div className="lg:col-span-5">
-            <div className="aspect-[16/10] w-full rounded-2xl overflow-hidden bg-[#0B3B24] shadow-inner flex items-center justify-center">
+            <div className="aspect-[16/10] w-full rounded-2xl overflow-hidden site-header-bg shadow-inner flex items-center justify-center">
               {secondaryWarp?.imageUrl ? (
                 <img
                   src={secondaryWarp.imageUrl}
@@ -401,7 +427,7 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
           <div className="lg:col-span-7 space-y-5">
             <div>
               <h2 className="font-poster text-4xl sm:text-5xl font-extrabold uppercase leading-none text-white">
-                FAIR &amp; PROTECTED
+                {resolveBrandTokens(shieldTitle, config.channelName)}
               </h2>
               <p className="text-sm sm:text-base text-emerald-50/85 mt-3 leading-relaxed max-w-xl">
                 {resolveBrandTokens(custom.chatDemoDescription, config.channelName)}
@@ -409,33 +435,30 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
             </div>
 
             <div className="grid grid-cols-3 gap-4 pt-1 max-w-md">
-              <div className="text-center space-y-1.5">
-                <Shield className="w-7 h-7 mx-auto text-green-300" />
-                <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-50/90 leading-tight">
-                  Land Claims
-                </p>
-              </div>
-              <div className="text-center space-y-1.5">
-                <ShieldCheck className="w-7 h-7 mx-auto text-green-300" />
-                <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-50/90 leading-tight">
-                  CoreProtect
-                </p>
-              </div>
-              <div className="text-center space-y-1.5">
-                <Users className="w-7 h-7 mx-auto text-green-300" />
-                <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-50/90 leading-tight">
-                  Active Staff
-                </p>
-              </div>
+              {shieldPillars.slice(0, 3).map((label, idx) => (
+                <div key={`${label}-${idx}`} className="text-center space-y-1.5">
+                  {idx === 0 ? (
+                    <Shield className="w-7 h-7 mx-auto text-green-300" />
+                  ) : idx === 1 ? (
+                    <ShieldCheck className="w-7 h-7 mx-auto text-green-300" />
+                  ) : (
+                    <Users className="w-7 h-7 mx-auto text-green-300" />
+                  )}
+                  <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-50/90 leading-tight">
+                    {label}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
         </div>
       </section>
+      )}
 
-      {/* "COMBO DEAL" STYLE SOFT LIGHT-GREEN SUPPORT & COMMUNITY STRIP */}
+      {/* SOFT TINTED SUPPORT & COMMUNITY STRIP */}
       {custom.showChatDemoSection && activeScenario && (
         <section className="site-container mt-8 sm:mt-10">
-          <div className="bg-[#DCFCE7] rounded-3xl p-5 sm:p-8 shadow-[0_10px_26px_rgba(5,46,22,0.08)] grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          <div className="site-surface-bg rounded-3xl p-5 sm:p-8 shadow-[0_10px_26px_rgba(5,46,22,0.08)] grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
             <div className="lg:col-span-7 space-y-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 {scenarios.map((sc) => (
@@ -471,12 +494,11 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
             </div>
 
             <div className="lg:col-span-5 text-center lg:text-left space-y-3">
-              <h2 className="font-poster text-3xl sm:text-4xl font-extrabold uppercase leading-none text-[#052E16]">
-                {smp.seasonName} — READY
+              <h2 className="font-poster text-3xl sm:text-4xl font-extrabold uppercase leading-none site-ink-text">
+                {resolveBrandTokens(promoTitle, config.channelName)}
               </h2>
-              <p className="text-xs sm:text-sm text-[#052E16]/75 leading-relaxed">
-                Explore the Season 1 leaderboard, meet the moderators, or review the fair-play rules
-                before diving into survival.
+              <p className="text-xs sm:text-sm site-ink-text opacity-80 leading-relaxed">
+                {resolveBrandTokens(promoBody, config.channelName)}
               </p>
               <div className="flex flex-wrap justify-center lg:justify-start gap-2.5 pt-1">
                 <button

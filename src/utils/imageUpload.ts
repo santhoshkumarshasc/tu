@@ -126,17 +126,31 @@ export async function processLocalImageFile(
   ctx.clearRect(0, 0, targetW, targetH);
   ctx.drawImage(img, 0, 0, targetW, targetH);
 
-  // Preserve transparency with PNG if small enough; otherwise encode as high-clarity WebP/JPEG
-  const prefersPng = file.type === 'image/png' && targetW <= 320 && targetH <= 320;
-  let outputDataUrl = prefersPng
-    ? canvas.toDataURL('image/png')
-    : canvas.toDataURL('image/jpeg', initialQuality);
+  // Preserve transparency for PNG/WebP logos, mascots, and character renders whenever possible
+  const hasTransparencyFormat = file.type === 'image/png' || file.type === 'image/webp';
+  let outputDataUrl = '';
+  if (file.type === 'image/png' && targetW <= 512 && targetH <= 512) {
+    const pngAttempt = canvas.toDataURL('image/png');
+    if (pngAttempt.length <= maxDataUrlLength) {
+      outputDataUrl = pngAttempt;
+    }
+  }
+  if (!outputDataUrl && hasTransparencyFormat) {
+    const webpAttempt = canvas.toDataURL('image/webp', initialQuality);
+    if (webpAttempt.startsWith('data:image/webp') && webpAttempt.length <= maxDataUrlLength) {
+      outputDataUrl = webpAttempt;
+    }
+  }
+  if (!outputDataUrl) {
+    outputDataUrl = canvas.toDataURL(hasTransparencyFormat ? 'image/webp' : 'image/jpeg', initialQuality);
+  }
 
   // Step down quality/size if output exceeds maxDataUrlLength
   let currentQuality = initialQuality;
-  while (outputDataUrl.length > maxDataUrlLength && currentQuality > 0.45) {
+  const stepFormat = hasTransparencyFormat ? 'image/webp' : 'image/jpeg';
+  while (outputDataUrl.length > maxDataUrlLength && currentQuality > 0.42) {
     currentQuality -= 0.12;
-    outputDataUrl = canvas.toDataURL('image/jpeg', currentQuality);
+    outputDataUrl = canvas.toDataURL(stepFormat, currentQuality);
   }
 
   if (outputDataUrl.length > maxDataUrlLength) {
@@ -149,7 +163,11 @@ export async function processLocalImageFile(
     ctx.drawImage(img, 0, 0, smallerW, smallerH);
     targetW = smallerW;
     targetH = smallerH;
-    outputDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    outputDataUrl = canvas.toDataURL(stepFormat, 0.7);
+  }
+
+  if (outputDataUrl.length > maxDataUrlLength) {
+    outputDataUrl = canvas.toDataURL('image/jpeg', 0.65);
   }
 
   return {

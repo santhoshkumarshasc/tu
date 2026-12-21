@@ -111,8 +111,7 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
             <div className="space-y-4 text-sm leading-relaxed text-[#052E16]/85">
               <p>
                 <strong>1. Community Membership:</strong> All players must follow the {channelName}{' '}
-                SMP rules, Minecraft EULA, and fair-play guidelines while playing on Java, Bedrock,
-                or PojavLauncher.
+                SMP rules, Minecraft EULA, and fair-play guidelines while playing on Java or Bedrock.
               </p>
               <p>
                 <strong>2. Fair Play &amp; Enforcement:</strong> Admins reserve the right to roll back

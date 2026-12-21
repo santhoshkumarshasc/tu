@@ -94,7 +94,7 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank }) => {
   const styles =
     rank === 1
       ? {
-          wrap: 'md:-mt-4 bg-[#0B3B24] text-white shadow-[0_18px_40px_rgba(5,46,22,0.22)]',
+          wrap: 'md:-mt-4 site-header-bg text-white shadow-[0_18px_40px_rgba(5,46,22,0.22)]',
           pedestal: 'lb-pedestal-1 h-20 sm:h-24 text-[#052E16]',
           avatarSize: 'w-16 h-16 sm:w-20 sm:h-20 rounded-2xl',
           avatarBorder: 'ring-2 ring-amber-300 bg-white shadow-md',
@@ -261,7 +261,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-6 sm:space-y-8">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="bg-[#0B3B24] text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
+        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-2xl">
               <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
@@ -320,8 +320,8 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               onClick={() => setViewTab('leaderboard')}
               className={`cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors ${
                 viewTab === 'leaderboard'
-                  ? 'bg-[#0B3B24] text-white'
-                  : 'bg-[#F0FDF4] hover:bg-[#DCFCE7] text-[#052E16]'
+                  ? 'site-header-bg text-white'
+                  : 'site-page-bg hover:opacity-85 site-ink-text'
               }`}
             >
               <Trophy className="w-3.5 h-3.5" />
@@ -332,8 +332,8 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               onClick={() => setViewTab('all')}
               className={`cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors ${
                 viewTab === 'all'
-                  ? 'bg-[#0B3B24] text-white'
-                  : 'bg-[#F0FDF4] hover:bg-[#DCFCE7] text-[#052E16]'
+                  ? 'site-header-bg text-white'
+                  : 'site-page-bg hover:opacity-85 site-ink-text'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -350,7 +350,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search a player name..."
               aria-label="Search leaderboard players"
-              className="w-full rounded-full bg-[#F0FDF4] border border-[#0B3B24]/15 pl-10 pr-10 py-2 text-sm text-[#052E16] placeholder:text-[#052E16]/50 focus:outline-none focus:ring-2 focus:ring-green-600"
+              className="w-full rounded-full site-page-bg border border-[#0B3B24]/15 pl-10 pr-10 py-2 text-sm site-ink-text placeholder:opacity-55 focus:outline-none focus:ring-2 focus:ring-green-600"
             />
             <span
               aria-hidden="true"
@@ -376,8 +376,8 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     onClick={() => setCategory(tab)}
                     className={`cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors ${
                       active
-                        ? 'bg-[#0B3B24] text-white'
-                        : 'text-[#052E16] hover:bg-[#DCFCE7]'
+                        ? 'site-header-bg text-white'
+                        : 'site-ink-text hover:opacity-80'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -414,12 +414,12 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
           {ranked.length === 0 ? (
             <div className="bg-white border border-[#0B3B24]/10 rounded-3xl p-6 sm:p-10 shadow-[0_12px_30px_rgba(5,46,22,0.08)] space-y-6">
               <div className="grid grid-cols-3 gap-3 sm:gap-5 items-end max-w-2xl mx-auto opacity-90 pointer-events-none select-none">
-                <div className="rounded-2xl border border-[#0B3B24]/10 bg-[#F0FDF4] h-28 sm:h-36 flex flex-col justify-end overflow-hidden">
+                <div className="rounded-2xl border border-[#0B3B24]/10 site-page-bg h-28 sm:h-36 flex flex-col justify-end overflow-hidden">
                   <div className="lb-pedestal-2 h-12 sm:h-14 flex items-center justify-center font-poster font-extrabold text-3xl text-[#052E16]">
                     2
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#0B3B24] h-36 sm:h-48 flex flex-col justify-between overflow-hidden shadow-md">
+                <div className="rounded-2xl site-header-bg h-36 sm:h-48 flex flex-col justify-between overflow-hidden shadow-md">
                   <div className="flex justify-center pt-4">
                     <Crown className="w-6 h-6 sm:w-7 sm:h-7 text-amber-300 fill-amber-400" />
                   </div>
@@ -427,7 +427,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     1
                   </div>
                 </div>
-                <div className="rounded-2xl border border-[#0B3B24]/10 bg-[#F0FDF4] h-24 sm:h-32 flex flex-col justify-end overflow-hidden">
+                <div className="rounded-2xl border border-[#0B3B24]/10 site-page-bg h-24 sm:h-32 flex flex-col justify-end overflow-hidden">
                   <div className="lb-pedestal-3 h-11 sm:h-12 flex items-center justify-center font-poster font-extrabold text-3xl text-[#052E16]">
                     3
                   </div>
@@ -456,7 +456,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         setCategory('All');
                         setSearch('');
                       }}
-                      className="cursor-pointer px-6 py-3 rounded-full bg-[#0B3B24] text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+                      className="cursor-pointer px-6 py-3 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
                     >
                       Show All Players
                     </button>
@@ -465,7 +465,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                       <button
                         type="button"
                         onClick={() => onNavigate('smp')}
-                        className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#0B3B24] text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+                        className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
                       >
                         <Compass className="w-4 h-4" />
                         Open SMP Hub
@@ -473,7 +473,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                       <button
                         type="button"
                         onClick={() => onNavigate('team')}
-                        className="cursor-pointer inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[#DCFCE7] text-xs font-extrabold uppercase tracking-wider text-[#0B3B24] hover:bg-green-200 transition-colors"
+                        className="cursor-pointer inline-flex items-center gap-2 px-5 py-3 rounded-full site-surface-bg text-xs font-extrabold uppercase tracking-wider site-ink-text hover:opacity-85 transition-opacity"
                       >
                         Meet the Team <ArrowRight className="w-4 h-4" />
                       </button>
@@ -577,8 +577,8 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
         </section>
 
         {/* Fair-Play Notice */}
-        <div className="bg-[#DCFCE7] rounded-2xl p-4 sm:p-5 flex items-center gap-3 text-xs sm:text-sm text-[#052E16]/85">
-          <ShieldCheck className="w-5 h-5 text-green-700 shrink-0" />
+        <div className="site-surface-bg rounded-2xl p-4 sm:p-5 flex items-center gap-3 text-xs sm:text-sm site-ink-text">
+          <ShieldCheck className="w-5 h-5 site-accent-text shrink-0" />
           <span>
             Rankings are verified and updated manually by {config.channelName} staff. Any player
             using x-ray, dupes, or exploits is disqualified from Season 1 standings.

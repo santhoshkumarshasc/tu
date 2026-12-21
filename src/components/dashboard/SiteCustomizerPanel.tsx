@@ -1,23 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarPlus,
   CheckCircle2,
-  Eye,
+  Download,
   Globe,
   Image as ImageIcon,
   Layout,
   MapPin,
+  Megaphone,
   Palette,
   Plus,
   RotateCcw,
   Save,
   Server,
+  ShieldAlert,
+  Terminal,
   Timer,
   Trash2,
   Trophy,
   Type,
+  Upload,
   Users,
-  Youtube,
 } from 'lucide-react';
 import {
   DEFAULT_CHAT_SCENARIOS,
@@ -25,7 +28,9 @@ import {
   DEFAULT_PROCESS_STEPS,
   DEFAULT_RESPONSIBILITIES,
   DEFAULT_SITE_CUSTOMIZATION,
+  DEFAULT_SMP_COMMANDS,
   DEFAULT_SMP_CONFIG,
+  DEFAULT_SMP_RULES,
   DEFAULT_TEAM_MEMBERS,
   LEADERBOARD_CATEGORIES,
   TEAM_ROLE_CATEGORIES,
@@ -39,17 +44,24 @@ import {
   type LeaderboardEntry,
   type RecruitmentConfig,
   type SiteCustomization,
+  type SmpCommandItem,
   type SmpEventItem,
+  type SmpRuleItem,
   type SmpServerConfig,
   type SmpWarpItem,
+  type TeamImageAlign,
+  type TeamImageSide,
   type TeamMember,
   type TeamRoleCategory,
+  type TeamSocialLink,
 } from '../../types';
 import { saveRecruitmentConfig } from '../../services/firestoreService';
 import {
   fromDatetimeLocalValue,
   toDatetimeLocalValue,
 } from '../../utils/smpFeatures';
+import { getFirstZodError, siteCustomizationSchema } from '../../validation/schemas';
+import { ImageUploadField } from '../ImageUploadField';
 import retroMascotUrl from '../../assets/images/retro_studio_mascot_1796444311746.jpg';
 
 interface SiteCustomizerPanelProps {
@@ -82,8 +94,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [previewLogoErr, setPreviewLogoErr] = useState(false);
-  const [previewMascotErr, setPreviewMascotErr] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setChannelName(config.channelName);
@@ -91,13 +102,11 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     setDraft(config.siteCustomization);
   }, [config]);
 
-  useEffect(() => {
-    setPreviewLogoErr(false);
-  }, [draft.logoUrl]);
-
-  useEffect(() => {
-    setPreviewMascotErr(false);
-  }, [draft.mascotUrl]);
+  const MAX_CUSTOMIZATION_BYTES = 900_000;
+  const draftByteSize = useMemo(
+    () => new Blob([JSON.stringify(draft)]).size,
+    [draft]
+  );
 
   const isDirty = useMemo(() => {
     return (
@@ -295,6 +304,11 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     setStatusMessage(null);
     setErrorMessage(null);
     try {
+      if (draftByteSize > MAX_CUSTOMIZATION_BYTES) {
+        throw new Error(
+          'Your customization data (including uploaded local images) exceeds the 900 KB storage limit. Replace a few large images with URLs or smaller files and try again.'
+        );
+      }
       await saveRecruitmentConfig({
         channelName,
         channelTagline,
@@ -314,6 +328,139 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     }
   };
 
+  const smpCommands: SmpCommandItem[] =
+    draft.smpCommands && draft.smpCommands.length > 0
+      ? draft.smpCommands
+      : DEFAULT_SMP_COMMANDS;
+
+  const addSmpCommand = () => {
+    const nextCmd: SmpCommandItem = {
+      command: '/command',
+      category: 'Warps',
+      description: 'Describe what this command does for players.',
+      example: '',
+    };
+    updateField('smpCommands', [...smpCommands, nextCmd]);
+  };
+
+  const updateSmpCommand = (idx: number, patch: Partial<SmpCommandItem>) => {
+    updateField(
+      'smpCommands',
+      smpCommands.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+  };
+
+  const removeSmpCommand = (idx: number) => {
+    updateField(
+      'smpCommands',
+      smpCommands.filter((_, i) => i !== idx)
+    );
+  };
+
+  const smpRules: SmpRuleItem[] =
+    draft.smpRules && draft.smpRules.length > 0 ? draft.smpRules : DEFAULT_SMP_RULES;
+
+  const addSmpRule = () => {
+    const nextRule: SmpRuleItem = {
+      num: String(smpRules.length + 1).padStart(2, '0'),
+      title: 'New Server Rule',
+      detail: 'Explain the expected player behavior clearly.',
+      penalty: 'Warning / Temp Mute',
+    };
+    updateField('smpRules', [...smpRules, nextRule]);
+  };
+
+  const updateSmpRule = (idx: number, patch: Partial<SmpRuleItem>) => {
+    updateField(
+      'smpRules',
+      smpRules.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+  };
+
+  const removeSmpRule = (idx: number) => {
+    updateField(
+      'smpRules',
+      smpRules.filter((_, i) => i !== idx)
+    );
+  };
+
+  const shieldPillars: string[] =
+    draft.shieldBannerPillars && draft.shieldBannerPillars.length > 0
+      ? [
+          draft.shieldBannerPillars[0] || 'Fair Play',
+          draft.shieldBannerPillars[1] || 'Land Claims',
+          draft.shieldBannerPillars[2] || 'Active Staff',
+        ]
+      : ['Fair Play', 'Land Claims', 'Active Staff'];
+
+  const updateShieldPillar = (idx: number, value: string) => {
+    const next = [...shieldPillars];
+    next[idx] = value;
+    updateField('shieldBannerPillars', next);
+  };
+
+  const handleExportJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      channelName,
+      channelTagline,
+      siteCustomization: draft,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tamil-ulagam-customization.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setStatusMessage('Exported current customization draft as tamil-ulagam-customization.json.');
+    setErrorMessage(null);
+  };
+
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 1_000_000) {
+      setErrorMessage('Import file is too large (max 1 MB).');
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const rawCustom =
+        parsed && typeof parsed === 'object' && parsed.siteCustomization && typeof parsed.siteCustomization === 'object'
+          ? (parsed.siteCustomization as Record<string, unknown>)
+          : parsed;
+      const mergedCandidate = {
+        ...DEFAULT_SITE_CUSTOMIZATION,
+        ...rawCustom,
+      };
+      const result = siteCustomizationSchema.safeParse(mergedCandidate);
+      if (!result.success) {
+        setErrorMessage(`Invalid customization JSON: ${getFirstZodError(result)}`);
+        setStatusMessage(null);
+        return;
+      }
+      if (typeof parsed.channelName === 'string' && parsed.channelName.trim().length >= 2) {
+        setChannelName(parsed.channelName.trim().slice(0, 100));
+      }
+      if (typeof parsed.channelTagline === 'string' && parsed.channelTagline.trim().length >= 2) {
+        setChannelTagline(parsed.channelTagline.trim().slice(0, 240));
+      }
+      setDraft(result.data as SiteCustomization);
+      setStatusMessage(
+        `Imported settings from ${file.name}. Click Publish Changes to go live.`
+      );
+      setErrorMessage(null);
+    } catch {
+      setErrorMessage('Unable to parse JSON file. Make sure it is a valid exported customization JSON.');
+      setStatusMessage(null);
+    }
+  };
+
   const handleResetAll = () => {
     setDraft(DEFAULT_SITE_CUSTOMIZATION);
     setStatusMessage('Restored default Logo Emerald & Teal poster design in editor. Click Publish Changes to save.');
@@ -329,20 +476,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
     { id: 'pages', label: 'Pages & Content', icon: <Type className="w-4 h-4 shrink-0" /> },
     { id: 'footer', label: 'Footer & Links', icon: <Globe className="w-4 h-4 shrink-0" /> },
   ];
-
-  const previewCardRadius =
-    draft.cardRadius === 'sharp' ? '8px' : draft.cardRadius === 'soft' ? '24px' : '16px';
-  const previewBtnRadius =
-    draft.cardRadius === 'sharp' ? '4px' : draft.cardRadius === 'soft' ? '9999px' : '10px';
-  const previewHasMascot = draft.showMascot && draft.heroLayout !== 'centered';
-  const previewMascotLeft = draft.heroLayout === 'text_right';
-  const resolvedTitle = (draft.heroTitle || 'BECOME A YOUTUBE MODERATOR').replace(
-    /\{CHANNEL\}/gi,
-    channelName || 'Channel'
-  );
-  const resolvedEyebrow = (draft.heroEyebrow || 'WELCOME TO {CHANNEL}')
-    .replace(/\{CHANNEL\}/gi, channelName || 'Channel')
-    .toUpperCase();
 
   const inputClass =
     'w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-600';
@@ -374,11 +507,34 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <input
+            ref={importInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleImportJson}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-85 transition-opacity whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-85 transition-opacity whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Import JSON
+          </button>
           <button
             type="button"
             onClick={handleResetAll}
-            className="inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-xs font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-90 transition-opacity whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-xs font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-90 transition-opacity whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset Defaults
@@ -406,182 +562,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
           {errorMessage}
         </div>
       )}
-
-      {/* Live Website Preview */}
-      <div className="bg-white dark:bg-[#1B1317] border-[3px] site-ink-border dark:border-zinc-600 site-card-radius overflow-hidden shadow-[0_10px_0_var(--ink-color)]">
-        <div className="px-5 py-3.5 border-b-2 site-ink-border dark:border-zinc-700 flex flex-wrap items-center justify-between gap-2 site-surface-bg dark:bg-[#241A1F]">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-zinc-900 dark:text-zinc-100">
-            <Eye className="w-4 h-4 site-accent-text" />
-            <span>Live Site Preview</span>
-          </div>
-          <div className="flex items-center gap-2 text-[11px] font-mono font-bold text-zinc-600 dark:text-zinc-400 tabular-nums">
-            <span>{draft.displayFont}</span>
-            <span aria-hidden="true">·</span>
-            <span>{draft.containerWidth}% width</span>
-            <span aria-hidden="true">·</span>
-            <span>{draft.cardRadius}</span>
-          </div>
-        </div>
-
-        {/* Simulated Public Canvas */}
-        <div
-          className="p-4 sm:p-6 transition-colors"
-          style={{
-            backgroundColor: draft.pageBgColor,
-            color: draft.inkColor,
-          }}
-        >
-          <div
-            className="mx-auto space-y-3 transition-all"
-            style={{ width: `${Math.min(100, Number(draft.containerWidth))}%` }}
-          >
-            {/* Mini Header Bar */}
-            <div
-              className="bg-white/95 px-3.5 py-2 flex items-center justify-between gap-3 border-2"
-              style={{ borderColor: draft.inkColor, borderRadius: previewBtnRadius }}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {!previewLogoErr && draft.logoUrl ? (
-                  <img
-                    src={draft.logoUrl}
-                    alt="Preview logo"
-                    referrerPolicy="no-referrer"
-                    onError={() => setPreviewLogoErr(true)}
-                    className="w-6 h-6 object-cover border shrink-0"
-                    style={{
-                      borderColor: draft.inkColor,
-                      borderRadius: previewBtnRadius,
-                      backgroundColor: draft.primaryAccentColor,
-                    }}
-                  />
-                ) : (
-                  <span
-                    className="w-6 h-6 flex items-center justify-center text-white border shrink-0"
-                    style={{
-                      backgroundColor: draft.primaryAccentColor,
-                      borderColor: draft.inkColor,
-                      borderRadius: previewBtnRadius,
-                    }}
-                  >
-                    <Youtube className="w-3.5 h-3.5" />
-                  </span>
-                )}
-                <span
-                  className="text-sm font-extrabold uppercase truncate"
-                  style={{ fontFamily: `"${draft.displayFont}", sans-serif` }}
-                >
-                  {channelName || 'Channel Name'}
-                </span>
-              </div>
-              <div className="hidden md:flex items-center gap-4 text-[11px] font-bold">
-                <span style={{ color: draft.primaryAccentColor }}>{draft.navHomeLabel}</span>
-                <span>{draft.navAboutLabel}</span>
-                <span>{draft.navRequirementsLabel}</span>
-                <span>{draft.navTrackLabel}</span>
-              </div>
-              <span
-                className="px-2.5 py-1 text-[10px] font-extrabold uppercase text-white border shrink-0"
-                style={{
-                  backgroundColor: draft.primaryAccentColor,
-                  borderColor: draft.inkColor,
-                  borderRadius: previewBtnRadius,
-                }}
-              >
-                {draft.headerCtaLabel}
-              </span>
-            </div>
-
-            {/* Mini Hero Card */}
-            <div
-              className="relative overflow-hidden border-2 px-5 sm:px-7 pt-6 pb-6 text-white"
-              style={{
-                backgroundColor: draft.heroEndColor,
-                backgroundImage: `radial-gradient(circle at 50% 45%, ${draft.heroStartColor} 0%, ${draft.heroEndColor} 100%)`,
-                borderColor: draft.inkColor,
-                borderRadius: previewCardRadius,
-              }}
-            >
-              <div
-                className={`relative z-10 ${
-                  previewHasMascot
-                    ? 'grid grid-cols-1 md:grid-cols-12 gap-4 items-center'
-                    : 'max-w-xl mx-auto text-center py-2'
-                }`}
-              >
-                <div
-                  className={
-                    previewHasMascot
-                      ? `md:col-span-8 ${previewMascotLeft ? 'md:order-2' : 'md:order-1'}`
-                      : ''
-                  }
-                >
-                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-red-100/90">
-                    {resolvedEyebrow}
-                  </p>
-                  <h3
-                    className="text-2xl sm:text-3xl font-extrabold uppercase leading-[0.95] mt-1 text-white"
-                    style={{ fontFamily: `"${draft.displayFont}", sans-serif` }}
-                  >
-                    {resolvedTitle}
-                  </h3>
-                  <p className="text-xs text-red-100/85 mt-2 line-clamp-2">{channelTagline}</p>
-                  <div
-                    className={`mt-4 flex flex-wrap items-center gap-2 ${
-                      !previewHasMascot ? 'justify-center' : ''
-                    }`}
-                  >
-                    <span
-                      className="px-3.5 py-1.5 text-[11px] font-extrabold uppercase bg-white border"
-                      style={{
-                        color: draft.primaryAccentColor,
-                        borderColor: draft.inkColor,
-                        borderRadius: previewBtnRadius,
-                      }}
-                    >
-                      {draft.heroPrimaryCta}
-                    </span>
-                    <span
-                      className="px-3.5 py-1.5 text-[11px] font-bold uppercase bg-black/25 border border-white/35 text-white"
-                      style={{ borderRadius: previewBtnRadius }}
-                    >
-                      {draft.heroSecondaryCta}
-                    </span>
-                  </div>
-                </div>
-
-                {previewHasMascot && (
-                  <div
-                    className={`md:col-span-4 flex justify-center ${
-                      previewMascotLeft ? 'md:order-1' : 'md:order-2'
-                    }`}
-                  >
-                    {!previewMascotErr && draft.mascotUrl ? (
-                      <img
-                        src={draft.mascotUrl}
-                        alt="Mascot preview"
-                        referrerPolicy="no-referrer"
-                        onError={() => setPreviewMascotErr(true)}
-                        className="h-28 sm:h-32 w-auto object-contain drop-shadow"
-                      />
-                    ) : (
-                      <div
-                        className="h-28 w-24 border flex items-center justify-center text-xs font-bold uppercase"
-                        style={{
-                          backgroundColor: draft.primaryAccentColor,
-                          borderColor: draft.inkColor,
-                          borderRadius: previewCardRadius,
-                        }}
-                      >
-                        Mascot
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* Section Navigation */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2 site-card-radius bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 shadow-[0_5px_0_var(--ink-color)]">
@@ -658,16 +638,18 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-4 border-t-2 border-zinc-900/15 dark:border-zinc-700">
               {(
                 [
-                  ['primaryAccentColor', 'Primary Accent', 'Buttons, active links & highlights'],
-                  ['heroStartColor', 'Hero Gradient Top', 'Center glow of hero banner'],
-                  ['heroEndColor', 'Hero Gradient Base', 'Outer edge of hero banner'],
-                  ['pageBgColor', 'Page Canvas Background', 'Main background behind cards'],
-                  ['surfaceTintColor', 'Soft Card Tint', 'Secondary callout & form surface'],
-                  ['inkColor', 'Border & Ink Color', 'Card outlines & primary text'],
+                  ['primaryAccentColor', 'Primary Accent', 'Buttons, active links & highlights', '#16A34A'],
+                  ['heroStartColor', 'Hero Gradient Top', 'Center glow of hero banner', '#14532D'],
+                  ['heroEndColor', 'Hero Gradient Base', 'Outer edge of hero banner', '#0B3B24'],
+                  ['headerBgColor', 'Header & Banner Deep', 'Top navbar & dark section banners', '#0B3B24'],
+                  ['footerBgColor', 'Footer Background', 'Site-wide footer bar background', '#0B2217'],
+                  ['pageBgColor', 'Page Canvas Background', 'Main background behind cards', '#F0FDF4'],
+                  ['surfaceTintColor', 'Soft Card Tint', 'Secondary callout & form surface', '#DCFCE7'],
+                  ['inkColor', 'Border & Ink Color', 'Card outlines & primary text', '#052E16'],
                 ] as const
-              ).map(([field, label, hint]) => {
-                const rawHex = draft[field];
-                const pickerHex = HEX_COLOR_PATTERN.test(rawHex) ? rawHex : '#047857';
+              ).map(([field, label, hint, fallbackHex]) => {
+                const rawHex = draft[field] || fallbackHex;
+                const pickerHex = HEX_COLOR_PATTERN.test(rawHex) ? rawHex : fallbackHex;
                 return (
                   <div
                     key={field}
@@ -761,6 +743,15 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={draft.showBackgroundGrid}
+                  onChange={(e) => updateField('showBackgroundGrid', e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                />
+                Show Subtle Grid Background Pattern
+              </label>
+              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={draft.allowApplicantDm !== false}
                   onChange={(e) => updateField('allowApplicantDm', e.target.checked)}
                   className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
@@ -804,22 +795,16 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               </div>
 
               <div className="space-y-2">
-                <label className={labelClass}>Logo Image URL (https:// or /assets/...)</label>
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={draft.logoUrl || DEFAULT_SITE_CUSTOMIZATION.logoUrl}
-                    alt="Logo preview"
-                    referrerPolicy="no-referrer"
-                    className="w-10 h-10 site-btn-radius border-2 site-ink-border object-contain shrink-0 bg-white p-0.5"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={draft.logoUrl}
-                    onChange={(e) => updateField('logoUrl', e.target.value)}
-                    className="flex-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
+                <ImageUploadField
+                  label="Logo Image (Upload Local File or URL)"
+                  value={draft.logoUrl}
+                  onChange={(url) => updateField('logoUrl', url)}
+                  placeholder="https://... or /assets/..."
+                  previewShape="square"
+                  compact
+                  compressOptions={{ maxWidth: 256, maxHeight: 256, quality: 0.86, maxDataUrlLength: 85_000 }}
+                  localHintText="Auto-optimized & saved directly with your published site settings"
+                />
                 <div className="flex flex-wrap gap-1.5">
                   {BUNDLED_LOGOS.map((preset) => (
                     <button
@@ -835,23 +820,16 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               </div>
 
               <div className="space-y-2">
-                <label className={labelClass}>
-                  Hero Character Image URL (https:// or /assets/...)
-                </label>
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={draft.mascotUrl || DEFAULT_SITE_CUSTOMIZATION.mascotUrl}
-                    alt="Mascot preview"
-                    referrerPolicy="no-referrer"
-                    className="w-10 h-10 site-btn-radius border-2 site-ink-border object-contain shrink-0 bg-[#06252B] p-0.5"
-                  />
-                  <input
-                    type="text"
-                    value={draft.mascotUrl}
-                    onChange={(e) => updateField('mascotUrl', e.target.value)}
-                    className="flex-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
+                <ImageUploadField
+                  label="Hero Character / Mascot (Upload Local File or URL)"
+                  value={draft.mascotUrl}
+                  onChange={(url) => updateField('mascotUrl', url)}
+                  placeholder="https://... or /assets/..."
+                  previewShape="square"
+                  compact
+                  compressOptions={{ maxWidth: 640, maxHeight: 640, quality: 0.84, maxDataUrlLength: 140_000 }}
+                  localHintText="Supports transparent PNG/WEBP · auto-optimized for publishing"
+                />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1.5">
                     {BUNDLED_MASCOTS.map((preset) => (
@@ -934,30 +912,157 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   className={inputClass}
                 />
               </div>
+              <div>
+                <label className={labelClass}>Hero Callout (Left Side)</label>
+                <input
+                  type="text"
+                  value={draft.heroCalloutLeft || ''}
+                  onChange={(e) => updateField('heroCalloutLeft', e.target.value)}
+                  placeholder="Tamil Gaming Community"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Hero Callout (Right Side)</label>
+                <input
+                  type="text"
+                  value={draft.heroCalloutRight || ''}
+                  onChange={(e) => updateField('heroCalloutRight', e.target.value)}
+                  placeholder="Survival · Economy · Clans"
+                  className={inputClass}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Hero Floating Dock Tagline</label>
+                <input
+                  type="text"
+                  value={draft.heroDockTagline || ''}
+                  onChange={(e) => updateField('heroDockTagline', e.target.value)}
+                  placeholder="Crossplay survival with protected claims, active events, and friendly Tamil staff."
+                  className={inputClass}
+                />
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t-2 border-zinc-900/15 dark:border-zinc-700">
-              {(
-                [
-                  ['navHomeLabel', 'Nav: Home'],
-                  ['navAboutLabel', 'Nav: About'],
-                  ['navRequirementsLabel', 'Nav: Requirements'],
-                  ['navTrackLabel', 'Nav: Track'],
-                  ['headerCtaLabel', 'Header CTA'],
-                ] as const
-              ).map(([field, label]) => (
-                <div key={field}>
-                  <label className="block text-[11px] font-extrabold uppercase mb-1 text-zinc-700 dark:text-zinc-300">
+            <div className="pt-4 border-t-2 border-zinc-900/15 dark:border-zinc-700 space-y-3">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+                Navigation Labels
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {(
+                  [
+                    ['navHomeLabel', 'Nav: Home', 'Home'],
+                    ['navSmpLabel', 'Nav: SMP Hub', 'SMP'],
+                    ['navLeaderboardLabel', 'Nav: Leaderboard', 'Leaderboard'],
+                    ['navTeamLabel', 'Nav: Team', 'Team'],
+                    ['navAboutLabel', 'Nav: About', 'About'],
+                    ['navRequirementsLabel', 'Nav: Rules', 'Rules'],
+                    ['navTrackLabel', 'Nav: Track', 'Track'],
+                    ['headerCtaLabel', 'Header CTA Button', 'Join SMP'],
+                  ] as const
+                ).map(([field, label, placeholder]) => (
+                  <div key={field}>
+                    <label className="block text-[11px] font-extrabold uppercase mb-1 text-zinc-700 dark:text-zinc-300">
+                      {label}
+                    </label>
+                    <input
+                      type="text"
+                      value={draft[field] ?? ''}
+                      placeholder={placeholder}
+                      onChange={(e) => updateField(field, e.target.value)}
+                      className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-2.5 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 pt-2">
+                Navigation &amp; Header Visibility Toggles
+              </p>
+              <div className="flex flex-wrap gap-x-5 gap-y-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-4 py-3">
+                {(
+                  [
+                    ['showSmpNav', 'Show SMP Hub'],
+                    ['showLeaderboardNav', 'Show Leaderboard'],
+                    ['showTeamNav', 'Show Team'],
+                    ['showAboutNav', 'Show About'],
+                    ['showRulesNav', 'Show Rules'],
+                    ['showSignInButton', 'Show Sign In Button'],
+                    ['showHeaderCta', 'Show Header CTA Button'],
+                  ] as const
+                ).map(([field, label]) => (
+                  <label
+                    key={field}
+                    className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft[field] !== false}
+                      onChange={(e) => updateField(field, e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600"
+                    />
                     {label}
                   </label>
-                  <input
-                    type="text"
-                    value={draft[field]}
-                    onChange={(e) => updateField(field, e.target.value)}
-                    className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-2.5 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                  />
-                </div>
-              ))}
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Site-Wide Announcement Bar */}
+          <div className={cardClass}>
+            <div>
+              <h3 className={`${headingClass} inline-flex items-center gap-2`}>
+                <Megaphone className="w-6 h-6 site-accent-text" />
+                Site-Wide Announcement Bar
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                Show a banner above the header for launch alerts, maintenance notices, or events.
+              </p>
+            </div>
+
+            <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.announcementEnabled)}
+                onChange={(e) => updateField('announcementEnabled', e.target.checked)}
+                className="w-4 h-4 accent-emerald-600"
+              />
+              Enable Top Announcement Banner
+            </label>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="md:col-span-3">
+                <label className={labelClass}>Announcement Message</label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={draft.announcementText || ''}
+                  onChange={(e) => updateField('announcementText', e.target.value)}
+                  placeholder="Season 1 Launch Event this Saturday at 7:30 PM IST!"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Link Label (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draft.announcementLinkLabel || ''}
+                  onChange={(e) => updateField('announcementLinkLabel', e.target.value)}
+                  placeholder="Join Discord"
+                  className={inputClass}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Link URL (Optional, https://...)</label>
+                <input
+                  type="url"
+                  value={draft.announcementLinkUrl || ''}
+                  onChange={(e) => updateField('announcementLinkUrl', e.target.value)}
+                  placeholder="https://discord.gg/..."
+                  className={inputClass}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -966,17 +1071,214 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
       {/* TAB 3: PAGES & CONTENT */}
       {section === 'pages' && (
         <div className="space-y-6">
+          {/* Homepage Section Toggles, Headings & Banners */}
+          <div className={cardClass}>
+            <div>
+              <h3 className={headingClass}>Homepage Section Toggles &amp; Banners</h3>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                Show or hide major homepage sections and customize their titles, pillars, and promo copy.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-x-6 gap-y-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-4 py-3">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showHeroDock !== false}
+                  onChange={(e) => updateField('showHeroDock', e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                Show Hero Floating Dock
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showRealmsSection !== false}
+                  onChange={(e) => updateField('showRealmsSection', e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                Show Featured Realms Section
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showShieldBanner !== false}
+                  onChange={(e) => updateField('showShieldBanner', e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                Show Fair-Play Shield Banner
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>Realms Section Title</label>
+                <input
+                  type="text"
+                  value={draft.realmsSectionTitle || ''}
+                  onChange={(e) => updateField('realmsSectionTitle', e.target.value)}
+                  placeholder="FEATURED REALMS"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Shield Banner Title</label>
+                <input
+                  type="text"
+                  value={draft.shieldBannerTitle || ''}
+                  onChange={(e) => updateField('shieldBannerTitle', e.target.value)}
+                  placeholder="SAFE & FAIR SURVIVAL"
+                  className={inputClass}
+                />
+              </div>
+              <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {shieldPillars.map((pillar, idx) => (
+                  <div key={idx}>
+                    <label className={labelClass}>Shield Pillar #{idx + 1}</label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={pillar}
+                      onChange={(e) => updateShieldPillar(idx, e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div>
+                <label className={labelClass}>Bottom Promo Banner Title</label>
+                <input
+                  type="text"
+                  value={draft.promoBannerTitle || ''}
+                  onChange={(e) => updateField('promoBannerTitle', e.target.value)}
+                  placeholder="READY TO BUILD YOUR LEGACY?"
+                  className={inputClass}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Bottom Promo Banner Body</label>
+                <textarea
+                  rows={2}
+                  value={draft.promoBannerBody || ''}
+                  onChange={(e) => updateField('promoBannerBody', e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* SMP Rules & Punishment Matrix */}
+          <div className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className={`${headingClass} inline-flex items-center gap-2`}>
+                  <ShieldAlert className="w-6 h-6 site-accent-text" />
+                  SMP Rules &amp; Punishment Matrix
+                </h3>
+                <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                  Edit the server rules and penalties displayed on the Rules page.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {smpRules.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => updateField('smpRules', [])}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:opacity-85"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Clear All (0)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => updateField('smpRules', DEFAULT_SMP_RULES)}
+                  className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Restore Defaults
+                </button>
+                {smpRules.length < 20 && (
+                  <button
+                    type="button"
+                    onClick={addSmpRule}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)]"
+                  >
+                    <Plus className="w-4 h-4" /> Add Rule
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {smpRules.map((rule, idx) => (
+                <div
+                  key={`${rule.num}-${idx}`}
+                  className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-4 space-y-2.5"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                    <input
+                      type="text"
+                      value={rule.num}
+                      onChange={(e) => updateSmpRule(idx, { num: e.target.value })}
+                      placeholder="01"
+                      className="sm:col-span-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2 py-1.5 text-xs font-mono font-bold text-center text-zinc-900 dark:text-zinc-100"
+                    />
+                    <input
+                      type="text"
+                      value={rule.title}
+                      onChange={(e) => updateSmpRule(idx, { title: e.target.value })}
+                      placeholder="Rule title"
+                      className="sm:col-span-6 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs font-bold text-zinc-900 dark:text-zinc-100"
+                    />
+                    <input
+                      type="text"
+                      value={rule.penalty}
+                      onChange={(e) => updateSmpRule(idx, { penalty: e.target.value })}
+                      placeholder="Penalty"
+                      className="sm:col-span-4 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeSmpRule(idx)}
+                      aria-label="Remove rule"
+                      className="sm:col-span-1 p-1.5 site-btn-radius text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 justify-self-end"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={rule.detail}
+                    onChange={(e) => updateSmpRule(idx, { detail: e.target.value })}
+                    placeholder="Detailed rule explanation"
+                    className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs text-zinc-800 dark:text-zinc-200"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Homepage Sections & Chat Guard Demo */}
           <div className={cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className={headingClass}>Homepage Sections &amp; Livestream Chat Guard</h3>
-              <button
-                type="button"
-                onClick={() => updateField('chatScenarios', DEFAULT_CHAT_SCENARIOS)}
-                className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Restore Default Scenarios
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                {draft.chatScenarios.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => updateField('chatScenarios', [])}
+                    className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:underline"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Clear All (0)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => updateField('chatScenarios', DEFAULT_CHAT_SCENARIOS)}
+                  className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Restore Default Scenarios
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-6 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-4 py-3">
@@ -1122,13 +1424,24 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
           <div className={cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className={headingClass}>About Page &amp; Moderator Responsibilities</h3>
-              <button
-                type="button"
-                onClick={() => updateField('aboutResponsibilities', DEFAULT_RESPONSIBILITIES)}
-                className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Restore Default 6 Duties
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                {draft.aboutResponsibilities.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => updateField('aboutResponsibilities', [])}
+                    className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:underline"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Clear All (0)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => updateField('aboutResponsibilities', DEFAULT_RESPONSIBILITIES)}
+                  className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Restore Default 6 Duties
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1226,7 +1539,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   />
                   <button
                     type="button"
-                    disabled={draft.aboutResponsibilities.length <= 1}
                     onClick={() =>
                       updateField(
                         'aboutResponsibilities',
@@ -1234,7 +1546,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                       )
                     }
                     aria-label="Remove responsibility"
-                    className="sm:col-span-1 p-1.5 site-btn-radius text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-40 justify-self-end"
+                    className="sm:col-span-1 p-1.5 site-btn-radius text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 justify-self-end"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1265,13 +1577,24 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
           <div className={cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className={headingClass}>Requirements, Apply &amp; Track Page Copy</h3>
-              <button
-                type="button"
-                onClick={() => updateField('processSteps', DEFAULT_PROCESS_STEPS)}
-                className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Restore Default Steps
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                {draft.processSteps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => updateField('processSteps', [])}
+                    className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:underline"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Clear Steps (0)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => updateField('processSteps', DEFAULT_PROCESS_STEPS)}
+                  className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Restore Default Steps
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1789,13 +2112,15 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className={labelClass}>Image URL (Optional)</label>
-                      <input
-                        type="text"
+                      <ImageUploadField
+                        label="Realm Image (Upload Local File or URL)"
                         value={warp.imageUrl || ''}
-                        onChange={(e) => updateSmpWarp(warp.id, { imageUrl: e.target.value })}
+                        onChange={(url) => updateSmpWarp(warp.id, { imageUrl: url })}
                         placeholder="https://... or /assets/..."
-                        className={inputClass}
+                        previewShape="banner"
+                        compact
+                        compressOptions={{ maxWidth: 720, maxHeight: 480, quality: 0.8, maxDataUrlLength: 110_000 }}
+                        localHintText="Auto-optimized & saved directly with this realm card"
                       />
                     </div>
                     <div className="sm:col-span-2 lg:col-span-4">
@@ -1932,13 +2257,13 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                       <label className={labelClass}>Duration (Hours)</label>
                       <input
                         type="number"
-                        min={0.25}
+                        min={0}
                         max={168}
                         step={0.25}
                         value={event.durationHours}
                         onChange={(e) =>
                           updateSmpEvent(event.id, {
-                            durationHours: Math.max(0.25, Number(e.target.value) || 1),
+                            durationHours: Math.max(0, Number(e.target.value) || 0),
                           })
                         }
                         className={inputClass}
@@ -1959,6 +2284,104 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               ))}
             </div>
           )}
+        </div>
+
+        {/* SMP Commands Reference Manager */}
+        <div className={cardClass}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className={`${headingClass} inline-flex items-center gap-2`}>
+                <Terminal className="w-6 h-6 site-accent-text" />
+                SMP Command Reference
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+                Customize commands shown in the searchable command guide on the SMP Hub page.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {smpCommands.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => updateField('smpCommands', [])}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:opacity-85"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Clear All (0)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => updateField('smpCommands', DEFAULT_SMP_COMMANDS)}
+                className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Restore Defaults
+              </button>
+              {smpCommands.length < 40 && (
+                <button
+                  type="button"
+                  onClick={addSmpCommand}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)]"
+                >
+                  <Plus className="w-4 h-4" /> Add Command
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {smpCommands.map((cmd, idx) => (
+              <div
+                key={`${idx}-${cmd.category}`}
+                className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-3.5 space-y-2.5"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                  <input
+                    type="text"
+                    value={cmd.command}
+                    onChange={(e) => updateSmpCommand(idx, { command: e.target.value })}
+                    placeholder="/sethome [name]"
+                    className="sm:col-span-4 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs font-mono font-bold text-zinc-900 dark:text-zinc-100"
+                  />
+                  <select
+                    value={cmd.category}
+                    onChange={(e) =>
+                      updateSmpCommand(idx, {
+                        category: e.target.value as SmpCommandItem['category'],
+                      })
+                    }
+                    className="sm:col-span-3 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs font-bold text-zinc-900 dark:text-zinc-100"
+                  >
+                    <option value="Claims">Claims</option>
+                    <option value="Economy">Economy</option>
+                    <option value="Teams">Teams</option>
+                    <option value="Warps">Warps</option>
+                    <option value="Safety">Safety</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={cmd.example || ''}
+                    onChange={(e) => updateSmpCommand(idx, { example: e.target.value })}
+                    placeholder="Example: /sethome base"
+                    className="sm:col-span-4 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs font-mono text-zinc-800 dark:text-zinc-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeSmpCommand(idx)}
+                    aria-label="Remove command"
+                    className="sm:col-span-1 p-1.5 site-btn-radius text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 justify-self-end"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={cmd.description}
+                  onChange={(e) => updateSmpCommand(idx, { description: e.target.value })}
+                  placeholder="Short description of what this command does"
+                  className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs text-zinc-800 dark:text-zinc-200"
+                />
+              </div>
+            ))}
+          </div>
         </div>
         </div>
       )}
@@ -2125,17 +2548,33 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                 Manage founders, admins, moderators, builders, and helpers displayed on <code className="font-mono font-bold">/team</code>.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={addTeamMember}
-              className="inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)]"
-            >
-              <Plus className="w-4 h-4" /> Add Member
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {teamMembers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => updateField('teamMembers', [])}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:opacity-85"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Clear All (0)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={addTeamMember}
+                className="inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)]"
+              >
+                <Plus className="w-4 h-4" /> Add Member
+              </button>
+            </div>
           </div>
 
           <div className="space-y-4">
-            {teamMembers.map((member, idx) => (
+            {teamMembers.length === 0 ? (
+              <div className="site-surface-bg dark:bg-[#241A1F] border-2 border-dashed site-ink-border dark:border-zinc-600 site-card-radius p-6 text-center text-sm text-zinc-600 dark:text-zinc-300">
+                No team members configured (0). Click <strong>Add Member</strong> to add one.
+              </div>
+            ) : (
+              teamMembers.map((member, idx) => (
               <div
                 key={member.id}
                 className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-4 space-y-3"
@@ -2144,15 +2583,13 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   <span className="text-xs font-extrabold uppercase tracking-wider site-accent-text">
                     Member #{idx + 1} · {member.category}
                   </span>
-                  {teamMembers.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeTeamMember(member.id)}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 dark:text-rose-400 hover:underline"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Remove
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => removeTeamMember(member.id)}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 dark:text-rose-400 hover:underline"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Remove
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2228,15 +2665,49 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                         className={inputClass}
                       />
                     </div>
-                    <div>
-                      <label className={labelClass}>Character PNG / Avatar URL</label>
-                      <input
-                        type="text"
+                    <div className="sm:col-span-2">
+                      <ImageUploadField
+                        label="Character PNG / Avatar (Upload Local File or URL)"
                         value={member.avatarUrl}
-                        onChange={(e) => updateTeamMember(member.id, { avatarUrl: e.target.value })}
-                        placeholder="/assets/...png (pops above top edge)"
-                        className={inputClass}
+                        onChange={(url) => updateTeamMember(member.id, { avatarUrl: url })}
+                        placeholder="/assets/...png or drag & drop local file"
+                        previewShape="square"
+                        compact
+                        compressOptions={{ maxWidth: 420, maxHeight: 420, quality: 0.82, maxDataUrlLength: 90_000 }}
+                        localHintText="Transparent PNG/WEBP supported · pops above the banner top edge"
                       />
+                    </div>
+                    <div>
+                      <label className={labelClass}>PNG Image Side</label>
+                      <select
+                        value={member.imageSide || 'auto'}
+                        onChange={(e) =>
+                          updateTeamMember(member.id, {
+                            imageSide: e.target.value as TeamImageSide,
+                          })
+                        }
+                        className={inputClass}
+                      >
+                        <option value="auto">Auto (Alternating)</option>
+                        <option value="left">Left Side</option>
+                        <option value="right">Right Side</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className={labelClass}>PNG Vertical Align</label>
+                      <select
+                        value={member.imageAlign || 'bottom'}
+                        onChange={(e) =>
+                          updateTeamMember(member.id, {
+                            imageAlign: e.target.value as TeamImageAlign,
+                          })
+                        }
+                        className={inputClass}
+                      >
+                        <option value="bottom">Bottom (Pop-out)</option>
+                        <option value="center">Center</option>
+                        <option value="top">Top</option>
+                      </select>
                     </div>
                     <div>
                       <label className={labelClass}>Discord Handle</label>
@@ -2264,8 +2735,112 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                     </div>
                   </div>
                 </div>
+
+                {/* Custom Social Media Links */}
+                <div className="pt-3 border-t border-zinc-900/10 dark:border-zinc-700 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+                      Custom Social Media Links ({(member.socialLinks || []).length}/10)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(['YouTube', 'Instagram', 'Discord', 'X / Twitter', 'Twitch'] as const).map(
+                        (presetLabel) => (
+                          <button
+                            key={presetLabel}
+                            type="button"
+                            disabled={(member.socialLinks || []).length >= 10}
+                            onClick={() => {
+                              const next: TeamSocialLink = {
+                                id: `soc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                                label: presetLabel,
+                                url: 'https://',
+                              };
+                              updateTeamMember(member.id, {
+                                socialLinks: [...(member.socialLinks || []), next],
+                              });
+                            }}
+                            className="px-2 py-1 site-btn-radius border border-zinc-900/20 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-800 dark:text-zinc-200 hover:opacity-85 disabled:opacity-40"
+                          >
+                            + {presetLabel}
+                          </button>
+                        )
+                      )}
+                      <button
+                        type="button"
+                        disabled={(member.socialLinks || []).length >= 10}
+                        onClick={() => {
+                          const next: TeamSocialLink = {
+                            id: `soc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            label: '',
+                            url: 'https://',
+                          };
+                          updateTeamMember(member.id, {
+                            socialLinks: [...(member.socialLinks || []), next],
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 site-btn-radius site-accent-bg text-[10px] font-extrabold uppercase text-white disabled:opacity-40"
+                      >
+                        <Plus className="w-3 h-3" /> Custom
+                      </button>
+                    </div>
+                  </div>
+
+                  {(member.socialLinks || []).length > 0 && (
+                    <div className="space-y-2">
+                      {(member.socialLinks || []).map((link) => (
+                        <div
+                          key={link.id}
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                        >
+                          <input
+                            type="text"
+                            maxLength={32}
+                            value={link.label}
+                            onChange={(e) =>
+                              updateTeamMember(member.id, {
+                                socialLinks: (member.socialLinks || []).map((item) =>
+                                  item.id === link.id ? { ...item, label: e.target.value } : item
+                                ),
+                              })
+                            }
+                            placeholder="Label (e.g. Instagram)"
+                            className="sm:col-span-4 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs font-bold text-zinc-900 dark:text-zinc-100"
+                          />
+                          <input
+                            type="url"
+                            value={link.url}
+                            onChange={(e) =>
+                              updateTeamMember(member.id, {
+                                socialLinks: (member.socialLinks || []).map((item) =>
+                                  item.id === link.id ? { ...item, url: e.target.value } : item
+                                ),
+                              })
+                            }
+                            placeholder="https://instagram.com/..."
+                            className="sm:col-span-7 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2.5 py-1.5 text-xs font-mono text-zinc-800 dark:text-zinc-200"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Remove social link"
+                            onClick={() =>
+                              updateTeamMember(member.id, {
+                                socialLinks: (member.socialLinks || []).filter(
+                                  (item) => item.id !== link.id
+                                ),
+                              })
+                            }
+                            className="sm:col-span-1 p-1.5 site-btn-radius text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 justify-self-end"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            ))}
+            ))
+            )}
           </div>
         </div>
       )}
@@ -2301,7 +2876,18 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               />
             </div>
 
-            <div className="flex items-end pb-2.5">
+            <div>
+              <label className={labelClass}>Footer Contact Email (Optional)</label>
+              <input
+                type="email"
+                value={draft.footerContactEmail || ''}
+                onChange={(e) => updateField('footerContactEmail', e.target.value)}
+                placeholder="contact@tamilulagam.in"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="md:col-span-2 flex flex-wrap gap-x-6 gap-y-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-4 py-3">
               <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -2309,7 +2895,25 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   onChange={(e) => updateField('showLegalLinks', e.target.checked)}
                   className="w-4 h-4 accent-emerald-600"
                 />
-                Show Privacy Policy &amp; Terms Links in Footer
+                Show Privacy Policy &amp; Terms Links
+              </label>
+              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showFooterServerInfo !== false}
+                  onChange={(e) => updateField('showFooterServerInfo', e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                Show Server Info Column
+              </label>
+              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showFooterExploreLinks !== false}
+                  onChange={(e) => updateField('showFooterExploreLinks', e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                Show Explore Links Column
               </label>
             </div>
 

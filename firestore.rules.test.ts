@@ -77,6 +77,13 @@ export const DIRTY_DOZEN_CASES = [
     expected: 'PERMISSION_DENIED',
   },
   {
+    name: '10b. Email Spoofing Admin Bypass — Main Admin Account (unverified email)',
+    operation: 'list',
+    path: '/applications',
+    auth: { uid: 'spoof_uid_2', token: { email: 'ag2ktamilan@gmail.com', email_verified: false } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
     name: '11. Arbitrary / Non-Submitted Public Email Log Creation',
     operation: 'create',
     path: '/email_logs/log_arbitrary',
@@ -88,7 +95,7 @@ export const DIRTY_DOZEN_CASES = [
     name: '12. Audit Log In-Place Update Tampering Attempt Even By Admin',
     operation: 'update',
     path: '/activity_logs/log_123',
-    auth: { uid: 'owner_uid', token: { email: 'teamsodacrafttamil@gmail.com', email_verified: true } },
+    auth: { uid: 'owner_uid', token: { email: 'ag2ktamilan@gmail.com', email_verified: true } },
     payload: { summary: 'Forged audit log summary' },
     expected: 'PERMISSION_DENIED',
   },

@@ -152,6 +152,14 @@ export interface LeaderboardEntry {
 }
 
 export type TeamRoleCategory = 'Owner' | 'Admin' | 'Moderator' | 'Builder' | 'Helper';
+export type TeamImageSide = 'auto' | 'left' | 'right';
+export type TeamImageAlign = 'bottom' | 'center' | 'top';
+
+export interface TeamSocialLink {
+  id: string;
+  label: string;
+  url: string;
+}
 
 export interface TeamMember {
   id: string;
@@ -164,6 +172,9 @@ export interface TeamMember {
   discordHandle?: string;
   youtubeHandle?: string;
   specialty?: string;
+  socialLinks?: TeamSocialLink[];
+  imageSide?: TeamImageSide;
+  imageAlign?: TeamImageAlign;
 }
 
 export interface SiteCustomization {
@@ -174,6 +185,8 @@ export interface SiteCustomization {
   pageBgColor: string;
   surfaceTintColor: string;
   inkColor: string;
+  headerBgColor?: string;
+  footerBgColor?: string;
   displayFont: DisplayFontOption;
   showBackgroundGrid: boolean;
   containerWidth: ContainerWidthOption;
@@ -188,15 +201,42 @@ export interface SiteCustomization {
   // Header & Navigation Labels
   headerCtaLabel: string;
   navHomeLabel: string;
+  navSmpLabel?: string;
+  navLeaderboardLabel?: string;
+  navTeamLabel?: string;
   navAboutLabel: string;
   navRequirementsLabel: string;
   navTrackLabel: string;
+  showSmpNav?: boolean;
+  showLeaderboardNav?: boolean;
+  showTeamNav?: boolean;
+  showAboutNav?: boolean;
+  showRulesNav?: boolean;
+  showSignInButton?: boolean;
+  showHeaderCta?: boolean;
+
+  // Announcement Bar (Site-wide top strip)
+  announcementEnabled?: boolean;
+  announcementText?: string;
+  announcementLinkLabel?: string;
+  announcementLinkUrl?: string;
 
   // Homepage Hero & Sections
   heroEyebrow: string;
   heroTitle: string;
   heroPrimaryCta: string;
   heroSecondaryCta: string;
+  heroCalloutLeft?: string;
+  heroCalloutRight?: string;
+  heroDockTagline?: string;
+  showHeroDock?: boolean;
+  showRealmsSection?: boolean;
+  realmsSectionTitle?: string;
+  showShieldBanner?: boolean;
+  shieldBannerTitle?: string;
+  shieldBannerPillars?: string[];
+  promoBannerTitle?: string;
+  promoBannerBody?: string;
   showDirectorySection: boolean;
   showChatDemoSection: boolean;
   chatDemoEyebrow: string;
@@ -231,12 +271,17 @@ export interface SiteCustomization {
   youtubeChannelLink: string;
   discordInviteLink: string;
   showLegalLinks: boolean;
+  showFooterServerInfo?: boolean;
+  showFooterExploreLinks?: boolean;
+  footerContactEmail?: string;
   allowApplicantDm?: boolean;
 
   // Tamil Ulagam SMP Server Settings
   smpConfig?: SmpServerConfig;
   smpWarps?: SmpWarpItem[];
   smpEvents?: SmpEventItem[];
+  smpCommands?: SmpCommandItem[];
+  smpRules?: SmpRuleItem[];
 
   // Launch Countdown Timer (Home Hero)
   launchCountdown?: LaunchCountdownConfig;
@@ -481,6 +526,19 @@ export interface AdminRecord {
   createdAt: Date | null;
 }
 
+export interface CustomAdminAccount {
+  email: string;
+  displayName: string;
+  roleLabel: string;
+  status: 'active' | 'disabled';
+  notes: string;
+  permissions: AdminPermissions;
+  createdBy: string;
+  createdByEmail: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
 export interface ApplicationDirectMessage {
   id: string;
   applicationId: string;
@@ -552,7 +610,18 @@ export interface ActivityReportEntry {
   createdAt: Date | null;
 }
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'teamsodacrafttamil@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS: readonly string[] = [
+  'ag2ktamilan@gmail.com',
+  'teamsodacrafttamil@gmail.com',
+];
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = BOOTSTRAPPED_ADMIN_EMAILS[0];
+
+export function isBootstrappedAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return BOOTSTRAPPED_ADMIN_EMAILS.some((adminEmail) => adminEmail.toLowerCase() === normalized);
+}
 
 export const APPLICATION_STATUSES: ApplicationStatus[] = [
   'Submitted',
@@ -615,7 +684,7 @@ export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
     ign: 'TamilUlagam',
     role: 'Server Owner & Founder',
     category: 'Owner',
-    bio: 'Leads Season 1 world design, server stability, YouTube livestreams, and community events for Java, Bedrock, and PojavLauncher players.',
+    bio: 'Leads Season 1 world design, server stability, YouTube livestreams, and community events for Java and Bedrock players.',
     avatarUrl: '/assets/aistudio/image_de800389.png',
     discordHandle: '',
     youtubeHandle: '@TamilUlagam',
@@ -766,7 +835,7 @@ export const DEFAULT_SMP_RULES: SmpRuleItem[] = [
   {
     num: '05',
     title: 'Keep Farms Lag-Friendly',
-    detail: 'Avoid huge unlit entity stacks, always-on redstone clocks near spawn, and chunk-loading exploits so crossplay and Pojav players stay smooth.',
+    detail: 'Avoid huge unlit entity stacks, always-on redstone clocks near spawn, and chunk-loading exploits so crossplay players stay smooth.',
     penalty: 'Farm Disabled + Staff Warning',
   },
   {
@@ -779,7 +848,7 @@ export const DEFAULT_SMP_RULES: SmpRuleItem[] = [
 
 export const DEFAULT_REQUIREMENTS: string[] = [
   'Respect all Tamil Ulagam SMP rules: no griefing, stealing, X-Ray, or hacked clients.',
-  'Active Minecraft Java, Bedrock (MCPE), or PojavLauncher account.',
+  'Active Minecraft Java or Bedrock (MCPE) account.',
   'Friendly, mature communication in Tamil or English across chat and Discord.',
   'Keep builds at least 150 blocks from unclaimed neighbors unless invited.',
   'Read the Golden Shovel land-claim guide before setting up your permanent base.',
@@ -789,7 +858,7 @@ export const DEFAULT_REQUIREMENTS: string[] = [
 export const DEFAULT_QUESTIONS: ApplicationQuestion[] = [
   {
     id: 'q_ign',
-    prompt: 'What is your exact Minecraft username (IGN) and edition (Java / Bedrock / Pojav)?',
+    prompt: 'What is your exact Minecraft username (IGN) and edition (Java / Bedrock)?',
     placeholder: 'e.g. KarthikMC · Java 1.21.4 (or Bedrock gamertag with dot prefix)',
     required: true,
     type: 'short_text',
@@ -832,7 +901,7 @@ export const DEFAULT_RESPONSIBILITIES: SiteResponsibilityItem[] = [
   {
     num: '01',
     title: 'Crossplay Survival (Java + Bedrock)',
-    detail: 'Play together seamlessly from PC Java Edition, mobile Bedrock/MCPE, and PojavLauncher in one shared Tamil world.',
+    detail: 'Play together seamlessly from PC Java Edition and mobile Bedrock/MCPE in one shared Tamil world.',
   },
   {
     num: '02',
@@ -925,7 +994,7 @@ export const DEFAULT_PROGRAMS: ApplicationProgram[] = [
     title: 'SMP Whitelist Access',
     badge: 'Season 1 Open',
     description:
-      'Apply to join Tamil Ulagam SMP on Java, Bedrock, or PojavLauncher and start building in our survival world.',
+      'Apply to join Tamil Ulagam SMP on Java or Bedrock and start building in our survival world.',
     availability: 'open',
     accentColor: '#047857',
     ctaLabel: 'Apply for Whitelist',
@@ -1092,7 +1161,7 @@ export const PROGRAM_PRESETS: Array<{
       slug: 'smp-whitelist',
       title: 'SMP Whitelist Access',
       badge: 'Season 1 Open',
-      description: 'Apply to join Tamil Ulagam SMP on Java, Bedrock, or PojavLauncher.',
+      description: 'Apply to join Tamil Ulagam SMP on Java or Bedrock.',
       availability: 'open',
       accentColor: '#047857',
       ctaLabel: 'Apply for Whitelist',
@@ -1128,7 +1197,7 @@ export const PROGRAM_PRESETS: Array<{
       slug: 'discord-moderator',
       title: 'Discord Community Helper',
       badge: 'Community Server',
-      description: 'Guide new Java, Bedrock, and Pojav players on Discord and moderate channels.',
+      description: 'Guide new Java and Bedrock players on Discord and moderate channels.',
       availability: 'open',
       accentColor: '#2563EB',
       ctaLabel: 'Apply for Helper',
@@ -1137,7 +1206,7 @@ export const PROGRAM_PRESETS: Array<{
       successMessage: 'Your Discord Helper application is recorded. Keep your Application ID handy.',
       requirements: [
         'Active in Tamil Ulagam Discord for at least 2 months.',
-        'Knows how Bedrock / Pojav players connect with port 19132.',
+        'Knows how Bedrock players connect with port 19132.',
         'Calm conflict resolution and helpful written communication.',
       ],
       questions: [
@@ -1202,6 +1271,8 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   pageBgColor: '#F0FDF4',
   surfaceTintColor: '#DCFCE7',
   inkColor: '#052E16',
+  headerBgColor: '#0B3B24',
+  footerBgColor: '#0B2217',
   displayFont: 'Barlow Condensed',
   showBackgroundGrid: false,
   containerWidth: '90',
@@ -1214,26 +1285,53 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
 
   headerCtaLabel: 'JOIN SMP',
   navHomeLabel: 'Home',
+  navSmpLabel: 'SMP Hub',
+  navLeaderboardLabel: 'Leaderboard',
+  navTeamLabel: 'Team',
   navAboutLabel: 'About',
   navRequirementsLabel: 'Rules',
   navTrackLabel: 'Track Status',
+  showSmpNav: true,
+  showLeaderboardNav: true,
+  showTeamNav: true,
+  showAboutNav: true,
+  showRulesNav: true,
+  showSignInButton: true,
+  showHeaderCta: true,
+
+  announcementEnabled: false,
+  announcementText: '',
+  announcementLinkLabel: '',
+  announcementLinkUrl: '',
 
   heroEyebrow: 'WELCOME TO',
   heroTitle: 'TAMIL ULAGAM SMP',
   heroPrimaryCta: 'Explore SMP Hub',
   heroSecondaryCta: 'View Leaderboard',
+  heroCalloutLeft: 'Java & Bedrock Crossplay',
+  heroCalloutRight: '',
+  heroDockTagline: 'Friendly Tamil survival built for crossplay adventure.',
+  showHeroDock: true,
+  showRealmsSection: true,
+  realmsSectionTitle: 'EXPLORE THE REALMS',
+  showShieldBanner: true,
+  shieldBannerTitle: 'FAIR & PROTECTED',
+  shieldBannerPillars: ['Land Claims', 'CoreProtect', 'Active Staff'],
+  promoBannerTitle: '',
+  promoBannerBody:
+    'Explore the Season 1 leaderboard, meet the moderators, or review the fair-play rules before diving into survival.',
   showDirectorySection: true,
   showChatDemoSection: true,
   chatDemoEyebrow: 'Safe & Fair Survival',
   chatDemoTitle: 'ACTIVE STAFF & ROLLBACK PROTECTION',
   chatDemoDescription:
-    'See how {CHANNEL} handles grief alerts, new Bedrock/Pojav players, shop disputes, and server performance so every build stays safe.',
+    'See how {CHANNEL} handles grief alerts, new Bedrock players, shop disputes, and server performance so every build stays safe.',
   chatScenarios: DEFAULT_CHAT_SCENARIOS,
 
   aboutEyebrow: 'Community & Server Vision',
   aboutTitle: 'ABOUT TAMIL ULAGAM SMP',
   aboutSubtitle:
-    'A crossplay Tamil Minecraft survival community bringing Java, Bedrock, and PojavLauncher players together to build, trade, and explore without griefing.',
+    'A crossplay Tamil Minecraft survival community bringing Java and Bedrock players together to build, trade, and explore without griefing.',
   aboutPermissionTitle: 'Official Server Security Notice',
   aboutPermissionBody:
     '{CHANNEL} SMP never asks for your Minecraft, Microsoft, or Google password. Always verify the official Java and Bedrock server address in our SMP Hub before connecting.',
@@ -1254,15 +1352,20 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
     'Explore server details, commands, and Season 1 highlights inside the SMP Hub.',
 
   footerDescription:
-    'Tamil Ulagam Minecraft SMP — friendly Java, Bedrock & Pojav crossplay survival with protected land claims, player economy, clans, and weekly community events.',
+    'Tamil Ulagam Minecraft SMP — friendly Java & Bedrock crossplay survival with protected land claims, player economy, clans, and weekly community events.',
   footerCopyright: 'Tamil Ulagam SMP Community.',
   youtubeChannelLink: '',
   discordInviteLink: '',
   showLegalLinks: true,
+  showFooterServerInfo: true,
+  showFooterExploreLinks: true,
+  footerContactEmail: '',
   allowApplicantDm: true,
   smpConfig: DEFAULT_SMP_CONFIG,
   smpWarps: [],
   smpEvents: [],
+  smpCommands: DEFAULT_SMP_COMMANDS,
+  smpRules: DEFAULT_SMP_RULES,
   launchCountdown: DEFAULT_LAUNCH_COUNTDOWN,
   leaderboardSeasonLabel: 'Season 1 — Reborn',
   leaderboardEntries: DEFAULT_LEADERBOARD_ENTRIES,
@@ -1383,7 +1486,7 @@ export const DEFAULT_ADMIN_INVITE_CONFIG: Omit<AdminInviteConfig, 'updatedAt'> =
 export const DEFAULT_RECRUITMENT_CONFIG: Omit<RecruitmentConfig, 'updatedAt'> = {
   id: 'global',
   channelName: 'Tamil Ulagam',
-  channelTagline: 'Crossplay Java, Bedrock & PojavLauncher survival with land claims, economy, clans, and weekend events.',
+  channelTagline: 'Crossplay Java & Bedrock survival with land claims, economy, clans, and weekend events.',
   availability: 'open',
   availabilityBanner: 'Season 1 Whitelist Open · Java & Bedrock Crossplay',
   requirements: DEFAULT_REQUIREMENTS,

@@ -15,7 +15,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ config, onNavigate }) => {
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-8 sm:space-y-10">
         {/* Page Header Banner */}
-        <div className="bg-[#0B3B24] text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
+        <div className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
           <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
             {resolveBrandTokens(custom.aboutEyebrow, config.channelName)}
           </p>
@@ -40,7 +40,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ config, onNavigate }) => {
               </p>
             </div>
 
-            <div className="rounded-3xl bg-[#DCFCE7] p-6 space-y-4">
+            <div className="rounded-3xl site-surface-bg p-6 space-y-4">
               <h2 className="font-poster text-2xl font-extrabold uppercase text-[#052E16]">
                 Ready for Season 1?
               </h2>
@@ -60,7 +60,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ config, onNavigate }) => {
                 <button
                   type="button"
                   onClick={() => onNavigate('team')}
-                  className="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#0B3B24] text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] whitespace-nowrap transition-colors"
+                  className="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 whitespace-nowrap transition-opacity"
                 >
                   Meet the Team <ArrowRight className="w-4 h-4" />
                 </button>

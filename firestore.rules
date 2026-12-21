@@ -52,13 +52,30 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
+      return hasVerifiedEmail() && (
+        request.auth.token.email.lower() == 'ag2ktamilan@gmail.com' ||
+        request.auth.token.email.lower() == 'teamsodacrafttamil@gmail.com'
+      );
+    }
+
+    function isValidEmailDocId(id) {
+      return id is string &&
+        id.size() >= 5 &&
+        id.size() <= 200 &&
+        id == id.lower() &&
+        id.matches('^[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$');
+    }
+
+    function isActiveCustomAdmin() {
       return hasVerifiedEmail() &&
-        request.auth.token.email.lower() == 'teamsodacrafttamil@gmail.com';
+        exists(/databases/$(database)/documents/custom_admins/$(request.auth.token.email.lower())) &&
+        get(/databases/$(database)/documents/custom_admins/$(request.auth.token.email.lower())).data.status == 'active';
     }
 
     function isAdmin() {
       return isBootstrappedAdmin() ||
-        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))) ||
+        isActiveCustomAdmin();
     }
 
     function hasAdminPermission(perm) {
@@ -73,7 +90,28 @@ service cloud.firestore {
             get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.permissions[perm] == true
           )
         )
+      ) || (
+        isActiveCustomAdmin() &&
+        get(/databases/$(database)/documents/custom_admins/$(request.auth.token.email.lower())).data.permissions is map &&
+        get(/databases/$(database)/documents/custom_admins/$(request.auth.token.email.lower())).data.permissions.keys().hasAny([perm]) &&
+        get(/databases/$(database)/documents/custom_admins/$(request.auth.token.email.lower())).data.permissions[perm] == true
       );
+    }
+
+    function isValidCustomAdminRecord(data, emailId) {
+      return data.keys().hasAll(['email', 'displayName', 'roleLabel', 'status', 'notes', 'permissions', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'roleLabel', 'status', 'notes', 'permissions', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+        isValidEmailDocId(emailId) &&
+        data.email == emailId &&
+        data.displayName is string && data.displayName.size() <= 80 &&
+        data.roleLabel is string && data.roleLabel.size() >= 2 && data.roleLabel.size() <= 60 &&
+        data.status in ['active', 'disabled'] &&
+        data.notes is string && data.notes.size() <= 300 &&
+        isValidAdminPermissions(data.permissions) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdByEmail is string && data.createdByEmail.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // Validation Blueprints
@@ -188,13 +226,17 @@ service cloud.firestore {
 
     function isValidProgramsList(programs) {
       return programs is list &&
-        programs.size() >= 1 &&
         programs.size() <= 15 &&
-        programs[0] is map &&
-        programs[0].keys().hasAll(['id', 'title', 'availability', 'requirements', 'questions']) &&
-        programs[0].id is string && programs[0].id.size() >= 2 && programs[0].id.size() <= 64 &&
-        programs[0].title is string && programs[0].title.size() >= 2 && programs[0].title.size() <= 120 &&
-        programs[0].availability in ['open', 'paused', 'closed'];
+        (
+          programs.size() == 0 ||
+          (
+            programs[0] is map &&
+            programs[0].keys().hasAll(['id', 'title', 'availability', 'requirements', 'questions']) &&
+            programs[0].id is string && programs[0].id.size() >= 2 && programs[0].id.size() <= 64 &&
+            programs[0].title is string && programs[0].title.size() >= 2 && programs[0].title.size() <= 120 &&
+            programs[0].availability in ['open', 'paused', 'closed']
+          )
+        );
     }
 
     function isValidRecruitmentConfig(data, configId) {
@@ -206,11 +248,10 @@ service cloud.firestore {
         data.channelTagline is string && data.channelTagline.size() >= 2 && data.channelTagline.size() <= 240 &&
         data.availability in ['open', 'paused', 'closed'] &&
         data.availabilityBanner is string && data.availabilityBanner.size() <= 220 &&
-        data.requirements is list && data.requirements.size() >= 1 && data.requirements.size() <= 20 &&
-        data.requirements[0] is string && data.requirements[0].size() >= 2 && data.requirements[0].size() <= 200 &&
-        data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 20 &&
-        data.questions[0] is map &&
-        data.questions[0].keys().hasAll(['id', 'prompt', 'required']) &&
+        data.requirements is list && data.requirements.size() <= 20 &&
+        (data.requirements.size() == 0 || (data.requirements[0] is string && data.requirements[0].size() >= 2 && data.requirements[0].size() <= 200)) &&
+        data.questions is list && data.questions.size() <= 20 &&
+        (data.questions.size() == 0 || (data.questions[0] is map && data.questions[0].keys().hasAll(['id', 'prompt', 'required']))) &&
         (!data.keys().hasAny(['siteCustomization']) || isValidSiteCustomization(data.siteCustomization)) &&
         (!data.keys().hasAny(['programs']) || isValidProgramsList(data.programs)) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
@@ -335,6 +376,31 @@ service cloud.firestore {
     }
 
     // 1. Admins & Managing Team Registry (Permission-Scoped RBAC + Atomic Invite Redemption)
+    // Custom Email-Based Admin Accounts (Pre-approved Google Sign-In)
+    match /custom_admins/{emailId} {
+      allow get: if isValidEmailDocId(emailId) && (
+        (hasVerifiedEmail() && emailId == request.auth.token.email.lower()) ||
+        hasAdminPermission('manageTeam')
+      );
+      allow list: if hasAdminPermission('manageTeam');
+      allow create: if isValidEmailDocId(emailId) &&
+        hasAdminPermission('manageTeam') &&
+        isValidCustomAdminRecord(incoming(), emailId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidEmailDocId(emailId) &&
+        hasAdminPermission('manageTeam') &&
+        (isBootstrappedAdmin() || emailId != request.auth.token.email.lower()) &&
+        isValidCustomAdminRecord(incoming(), emailId) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidEmailDocId(emailId) &&
+        hasAdminPermission('manageTeam') &&
+        emailId != request.auth.token.email.lower();
+    }
+
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || hasAdminPermission('manageTeam'));
       allow list: if hasAdminPermission('manageTeam');
@@ -420,10 +486,10 @@ service cloud.firestore {
             hasAdminPermission('managePrograms') &&
             incoming().availability in ['open', 'paused', 'closed'] &&
             incoming().availabilityBanner is string && incoming().availabilityBanner.size() <= 220 &&
-            incoming().requirements is list && incoming().requirements.size() >= 1 && incoming().requirements.size() <= 20 &&
-            incoming().requirements[0] is string && incoming().requirements[0].size() >= 2 && incoming().requirements[0].size() <= 200 &&
-            incoming().questions is list && incoming().questions.size() >= 1 && incoming().questions.size() <= 20 &&
-            incoming().questions[0] is map && incoming().questions[0].keys().hasAll(['id', 'prompt', 'required']) &&
+            incoming().requirements is list && incoming().requirements.size() <= 20 &&
+            (incoming().requirements.size() == 0 || (incoming().requirements[0] is string && incoming().requirements[0].size() >= 2 && incoming().requirements[0].size() <= 200)) &&
+            incoming().questions is list && incoming().questions.size() <= 20 &&
+            (incoming().questions.size() == 0 || (incoming().questions[0] is map && incoming().questions[0].keys().hasAll(['id', 'prompt', 'required']))) &&
             (!incoming().keys().hasAny(['programs']) || isValidProgramsList(incoming().programs)) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['id', 'availability', 'availabilityBanner', 'requirements', 'questions', 'programs', 'updatedBy', 'updatedAt'])
           )

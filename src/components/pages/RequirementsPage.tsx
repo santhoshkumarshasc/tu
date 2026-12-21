@@ -13,12 +13,13 @@ export const RequirementsPage: React.FC<RequirementsPageProps> = ({
   onNavigate,
 }) => {
   const custom = config.siteCustomization;
+  const rulesList = Array.isArray(custom.smpRules) ? custom.smpRules : DEFAULT_SMP_RULES;
 
   return (
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-8 sm:space-y-10">
         {/* Page Banner */}
-        <div className="bg-[#0B3B24] text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)] flex flex-wrap items-center justify-between gap-6">
+        <div className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)] flex flex-wrap items-center justify-between gap-6">
           <div>
             <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
               {resolveBrandTokens(custom.requirementsEyebrow, config.channelName)}
@@ -54,9 +55,9 @@ export const RequirementsPage: React.FC<RequirementsPageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {DEFAULT_SMP_RULES.map((rule) => (
+            {rulesList.map((rule) => (
               <div
-                key={rule.num}
+                key={`${rule.num}-${rule.title}`}
                 className="bg-white border border-[#0B3B24]/10 rounded-2xl p-5 shadow-[0_10px_26px_rgba(5,46,22,0.07)] flex flex-col justify-between gap-4"
               >
                 <div>
@@ -89,7 +90,7 @@ export const RequirementsPage: React.FC<RequirementsPageProps> = ({
             {custom.processSteps.map((step) => (
               <div
                 key={step.num}
-                className="bg-[#14532D] text-white rounded-2xl p-5 shadow-[0_12px_28px_rgba(5,46,22,0.14)]"
+                className="site-banner-bg text-white rounded-2xl p-5 shadow-[0_12px_28px_rgba(5,46,22,0.14)]"
               >
                 <p className="font-poster text-2xl font-extrabold uppercase text-white">
                   {step.label}

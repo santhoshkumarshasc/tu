@@ -5,6 +5,7 @@ import {
   Bell,
   CheckCircle2,
   ClipboardList,
+  Database,
   ExternalLink,
   KeyRound,
   Layers,
@@ -31,6 +32,7 @@ import {
   type AdminInviteRecord,
   type AdminPermissions,
   type AdminRecord,
+  type CustomAdminAccount,
   type DiscordNotificationConfig,
   type EmailDeliveryLog,
   type ModeratorApplication,
@@ -43,9 +45,11 @@ import {
 import { SiteCustomizerPanel } from './dashboard/SiteCustomizerPanel';
 import { DiscordNotificationsPanel } from './dashboard/DiscordNotificationsPanel';
 import { ActivityAndTeamPanel } from './dashboard/ActivityAndTeamPanel';
+import { AdvancedConfigPanel } from './dashboard/AdvancedConfigPanel';
 
 export type AdminTab =
   | 'customizer'
+  | 'advanced'
   | 'discord'
   | 'activity';
 
@@ -64,6 +68,7 @@ interface DashboardWorkspaceProps {
   emailLogs: EmailDeliveryLog[];
   activityLogs: ActivityReportEntry[];
   admins: AdminRecord[];
+  customAdmins?: CustomAdminAccount[];
   discordConfig: DiscordNotificationConfig | null;
   inviteConfig: AdminInviteConfig | null;
   adminInvites: AdminInviteRecord[];
@@ -81,6 +86,12 @@ const TAB_META: Record<
     title: 'PUBLIC SITE CUSTOMIZER',
     subtitle:
       'Customize light green theme colors, hero poster layout, Season 1 launch countdown, Leaderboard entries, Team members, and SMP details in real time.',
+  },
+  advanced: {
+    eyebrow: 'Schemas, Programs, Bulk Data & Backups',
+    title: 'ADVANCED CONFIG CENTER',
+    subtitle:
+      'Manage availability & programs, edit raw Zod-validated JSON configs, import/export bulk CSV datasets, monitor storage footprint, and restore backups.',
   },
   discord: {
     eyebrow: 'Webhook Automation',
@@ -111,6 +122,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   emailLogs,
   activityLogs,
   admins,
+  customAdmins = [],
   discordConfig,
   inviteConfig,
   adminInvites,
@@ -181,6 +193,17 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       label: 'Site & SMP',
       icon: <Paintbrush className="w-4 h-4 shrink-0" />,
       allowed: permissions.customizeSite,
+    },
+    {
+      id: 'advanced',
+      label: 'Advanced Config',
+      icon: <Database className="w-4 h-4 shrink-0" />,
+      allowed:
+        permissions.customizeSite ||
+        permissions.managePrograms ||
+        permissions.manageTeam ||
+        permissions.reviewApplications ||
+        permissions.manageEmails,
     },
     {
       id: 'discord',
@@ -692,6 +715,17 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               {activeTab === 'customizer' && permissions.customizeSite && (
                 <SiteCustomizerPanel config={config} />
               )}
+              {activeTab === 'advanced' && (
+                <AdvancedConfigPanel
+                  config={config}
+                  applications={applications}
+                  emailLogs={emailLogs}
+                  activityLogs={activityLogs}
+                  discordConfig={discordConfig}
+                  inviteConfig={inviteConfig}
+                  permissions={permissions}
+                />
+              )}
               {activeTab === 'discord' && permissions.manageDiscord && (
                 <DiscordNotificationsPanel
                   channelName={config.channelName}
@@ -704,6 +738,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                   channelName={config.channelName}
                   activityLogs={activityLogs}
                   admins={admins}
+                  customAdmins={customAdmins}
                   inviteConfig={inviteConfig}
                   adminInvites={adminInvites}
                   permissions={permissions}

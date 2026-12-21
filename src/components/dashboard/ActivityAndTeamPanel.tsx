@@ -22,7 +22,8 @@ import type { User } from 'firebase/auth';
 import {
   ADMIN_PERMISSION_META,
   ADMIN_ROLE_PRESETS,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  BOOTSTRAPPED_ADMIN_EMAILS,
+  isBootstrappedAdminEmail,
   DEFAULT_ADMIN_INVITE_CONFIG,
   DEFAULT_REVIEWER_PERMISSIONS,
   resolveAdminPermissions,
@@ -32,6 +33,7 @@ import {
   type AdminPermissionKey,
   type AdminPermissions,
   type AdminRecord,
+  type CustomAdminAccount,
   type DiscordNotificationConfig,
 } from '../../types';
 import {
@@ -48,12 +50,14 @@ import {
   warmDiscordServerRelay,
 } from '../../services/firestoreService';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { CustomAdminsCard } from './CustomAdminsCard';
 
 interface ActivityAndTeamPanelProps {
   currentUser: User;
   channelName: string;
   activityLogs: ActivityReportEntry[];
   admins: AdminRecord[];
+  customAdmins?: CustomAdminAccount[];
   inviteConfig: AdminInviteConfig | null;
   adminInvites: AdminInviteRecord[];
   permissions?: AdminPermissions;
@@ -114,6 +118,7 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
   channelName,
   activityLogs,
   admins,
+  customAdmins = [],
   inviteConfig,
   adminInvites,
   permissions,
@@ -486,6 +491,9 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
           </button>
         </div>
       )}
+
+      {/* Custom Admin Accounts (Email-Based Pre-Approval with Google Sign-In) */}
+      <CustomAdminsCard currentUser={currentUser} customAdmins={customAdmins} />
 
       {/* Admin Invite Policy Configuration + Invite Managing Team (Email & Discord DM) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -899,7 +907,8 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
             Managing Team Members &amp; Specific Permissions
           </h3>
           <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Primary Owner: <strong className="font-mono">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>. Grant
+            Primary Owners:{' '}
+            <strong className="font-mono">{BOOTSTRAPPED_ADMIN_EMAILS.join(' & ')}</strong>. Grant
             direct Firebase UID access or customize individual permissions for any team member below.
           </p>
         </div>
@@ -975,8 +984,7 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
           <div className="divide-y divide-zinc-900/15 dark:divide-zinc-700 site-card-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] overflow-hidden">
             {admins.map((adm) => {
               const isSelf = adm.userId === currentUser.uid;
-              const isOwnerRecord =
-                adm.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+              const isOwnerRecord = isBootstrappedAdminEmail(adm.email);
               const isEditing = editingMemberUid === adm.userId;
 
               return (

@@ -29,7 +29,16 @@ type AdminPermissionKey =
 
 type AdminPermissions = Record<AdminPermissionKey, boolean>;
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'teamsodacrafttamil@gmail.com';
+const BOOTSTRAPPED_ADMIN_EMAILS: readonly string[] = [
+  'ag2ktamilan@gmail.com',
+  'teamsodacrafttamil@gmail.com',
+];
+
+function isBootstrappedAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return BOOTSTRAPPED_ADMIN_EMAILS.some((adminEmail) => adminEmail.toLowerCase() === normalized);
+}
 
 const ALL_ADMIN_PERMISSIONS: AdminPermissions = {
   reviewApplications: true,
@@ -580,9 +589,9 @@ function decodeDataImageUrl(raw: string | undefined): DecodedDataImage | null {
 }
 
 const DEFAULT_FIREBASE_CONFIG: FirebaseAppletConfig = {
-  projectId: process.env.FIREBASE_PROJECT_ID || '',
-  apiKey: process.env.FIREBASE_API_KEY || '',
-  firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID || '',
+  projectId: '',
+  apiKey: '',
+  firestoreDatabaseId: '',
 };
 
 function loadFirebaseConfig(): FirebaseAppletConfig {
@@ -763,7 +772,7 @@ export function createApiApp(): express.Express {
     if (!caller || !caller.emailVerified) {
       return { ok: false, status: 401, error: 'Verified administrator authentication required.' };
     }
-    if (caller.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    if (isBootstrappedAdminEmail(caller.email)) {
       return {
         ok: true,
         caller: {
@@ -2307,7 +2316,7 @@ export function createApiApp(): express.Express {
     }
 
     const appId = parsed.data.applicationId;
-    let authorized = caller.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    let authorized = isBootstrappedAdminEmail(caller.email);
     if (!authorized) {
       try {
         const dbId = firebaseConfig.firestoreDatabaseId || '(default)';

@@ -1,9 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType, testConnection } from './firebase';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  safeSignOut,
+  testConnection,
+} from './firebase';
+import {
+  isBootstrappedAdminEmail,
   DEFAULT_RECRUITMENT_CONFIG,
   resolveAdminPermissions,
   type ActivityReportEntry,
@@ -11,6 +19,7 @@ import {
   type AdminInviteRecord,
   type AdminPermissions,
   type AdminRecord,
+  type CustomAdminAccount,
   type DiscordNotificationConfig,
   type EmailDeliveryLog,
   type ModeratorApplication,
@@ -22,6 +31,7 @@ import {
   mapAdminDoc,
   mapAdminInviteConfigDoc,
   mapAdminInviteDoc,
+  mapCustomAdminDoc,
   mapDiscordConfigDoc,
   mapRecruitmentConfigDoc,
   warmDiscordServerRelay,
@@ -134,7 +144,7 @@ function buildViewSeoMetadata(
     case 'smp':
       return {
         title: `SMP Hub, IP & Tools — ${channelName}`,
-        description: `Connect to ${channelName} SMP on Java, Bedrock, or PojavLauncher. Check live server status, browse commands, calculate Nether portal coordinates, and view weekly events.`,
+        description: `Connect to ${channelName} SMP on Java or Bedrock. Check live server status, browse commands, calculate Nether portal coordinates, and view weekly events.`,
         canonicalUrl,
         robots: 'index, follow',
       };
@@ -198,7 +208,7 @@ function buildViewSeoMetadata(
     default:
       return {
         title: `${channelName} SMP — Tamil Minecraft Survival Community`,
-        description: `Explore ${channelName} SMP Season 1 on Java, Bedrock, or PojavLauncher with realms, survival commands, portal calculators, leaderboard, team, and rules.`,
+        description: `Explore ${channelName} SMP Season 1 on Java or Bedrock with realms, survival commands, portal calculators, leaderboard, team, and rules.`,
         canonicalUrl,
         robots: 'index, follow',
       };
@@ -232,6 +242,7 @@ export function App() {
   const [emailLogs, setEmailLogs] = useState<EmailDeliveryLog[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityReportEntry[]>([]);
   const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [customAdmins, setCustomAdmins] = useState<CustomAdminAccount[]>([]);
   const [discordConfig, setDiscordConfig] = useState<DiscordNotificationConfig | null>(null);
   const [inviteConfig, setInviteConfig] = useState<AdminInviteConfig | null>(null);
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
@@ -246,6 +257,8 @@ export function App() {
     root.style.setProperty('--page-bg', custom.pageBgColor);
     root.style.setProperty('--surface-tint', custom.surfaceTintColor);
     root.style.setProperty('--ink-color', custom.inkColor);
+    root.style.setProperty('--header-bg', custom.headerBgColor || '#0B3B24');
+    root.style.setProperty('--footer-bg', custom.footerBgColor || '#0B2217');
     root.style.setProperty(
       '--font-poster',
       `"${custom.displayFont}", -apple-system, BlinkMacSystemFont, sans-serif`
@@ -383,7 +396,7 @@ export function App() {
   const userEmail = user?.email || '';
   useEffect(() => {
     if (!authReady || !uid || !isAdmin) return;
-    if (userEmail.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) return;
+    if (isBootstrappedAdminEmail(userEmail)) return;
 
     const unsub = onSnapshot(
       doc(db, 'admins', uid),
@@ -436,6 +449,14 @@ export function App() {
 
       unsubs.push(
         onSnapshot(
+          query(collection(db, 'custom_admins'), limit(100)),
+          (snap) => setCustomAdmins(snap.docs.map((d) => mapCustomAdminDoc(d.data()))),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'custom_admins')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
           doc(db, 'admin_integrations', 'invite_config'),
           (snap) =>
             setInviteConfig(snap.exists() ? mapAdminInviteConfigDoc(snap.data()) : null),
@@ -453,6 +474,7 @@ export function App() {
     } else {
       setActivityLogs([]);
       setAdmins([]);
+      setCustomAdmins([]);
       setInviteConfig(null);
       setAdminInvites([]);
     }
@@ -536,8 +558,16 @@ export function App() {
   const handleSignOut = async () => {
     setAuthError(null);
     adminViewedPublicRef.current = false;
-    await signOut(auth);
-    navigateTo('home');
+    try {
+      await safeSignOut();
+    } catch (err) {
+      setAuthError(formatGoogleAuthError(err));
+    } finally {
+      setUser(null);
+      setIsAdmin(false);
+      setAdminPermissions(null);
+      navigateTo('home');
+    }
   };
 
   return (
@@ -581,6 +611,7 @@ export function App() {
           emailLogs={emailLogs}
           activityLogs={activityLogs}
           admins={admins}
+          customAdmins={customAdmins}
           discordConfig={discordConfig}
           inviteConfig={inviteConfig}
           adminInvites={adminInvites}

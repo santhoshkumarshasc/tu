@@ -1,11 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
   Copy,
+  ExternalLink,
+  Github,
+  Globe,
+  Instagram,
   MessageSquare,
   Pickaxe,
   ShieldCheck,
+  Twitch,
   Users,
   Youtube,
 } from 'lucide-react';
@@ -14,6 +19,7 @@ import {
   type RecruitmentConfig,
   type TeamMember,
   type TeamRoleCategory,
+  type TeamSocialLink,
 } from '../../types';
 import type { PublicPage } from '../SiteLayout';
 
@@ -22,12 +28,48 @@ interface TeamPageProps {
   onNavigate: (page: PublicPage, programId?: string) => void;
 }
 
+function getSafeExternalUrl(raw: string): string | null {
+  try {
+    const parsed = new URL((raw || '').trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function renderSocialIcon(link: TeamSocialLink) {
+  const hint = `${link.label} ${link.url}`.toLowerCase();
+  if (hint.includes('youtube') || hint.includes('youtu.be')) {
+    return <Youtube className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+  }
+  if (hint.includes('instagram') || hint.includes('instagr.am')) {
+    return <Instagram className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+  }
+  if (hint.includes('discord')) {
+    return <MessageSquare className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+  }
+  if (hint.includes('twitch')) {
+    return <Twitch className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+  }
+  if (hint.includes('github')) {
+    return <Github className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+  }
+  return <Globe className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+}
+
 const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'right' }> = ({
   member,
   imageSide,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const [copiedIgn, setCopiedIgn] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [member.avatarUrl]);
 
   const initials = member.name
     .split(/\s+/)
@@ -48,9 +90,26 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
 
   const hasImage = !imgFailed && Boolean(member.avatarUrl);
   const isImageRight = imageSide === 'right';
+  const align = member.imageAlign || 'bottom';
+  const alignFlexClass =
+    align === 'center' ? 'items-center' : align === 'top' ? 'items-start' : 'items-end';
+  const alignObjectClass =
+    align === 'center' ? 'object-center' : align === 'top' ? 'object-top' : 'object-bottom';
+  const desktopContainerPosClass =
+    align === 'bottom'
+      ? 'bottom-0 h-[calc(100%+76px)] lg:h-[calc(100%+92px)]'
+      : align === 'top'
+        ? 'top-0 h-[calc(100%+40px)] pt-3'
+        : 'inset-y-0 my-auto h-[92%]';
+  const validSocialLinks = (member.socialLinks || [])
+    .map((link) => {
+      const safeUrl = getSafeExternalUrl(link.url);
+      return safeUrl ? { ...link, url: safeUrl } : null;
+    })
+    .filter((link): link is TeamSocialLink => Boolean(link));
 
   return (
-    <article className="relative rounded-3xl bg-[#0B3B24] text-white shadow-[0_14px_34px_rgba(5,46,22,0.16)] md:min-h-[260px] flex flex-col justify-center">
+    <article className="relative rounded-3xl site-header-bg text-white shadow-[0_14px_34px_rgba(5,46,22,0.16)] md:min-h-[260px] flex flex-col justify-center">
       {/* Decorative glow clipped strictly inside the rounded card */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
         <div
@@ -61,14 +120,14 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
       </div>
 
       {/* Mobile Character PNG (overflows strictly on top only) */}
-      <div className="relative md:hidden h-44 w-full team-popout-clip flex items-end justify-center pt-2">
+      <div className={`relative md:hidden h-44 w-full team-popout-clip flex ${alignFlexClass} justify-center pt-2`}>
         {hasImage ? (
           <img
             src={member.avatarUrl}
             alt={`${member.name} avatar`}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="h-[224px] w-auto max-w-[82%] object-contain object-bottom drop-shadow-[0_12px_20px_rgba(0,0,0,0.36)]"
+            className={`h-[224px] w-auto max-w-[82%] object-contain ${alignObjectClass} drop-shadow-[0_12px_20px_rgba(0,0,0,0.36)]`}
           />
         ) : (
           <div className="mb-3 flex h-28 w-28 items-center justify-center rounded-2xl bg-white/10 font-poster text-4xl font-extrabold text-white">
@@ -77,10 +136,10 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
         )}
       </div>
 
-      {/* Desktop Character PNG (anchored flush to bottom, clipped left/right/bottom, overflows TOP only) */}
+      {/* Desktop Character PNG (aligned cleanly to chosen side & vertical alignment) */}
       <div className="pointer-events-none hidden md:block absolute inset-0 team-popout-clip">
         <div
-          className={`absolute bottom-0 flex h-[calc(100%+76px)] lg:h-[calc(100%+92px)] w-[38%] max-w-[360px] items-end justify-center ${
+          className={`absolute flex w-[38%] max-w-[360px] ${desktopContainerPosClass} ${alignFlexClass} justify-center ${
             isImageRight ? 'right-6 lg:right-10' : 'left-6 lg:left-10'
           }`}
         >
@@ -90,7 +149,7 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
               alt={`${member.name} avatar`}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="max-h-full w-auto max-w-full object-contain object-bottom drop-shadow-[0_16px_26px_rgba(0,0,0,0.4)]"
+              className={`max-h-full w-auto max-w-full object-contain ${alignObjectClass} drop-shadow-[0_16px_26px_rgba(0,0,0,0.4)]`}
             />
           ) : (
             <div className="mb-10 flex h-36 w-36 items-center justify-center rounded-3xl bg-white/10 font-poster text-5xl font-extrabold text-white">
@@ -164,6 +223,20 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
               {member.youtubeHandle}
             </span>
           )}
+
+          {validSocialLinks.map((link) => (
+            <a
+              key={link.id}
+              href={link.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-xs font-bold text-white transition-colors"
+            >
+              {renderSocialIcon(link)}
+              <span>{link.label}</span>
+              <ExternalLink className="w-3 h-3 opacity-70" />
+            </a>
+          ))}
         </div>
       </div>
     </article>
@@ -186,7 +259,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-6 sm:space-y-8">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="bg-[#0B3B24] text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
+        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
           <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
             <Users className="w-4 h-4 shrink-0" />
             <span>{config.channelName} · Season 1 Staff &amp; Builders</span>
@@ -211,8 +284,8 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
                 onClick={() => setRoleFilter(cat)}
                 className={`cursor-pointer px-4 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors ${
                   active
-                    ? 'bg-[#0B3B24] text-white shadow-sm'
-                    : 'bg-white border border-[#0B3B24]/15 text-[#052E16] hover:bg-[#DCFCE7]'
+                    ? 'site-header-bg text-white shadow-sm'
+                    : 'bg-white border border-[#0B3B24]/15 site-ink-text hover:opacity-85'
                 }`}
               >
                 {cat}
@@ -234,33 +307,41 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
             <button
               type="button"
               onClick={() => setRoleFilter('All')}
-              className="cursor-pointer inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#0B3B24] text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+              className="cursor-pointer inline-flex items-center gap-2 px-6 py-2.5 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
             >
               Show All Members <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         ) : (
           <section className="pt-12 sm:pt-20 space-y-20 sm:space-y-24">
-            {filtered.map((member, index) => (
-              <TeamMemberBanner
-                key={member.id}
-                member={member}
-                imageSide={index % 2 === 0 ? 'right' : 'left'}
-              />
-            ))}
+            {filtered.map((member, index) => {
+              const resolvedSide =
+                member.imageSide === 'left' || member.imageSide === 'right'
+                  ? member.imageSide
+                  : index % 2 === 0
+                    ? 'right'
+                    : 'left';
+              return (
+                <TeamMemberBanner
+                  key={member.id}
+                  member={member}
+                  imageSide={resolvedSide}
+                />
+              );
+            })}
           </section>
         )}
 
         {/* Community CTA Banner */}
-        <section className="bg-[#DCFCE7] rounded-3xl p-6 sm:p-8 shadow-[0_10px_26px_rgba(5,46,22,0.08)] flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <section className="site-surface-bg rounded-3xl p-6 sm:p-8 shadow-[0_10px_26px_rgba(5,46,22,0.08)] flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-1.5 max-w-2xl">
-            <p className="text-xs font-extrabold uppercase tracking-[0.14em] text-green-800">
+            <p className="text-xs font-extrabold uppercase tracking-[0.14em] site-accent-text">
               Season 1 — Reborn
             </p>
-            <h2 className="font-poster text-3xl sm:text-4xl font-extrabold uppercase leading-none text-[#052E16]">
+            <h2 className="font-poster text-3xl sm:text-4xl font-extrabold uppercase leading-none site-ink-text">
               EXPLORE {config.channelName.toUpperCase()} SMP
             </h2>
-            <p className="text-sm text-[#052E16]/75 leading-relaxed">
+            <p className="text-sm site-ink-text opacity-75 leading-relaxed">
               Check Java &amp; Bedrock server addresses, survival commands, tools, and live Season 1
               leaderboard standings.
             </p>
@@ -269,14 +350,14 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
             <button
               type="button"
               onClick={() => onNavigate('smp')}
-              className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#0B3B24] text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+              className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
             >
               Open SMP Hub <ArrowRight className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => onNavigate('leaderboard')}
-              className="cursor-pointer inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white text-[#0B3B24] text-xs font-extrabold uppercase tracking-wider hover:bg-green-50 transition-colors"
+              className="cursor-pointer inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider hover:opacity-90 transition-opacity"
             >
               View Leaderboard
             </button>

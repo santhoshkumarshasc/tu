@@ -1,5 +1,17 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAnalytics, isSupported as isAnalyticsSupported, type Analytics } from 'firebase/analytics';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  initializeAuth,
+  inMemoryPersistence,
+  setPersistence,
+  signOut,
+  type Auth,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -7,9 +19,75 @@ const app = initializeApp(firebaseConfig);
 export const db = firebaseConfig.firestoreDatabaseId
   ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
   : getFirestore(app);
-export const auth = getAuth(app);
+
+function initResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Fallback if Auth was already initialized (e.g. module reload)
+    return getAuth(app);
+  }
+}
+
+export const auth = initResilientAuth();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export async function safeSignOut(): Promise<void> {
+  try {
+    await signOut(auth);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const isDbTimeout =
+      msg.includes('DB_TIMEOUT') || msg.includes('auth/internal-error') || msg.includes('indexeddb');
+    if (isDbTimeout) {
+      try {
+        await setPersistence(auth, inMemoryPersistence);
+        await signOut(auth);
+      } catch {
+        // Best-effort clear of cached Firebase Auth web storage entries
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          for (const store of [window.localStorage, window.sessionStorage]) {
+            const keysToRemove: string[] = [];
+            for (let i = 0; i < store.length; i++) {
+              const key = store.key(i);
+              if (key && key.startsWith('firebase:authUser:')) {
+                keysToRemove.push(key);
+              }
+            }
+            keysToRemove.forEach((key) => store.removeItem(key));
+          }
+        } catch {
+          // Ignore storage access restrictions
+        }
+      }
+      return;
+    }
+    throw err;
+  }
+}
+
+export let analytics: Analytics | null = null;
+if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
+  void isAnalyticsSupported()
+    .then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+      }
+    })
+    .catch(() => {
+      // Ignore analytics init errors in restricted/offline browsers
+    });
+}
 
 export enum OperationType {
   CREATE = 'create',

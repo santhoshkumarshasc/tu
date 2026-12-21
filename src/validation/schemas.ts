@@ -87,6 +87,13 @@ export function isSafeAssetOrHttpUrl(raw: string, allowEmpty = false): boolean {
   }
 }
 
+export function isSafeSiteImageSource(raw: string, allowEmpty = false): boolean {
+  const val = raw.trim();
+  if (!val) return allowEmpty;
+  if (DATA_IMAGE_URL_REGEX.test(val)) return val.length <= 220_000;
+  return isSafeAssetOrHttpUrl(val, allowEmpty);
+}
+
 export const DISCORD_BOT_TOKEN_MAX_LEN = 200;
 
 export function parseSnowflakeIds(raw: string): string[] {
@@ -238,17 +245,15 @@ export const applicationProgramSchema = z.object({
     .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid program accent color hex code.')
     .optional(),
   ctaLabel: z.string().trim().max(48).optional(),
-  minimumAge: z.number().int().min(13, 'Minimum age cannot be under 13.').max(25, 'Minimum age cannot exceed 25.').optional(),
+  minimumAge: z.number().int().min(0, 'Minimum age cannot be negative.').max(25, 'Minimum age cannot exceed 25.').optional(),
   applyInstructions: z.string().trim().max(500).optional(),
   successMessage: z.string().trim().max(500).optional(),
   sectionHeadings: sectionHeadingsSchema,
   requirements: z
     .array(z.string().trim().min(2).max(200))
-    .min(1, 'Each program needs at least 1 requirement.')
     .max(20),
   questions: z
     .array(questionItemSchema)
-    .min(1, 'Each program needs at least 1 question.')
     .max(20),
 });
 
@@ -295,8 +300,11 @@ export const smpWarpItemSchema = z.object({
   imageUrl: z
     .string()
     .trim()
-    .max(400)
-    .refine((v) => !v || isSafeAssetOrHttpUrl(v, true), 'Image URL must start with https:// or a local asset path.')
+    .max(220_000, 'Uploaded realm image is too large.')
+    .refine(
+      (v) => !v || isSafeSiteImageSource(v, true),
+      'Image must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or local asset path.'
+    )
     .optional(),
 });
 
@@ -312,7 +320,7 @@ export const smpEventItemSchema = z.object({
     .trim()
     .max(64)
     .refine((v) => !v || !Number.isNaN(Date.parse(v)), 'Event start date/time must be valid.'),
-  durationHours: z.number().finite().min(0.25).max(168),
+  durationHours: z.number().finite().min(0).max(168),
 });
 
 export const launchCountdownSchema = z.object({
@@ -336,6 +344,27 @@ export const leaderboardEntrySchema = z.object({
   badge: z.string().trim().max(40).optional(),
 });
 
+export const teamSocialLinkSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1, 'Social link label is required.').max(32),
+  url: z
+    .string()
+    .trim()
+    .min(8, 'Enter a valid social link URL (https://...).')
+    .max(300)
+    .refine(
+      (v) => {
+        try {
+          const parsed = new URL(v);
+          return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+        } catch {
+          return false;
+        }
+      },
+      'Social link URL must start with https:// or http://.'
+    ),
+});
+
 export const teamMemberSchema = z.object({
   id: z.string().trim().min(1).max(64),
   name: z.string().trim().min(2).max(80),
@@ -346,11 +375,31 @@ export const teamMemberSchema = z.object({
   avatarUrl: z
     .string()
     .trim()
-    .max(400)
-    .refine((v) => isSafeAssetOrHttpUrl(v, true), 'Avatar URL must start with https:// or /assets/.'),
+    .max(220_000, 'Uploaded avatar image is too large.')
+    .refine(
+      (v) => isSafeSiteImageSource(v, true),
+      'Avatar must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
+    ),
   discordHandle: z.string().trim().max(64).optional(),
   youtubeHandle: z.string().trim().max(64).optional(),
   specialty: z.string().trim().max(80).optional(),
+  socialLinks: z.array(teamSocialLinkSchema).max(10).optional(),
+  imageSide: z.enum(['auto', 'left', 'right']).optional(),
+  imageAlign: z.enum(['bottom', 'center', 'top']).optional(),
+});
+
+export const smpCommandItemSchema = z.object({
+  command: z.string().trim().min(1).max(80),
+  category: z.enum(['Claims', 'Economy', 'Teams', 'Warps', 'Safety']),
+  description: z.string().trim().min(2).max(260),
+  example: z.string().trim().max(100).optional(),
+});
+
+export const smpRuleItemSchema = z.object({
+  num: z.string().trim().min(1).max(10),
+  title: z.string().trim().min(2).max(100),
+  detail: z.string().trim().min(2).max(320),
+  penalty: z.string().trim().min(1).max(120),
 });
 
 export const siteCustomizationSchema = z.object({
@@ -360,6 +409,16 @@ export const siteCustomizationSchema = z.object({
   pageBgColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid page background color.'),
   surfaceTintColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid soft surface color.'),
   inkColor: z.string().regex(HEX_COLOR_REGEX, 'Invalid border/ink color.'),
+  headerBgColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid header background color.')
+    .optional(),
+  footerBgColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || HEX_COLOR_REGEX.test(v), 'Invalid footer background color.')
+    .optional(),
   displayFont: z.enum(['Barlow Condensed', 'Anton', 'Bebas Neue', 'Archivo Black']),
   showBackgroundGrid: z.boolean(),
   containerWidth: z.enum(['85', '90', '95', '100']),
@@ -368,26 +427,63 @@ export const siteCustomizationSchema = z.object({
   logoUrl: z
     .string()
     .trim()
-    .max(400)
-    .refine((v) => isSafeAssetOrHttpUrl(v, false), 'Logo URL must start with https:// or /assets/.'),
+    .max(220_000, 'Uploaded logo image is too large.')
+    .refine(
+      (v) => isSafeSiteImageSource(v, false),
+      'Logo must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
+    ),
   mascotUrl: z
     .string()
     .trim()
-    .max(400)
-    .refine((v) => isSafeAssetOrHttpUrl(v, true), 'Mascot URL must start with https:// or /assets/.'),
+    .max(220_000, 'Uploaded mascot image is too large.')
+    .refine(
+      (v) => isSafeSiteImageSource(v, true),
+      'Mascot must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
+    ),
   showMascot: z.boolean(),
   heroLayout: z.enum(['text_left', 'text_right', 'centered']),
 
   headerCtaLabel: z.string().trim().min(1).max(40),
   navHomeLabel: z.string().trim().min(1).max(32),
+  navSmpLabel: z.string().trim().max(32).optional(),
+  navLeaderboardLabel: z.string().trim().max(32).optional(),
+  navTeamLabel: z.string().trim().max(32).optional(),
   navAboutLabel: z.string().trim().min(1).max(32),
   navRequirementsLabel: z.string().trim().min(1).max(32),
   navTrackLabel: z.string().trim().min(1).max(32),
+  showSmpNav: z.boolean().optional(),
+  showLeaderboardNav: z.boolean().optional(),
+  showTeamNav: z.boolean().optional(),
+  showAboutNav: z.boolean().optional(),
+  showRulesNav: z.boolean().optional(),
+  showSignInButton: z.boolean().optional(),
+  showHeaderCta: z.boolean().optional(),
+
+  announcementEnabled: z.boolean().optional(),
+  announcementText: z.string().trim().max(200).optional(),
+  announcementLinkLabel: z.string().trim().max(40).optional(),
+  announcementLinkUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((v) => !v || isSafeAssetOrHttpUrl(v, true), 'Announcement link must start with https://.')
+    .optional(),
 
   heroEyebrow: z.string().trim().min(1).max(100),
   heroTitle: z.string().trim().min(2).max(120),
   heroPrimaryCta: z.string().trim().min(1).max(40),
   heroSecondaryCta: z.string().trim().min(1).max(40),
+  heroCalloutLeft: z.string().trim().max(80).optional(),
+  heroCalloutRight: z.string().trim().max(80).optional(),
+  heroDockTagline: z.string().trim().max(180).optional(),
+  showHeroDock: z.boolean().optional(),
+  showRealmsSection: z.boolean().optional(),
+  realmsSectionTitle: z.string().trim().max(80).optional(),
+  showShieldBanner: z.boolean().optional(),
+  shieldBannerTitle: z.string().trim().max(80).optional(),
+  shieldBannerPillars: z.array(z.string().trim().min(1).max(40)).max(6).optional(),
+  promoBannerTitle: z.string().trim().max(80).optional(),
+  promoBannerBody: z.string().trim().max(280).optional(),
   showDirectorySection: z.boolean(),
   showChatDemoSection: z.boolean(),
   chatDemoEyebrow: z.string().trim().min(1).max(80),
@@ -404,7 +500,6 @@ export const siteCustomizationSchema = z.object({
         reply: z.string().trim().min(1).max(240),
       })
     )
-    .min(1)
     .max(8),
 
   aboutEyebrow: z.string().trim().min(1).max(80),
@@ -420,7 +515,6 @@ export const siteCustomizationSchema = z.object({
         detail: z.string().trim().min(2).max(280),
       })
     )
-    .min(1)
     .max(12),
 
   requirementsEyebrow: z.string().trim().min(1).max(80),
@@ -435,7 +529,6 @@ export const siteCustomizationSchema = z.object({
         detail: z.string().trim().min(2).max(280),
       })
     )
-    .min(1)
     .max(10),
 
   applyTitle: z.string().trim().min(2).max(120),
@@ -456,10 +549,20 @@ export const siteCustomizationSchema = z.object({
     .max(300)
     .refine((v) => isSafeAssetOrHttpUrl(v, true), 'Discord/community link must start with https://.'),
   showLegalLinks: z.boolean(),
+  showFooterServerInfo: z.boolean().optional(),
+  showFooterExploreLinks: z.boolean().optional(),
+  footerContactEmail: z
+    .string()
+    .trim()
+    .max(160)
+    .refine((v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Enter a valid contact email.')
+    .optional(),
   allowApplicantDm: z.boolean().optional().default(true),
   smpConfig: smpServerConfigSchema.optional(),
   smpWarps: z.array(smpWarpItemSchema).max(20).optional(),
   smpEvents: z.array(smpEventItemSchema).max(20).optional(),
+  smpCommands: z.array(smpCommandItemSchema).max(40).optional(),
+  smpRules: z.array(smpRuleItemSchema).max(20).optional(),
   launchCountdown: launchCountdownSchema.optional(),
   leaderboardSeasonLabel: z.string().trim().max(80).optional(),
   leaderboardEntries: z.array(leaderboardEntrySchema).max(50).optional(),
@@ -473,16 +576,13 @@ export const recruitmentConfigSchema = z.object({
   availabilityBanner: z.string().trim().max(220),
   requirements: z
     .array(z.string().trim().min(2, 'Requirement text cannot be empty.').max(200))
-    .min(1, 'Include at least 1 moderator requirement.')
     .max(20),
   questions: z
     .array(questionItemSchema)
-    .min(1, 'Include at least 1 application question.')
     .max(20),
   siteCustomization: siteCustomizationSchema,
   programs: z
     .array(applicationProgramSchema)
-    .min(1, 'Include at least 1 application program.')
     .max(15)
     .refine(
       (progs) => new Set(progs.map((p) => p.id.toLowerCase())).size === progs.length,
@@ -613,6 +713,20 @@ export const updateAdminMemberPermissionsSchema = z.object({
     .max(128)
     .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid Firebase UID.'),
   roleLabel: z.string().trim().min(2, 'Role label must be at least 2 characters.').max(60),
+  permissions: adminPermissionsSchema,
+});
+
+export const customAdminAccountSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email('Enter a valid Google account email address.')
+    .max(200),
+  displayName: z.string().trim().max(80).default(''),
+  roleLabel: z.string().trim().min(2, 'Role label must be at least 2 characters.').max(60),
+  status: z.enum(['active', 'disabled']).default('active'),
+  notes: z.string().trim().max(300).default(''),
   permissions: adminPermissionsSchema,
 });
 

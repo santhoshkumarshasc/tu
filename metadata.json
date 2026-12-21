@@ -1,6 +1,6 @@
 {
   "name": "Tamil Ulagam SMP",
-  "description": "Tamil Ulagam Minecraft SMP community hub with Java/Bedrock/Pojav join details, live server status, claims & commands guide, world warps, Nether calculator, whitelist applications, and admin console.",
+  "description": "Tamil Ulagam Minecraft SMP community hub with Java/Bedrock join details, live server status, claims & commands guide, world warps, Nether calculator, whitelist applications, and admin console.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

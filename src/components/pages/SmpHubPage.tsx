@@ -44,7 +44,7 @@ interface LiveStatusResponse {
 }
 
 type CommandCategory = 'All' | SmpCommandItem['category'];
-type JoinTab = 'java' | 'bedrock' | 'pojav';
+type JoinTab = 'java' | 'bedrock';
 
 const COMMAND_CATEGORIES: CommandCategory[] = [
   'All',
@@ -159,10 +159,17 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
 
   const resolvedWarps = config.siteCustomization.smpWarps || [];
   const resolvedEvents = config.siteCustomization.smpEvents || [];
+  const resolvedCommands = useMemo(
+    () =>
+      Array.isArray(config.siteCustomization.smpCommands)
+        ? config.siteCustomization.smpCommands
+        : DEFAULT_SMP_COMMANDS,
+    [config.siteCustomization.smpCommands]
+  );
 
   const filteredCommands = useMemo(() => {
     const q = cmdSearch.trim().toLowerCase();
-    return DEFAULT_SMP_COMMANDS.filter((item) => {
+    return resolvedCommands.filter((item) => {
       if (cmdCategory !== 'All' && item.category !== cmdCategory) return false;
       if (!q) return true;
       return (
@@ -171,7 +178,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         item.category.toLowerCase().includes(q)
       );
     });
-  }, [cmdCategory, cmdSearch]);
+  }, [cmdCategory, cmdSearch, resolvedCommands]);
 
   const convertedPortal = useMemo(() => {
     const x = Number(coordX);
@@ -209,7 +216,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-8 sm:space-y-10">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="bg-[#0B3B24] text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
+        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
           <div className="max-w-3xl">
             <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
               {smp.seasonName} · {smp.version} · {smp.difficulty} Survival
@@ -218,7 +225,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               {config.channelName} SMP HUB
             </h1>
             <p className="mt-3 max-w-2xl text-sm sm:text-base leading-relaxed text-emerald-50/85">
-              Connect from Java, Bedrock (MCPE), or PojavLauncher, explore server realms, search
+              Connect from Java or Bedrock (MCPE), explore server realms, search
               survival commands, calculate Nether portal links, and track weekly community events.
             </p>
 
@@ -259,14 +266,14 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         <section className="rounded-3xl border border-[#0B3B24]/10 bg-white p-5 sm:p-8 shadow-[0_12px_30px_rgba(5,46,22,0.08)]">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* Java Join */}
-            <div className="rounded-2xl bg-[#F0FDF4] p-5 lg:col-span-4">
+            <div className="rounded-2xl site-page-bg p-5 lg:col-span-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold uppercase tracking-[0.1em] site-accent-text">
-                  Java Edition (PC / Pojav)
+                  Java Edition (PC)
                 </span>
                 <Server className="h-4 w-4 site-accent-text" />
               </div>
-              <div className="mt-2 font-mono text-lg font-bold text-zinc-900 tabular-nums break-all">
+              <div className="mt-2 font-mono text-lg font-bold site-ink-text tabular-nums break-all">
                 {smp.javaIp}
               </div>
               <div className="mt-1 text-xs text-zinc-600 tabular-nums">
@@ -275,7 +282,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopy('java', `${smp.javaIp}`)}
-                className="cursor-pointer rounded-full mt-4 inline-flex items-center gap-2 bg-[#0B3B24] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+                className="cursor-pointer rounded-full mt-4 inline-flex items-center gap-2 site-header-bg px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
               >
                 {copiedKey === 'java' ? (
                   <>
@@ -292,7 +299,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             </div>
 
             {/* Bedrock Join */}
-            <div className="rounded-2xl bg-[#F0FDF4] p-5 lg:col-span-4">
+            <div className="rounded-2xl site-page-bg p-5 lg:col-span-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold uppercase tracking-[0.1em] text-green-700">
                   Bedrock / MCPE (Mobile)
@@ -378,7 +385,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   type="button"
                   disabled={statusLoading}
                   onClick={() => handleCheckStatus('java')}
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 bg-[#0B3B24] px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] disabled:opacity-60 transition-colors"
+                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 site-header-bg px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 disabled:opacity-60 transition-opacity"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${statusLoading && statusEdition === 'java' ? 'animate-spin' : ''}`} />
                   <span>Check Java</span>
@@ -387,7 +394,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   type="button"
                   disabled={statusLoading}
                   onClick={() => handleCheckStatus('bedrock')}
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border border-[#0B3B24]/15 bg-[#F0FDF4] px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-[#052E16] hover:bg-[#DCFCE7] disabled:opacity-60 transition-colors"
+                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border border-[#0B3B24]/15 site-page-bg px-4 py-2 text-xs font-extrabold uppercase tracking-wider site-ink-text hover:opacity-85 disabled:opacity-60 transition-opacity"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${statusLoading && statusEdition === 'bedrock' ? 'animate-spin' : ''}`} />
                   <span>Check Bedrock</span>
@@ -441,7 +448,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   key={warp.id}
                   className="rounded-2xl border border-[#0B3B24]/10 group flex flex-col overflow-hidden bg-white p-3 shadow-[0_12px_30px_rgba(5,46,22,0.08)] hover:-translate-y-0.5 transition-transform"
                 >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#DCFCE7] flex items-center justify-center">
+                  <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl site-surface-bg flex items-center justify-center">
                     {warp.imageUrl ? (
                       <img
                         src={warp.imageUrl}
@@ -521,8 +528,8 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 onClick={() => setPortalDirection('ow_to_nether')}
                 className={`cursor-pointer rounded-full px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition ${
                   portalDirection === 'ow_to_nether'
-                    ? 'bg-[#0B3B24] text-white'
-                    : 'bg-[#F0FDF4] text-[#052E16] hover:bg-[#DCFCE7]'
+                    ? 'site-header-bg text-white'
+                    : 'site-page-bg site-ink-text hover:opacity-85'
                 }`}
               >
                 Overworld → Nether
@@ -532,8 +539,8 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 onClick={() => setPortalDirection('nether_to_ow')}
                 className={`cursor-pointer rounded-full px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition ${
                   portalDirection === 'nether_to_ow'
-                    ? 'bg-[#0B3B24] text-white'
-                    : 'bg-[#F0FDF4] text-[#052E16] hover:bg-[#DCFCE7]'
+                    ? 'site-header-bg text-white'
+                    : 'site-page-bg site-ink-text hover:opacity-85'
                 }`}
               >
                 Nether → Overworld
@@ -570,12 +577,12 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               </label>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#DCFCE7] p-4">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl site-surface-bg p-4">
               <div>
                 <div className="text-xs font-extrabold uppercase tracking-wide text-green-800">
                   {convertedPortal ? convertedPortal.label : 'Enter valid numbers'}
                 </div>
-                <div className="mt-1 font-mono text-xl font-bold text-[#052E16] tabular-nums">
+                <div className="mt-1 font-mono text-xl font-bold site-ink-text tabular-nums">
                   {convertedPortal
                     ? `X: ${convertedPortal.x}  Y: ${convertedPortal.y}  Z: ${convertedPortal.z}`
                     : '—'}
@@ -590,7 +597,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                       `${convertedPortal.x} ${convertedPortal.y} ${convertedPortal.z}`
                     )
                   }
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 bg-[#0B3B24] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 site-header-bg px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
                 >
                   {copiedKey === 'portal-coords' ? (
                     <>
@@ -645,7 +652,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               </div>
             </div>
 
-            <div className="mt-6 grid grid-cols-2 gap-3 rounded-2xl bg-[#DCFCE7] p-4">
+            <div className="mt-6 grid grid-cols-2 gap-3 rounded-2xl site-surface-bg p-4">
               <div>
                 <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#052E16]/70">
                   Total Claim Area
@@ -700,8 +707,8 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 onClick={() => setCmdCategory(category)}
                 className={`cursor-pointer rounded-full px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition ${
                   cmdCategory === category
-                    ? 'bg-[#0B3B24] text-white'
-                    : 'bg-white border border-[#0B3B24]/15 text-[#052E16] hover:bg-[#DCFCE7]'
+                    ? 'site-header-bg text-white'
+                    : 'bg-white border border-[#0B3B24]/15 site-ink-text hover:opacity-85'
                 }`}
               >
                 {category}
@@ -831,7 +838,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                       <button
                         type="button"
                         onClick={() => downloadEventIcs(event, smp.javaIp)}
-                        className="cursor-pointer rounded-full mt-5 inline-flex items-center justify-center gap-2 bg-[#0B3B24] px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+                        className="cursor-pointer rounded-full mt-5 inline-flex items-center justify-center gap-2 site-header-bg px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
                       >
                         <CalendarPlus className="h-4 w-4" />
                         <span>Add to Calendar (.ics)</span>
@@ -845,7 +852,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         </section>
 
         {/* How to Join Guide */}
-        <section className="rounded-3xl bg-[#14532D] p-6 text-white shadow-[0_18px_40px_rgba(5,46,22,0.18)] sm:p-9">
+        <section className="rounded-3xl site-banner-bg p-6 text-white shadow-[0_18px_40px_rgba(5,46,22,0.18)] sm:p-9">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-green-300">
@@ -860,7 +867,6 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               {[
                 { id: 'java' as JoinTab, label: 'Java Edition' },
                 { id: 'bedrock' as JoinTab, label: 'Bedrock / MCPE' },
-                { id: 'pojav' as JoinTab, label: 'PojavLauncher' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -937,41 +943,6 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">Play Crossplay</h3>
                   <p className="mt-1.5 text-sm text-emerald-50/85">
                     You enter the exact same world, economy, and clan system as PC Java players.
-                  </p>
-                </div>
-              </>
-            )}
-
-            {joinTab === 'pojav' && (
-              <>
-                <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 01</div>
-                  <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">
-                    Set Performance Profile
-                  </h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
-                    Select Java {smp.version} with Fabric/Sodium installed and allocate 2–3 GB RAM
-                    for steady mobile FPS.
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 02</div>
-                  <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">
-                    Enter Java Address
-                  </h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
-                    Connect using <span className="font-mono text-white font-bold">{smp.javaIp}</span>{' '}
-                    on default port{' '}
-                    <span className="font-mono text-white font-bold tabular-nums">{smp.javaPort}</span>.
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 03</div>
-                  <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">
-                    Keep Chunks Moderate
-                  </h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
-                    6–8 chunks keeps spawn and community farms smooth on Android devices.
                   </p>
                 </div>
               </>

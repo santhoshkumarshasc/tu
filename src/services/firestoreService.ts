@@ -25,7 +25,7 @@ import {
 import {
   ADMIN_PERMISSION_META,
   ALL_ADMIN_PERMISSIONS,
-  BOOTSTRAPPED_ADMIN_EMAIL,
+  isBootstrappedAdminEmail,
   DEFAULT_ADMIN_INVITE_CONFIG,
   DEFAULT_DISCORD_CONFIG,
   DEFAULT_LAUNCH_COUNTDOWN,
@@ -33,7 +33,9 @@ import {
   DEFAULT_RECRUITMENT_CONFIG,
   DEFAULT_REVIEWER_PERMISSIONS,
   DEFAULT_SITE_CUSTOMIZATION,
+  DEFAULT_SMP_COMMANDS,
   DEFAULT_SMP_CONFIG,
+  DEFAULT_SMP_RULES,
   resolveAdminPermissions,
   statusToTemplateKey,
   type ActivityReportEntry,
@@ -42,6 +44,7 @@ import {
   type AdminInviteStatus,
   type AdminPermissions,
   type AdminRecord,
+  type CustomAdminAccount,
   type ApplicationDirectMessage,
   type ApplicationProgram,
   type ApplicationQuestion,
@@ -62,6 +65,7 @@ import {
   adminReviewUpdateSchema,
   applicationSubmissionSchema,
   createAdminInviteSchema,
+  customAdminAccountSchema,
   directMessageSchema,
   discordConfigSchema,
   getFirstZodError,
@@ -118,25 +122,47 @@ export async function getAdminSessionInfo(user: User | null): Promise<{
   if (!user || !user.emailVerified) {
     return { isAdmin: false, permissions: null };
   }
-  if ((user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+  if (isBootstrappedAdminEmail(user.email)) {
     return { isAdmin: true, permissions: { ...ALL_ADMIN_PERMISSIONS } };
   }
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
-    if (!snap.exists()) {
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        isAdmin: true,
+        permissions: resolveAdminPermissions(
+          data.permissions as Partial<AdminPermissions> | undefined,
+          true
+        ),
+      };
+    }
+  } catch {
+    // Fall through to check custom email-based admin accounts
+  }
+
+  const normalizedEmail = (user.email || '').trim().toLowerCase();
+  if (normalizedEmail) {
+    try {
+      const customSnap = await getDoc(doc(db, 'custom_admins', normalizedEmail));
+      if (customSnap.exists()) {
+        const data = customSnap.data();
+        if (data.status === 'active') {
+          return {
+            isAdmin: true,
+            permissions: resolveAdminPermissions(
+              data.permissions as Partial<AdminPermissions> | undefined,
+              true
+            ),
+          };
+        }
+      }
+    } catch {
       return { isAdmin: false, permissions: null };
     }
-    const data = snap.data();
-    return {
-      isAdmin: true,
-      permissions: resolveAdminPermissions(
-        data.permissions as Partial<AdminPermissions> | undefined,
-        true
-      ),
-    };
-  } catch {
-    return { isAdmin: false, permissions: null };
   }
+
+  return { isAdmin: false, permissions: null };
 }
 
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
@@ -1184,6 +1210,132 @@ export async function removeDelegatedAdmin(userId: string, email: string): Promi
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `admins/${userId}`);
+  }
+}
+
+export function mapCustomAdminDoc(data: Record<string, unknown>): CustomAdminAccount {
+  return {
+    email: String(data.email || '').toLowerCase(),
+    displayName: String(data.displayName || ''),
+    roleLabel: String(data.roleLabel || 'Custom Admin'),
+    status: data.status === 'disabled' ? 'disabled' : 'active',
+    notes: String(data.notes || ''),
+    permissions: resolveAdminPermissions(
+      data.permissions as Partial<AdminPermissions> | undefined,
+      true
+    ),
+    createdBy: String(data.createdBy || ''),
+    createdByEmail: String(data.createdByEmail || ''),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export async function createCustomAdminAccount(params: {
+  email: string;
+  displayName?: string;
+  roleLabel: string;
+  status?: 'active' | 'disabled';
+  notes?: string;
+  permissions: AdminPermissions;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Admin authentication required.');
+  const parsed = customAdminAccountSchema.safeParse(params);
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const emailId = parsed.data.email;
+  const path = `custom_admins/${emailId}`;
+  try {
+    const ref = doc(db, 'custom_admins', emailId);
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      throw new Error(`A custom admin account for ${emailId} already exists.`);
+    }
+    await setDoc(ref, {
+      email: emailId,
+      displayName: parsed.data.displayName,
+      roleLabel: parsed.data.roleLabel,
+      status: parsed.data.status,
+      notes: parsed.data.notes,
+      permissions: parsed.data.permissions,
+      createdBy: caller.uid,
+      createdByEmail: (caller.email || '').toLowerCase(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const grantedList = ADMIN_PERMISSION_META.filter((m) => parsed.data.permissions[m.key]).map(
+      (m) => m.label
+    );
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Custom Admin Account Created',
+      targetId: emailId,
+      summary: `Created ${parsed.data.status} custom admin account for ${emailId} (${parsed.data.roleLabel}) with ${grantedList.length}/7 permissions.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCustomAdminAccount(params: {
+  email: string;
+  displayName: string;
+  roleLabel: string;
+  status: 'active' | 'disabled';
+  notes: string;
+  permissions: AdminPermissions;
+}): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Admin authentication required.');
+  const parsed = customAdminAccountSchema.safeParse(params);
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const emailId = parsed.data.email;
+  const path = `custom_admins/${emailId}`;
+  try {
+    await updateDoc(doc(db, 'custom_admins', emailId), {
+      email: emailId,
+      displayName: parsed.data.displayName,
+      roleLabel: parsed.data.roleLabel,
+      status: parsed.data.status,
+      notes: parsed.data.notes,
+      permissions: parsed.data.permissions,
+      updatedAt: serverTimestamp(),
+    });
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Custom Admin Account Updated',
+      targetId: emailId,
+      summary: `Updated ${emailId} (${parsed.data.roleLabel}) · Status: ${parsed.data.status}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCustomAdminAccount(email: string): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Admin authentication required.');
+  const emailId = email.trim().toLowerCase();
+  if ((caller.email || '').toLowerCase() === emailId) {
+    throw new Error('You cannot delete your own active admin account.');
+  }
+  const path = `custom_admins/${emailId}`;
+  try {
+    await deleteDoc(doc(db, 'custom_admins', emailId));
+    await writeActivityLog({
+      category: 'admin',
+      action: 'Custom Admin Account Deleted',
+      targetId: emailId,
+      summary: `Deleted custom admin account for ${emailId}.`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -2273,19 +2425,16 @@ function mergeSiteCustomization(raw: unknown): SiteCustomization {
   return {
     ...DEFAULT_SITE_CUSTOMIZATION,
     ...(obj as Partial<SiteCustomization>),
-    showBackgroundGrid: false,
-    chatScenarios:
-      Array.isArray(obj.chatScenarios) && obj.chatScenarios.length > 0
-        ? (obj.chatScenarios as SiteCustomization['chatScenarios'])
-        : DEFAULT_SITE_CUSTOMIZATION.chatScenarios,
-    aboutResponsibilities:
-      Array.isArray(obj.aboutResponsibilities) && obj.aboutResponsibilities.length > 0
-        ? (obj.aboutResponsibilities as SiteCustomization['aboutResponsibilities'])
-        : DEFAULT_SITE_CUSTOMIZATION.aboutResponsibilities,
-    processSteps:
-      Array.isArray(obj.processSteps) && obj.processSteps.length > 0
-        ? (obj.processSteps as SiteCustomization['processSteps'])
-        : DEFAULT_SITE_CUSTOMIZATION.processSteps,
+    showBackgroundGrid: Boolean(obj.showBackgroundGrid),
+    chatScenarios: Array.isArray(obj.chatScenarios)
+      ? (obj.chatScenarios as SiteCustomization['chatScenarios'])
+      : DEFAULT_SITE_CUSTOMIZATION.chatScenarios,
+    aboutResponsibilities: Array.isArray(obj.aboutResponsibilities)
+      ? (obj.aboutResponsibilities as SiteCustomization['aboutResponsibilities'])
+      : DEFAULT_SITE_CUSTOMIZATION.aboutResponsibilities,
+    processSteps: Array.isArray(obj.processSteps)
+      ? (obj.processSteps as SiteCustomization['processSteps'])
+      : DEFAULT_SITE_CUSTOMIZATION.processSteps,
     smpConfig: {
       ...DEFAULT_SMP_CONFIG,
       ...(obj.smpConfig && typeof obj.smpConfig === 'object'
@@ -2298,6 +2447,15 @@ function mergeSiteCustomization(raw: unknown): SiteCustomization {
     smpEvents: Array.isArray(obj.smpEvents)
       ? (obj.smpEvents as SiteCustomization['smpEvents'])
       : [],
+    smpCommands: Array.isArray(obj.smpCommands)
+      ? (obj.smpCommands as SiteCustomization['smpCommands'])
+      : DEFAULT_SMP_COMMANDS,
+    smpRules: Array.isArray(obj.smpRules)
+      ? (obj.smpRules as SiteCustomization['smpRules'])
+      : DEFAULT_SMP_RULES,
+    shieldBannerPillars: Array.isArray(obj.shieldBannerPillars)
+      ? (obj.shieldBannerPillars as string[])
+      : DEFAULT_SITE_CUSTOMIZATION.shieldBannerPillars,
     launchCountdown: {
       ...DEFAULT_LAUNCH_COUNTDOWN,
       ...(obj.launchCountdown && typeof obj.launchCountdown === 'object'
@@ -2348,47 +2506,42 @@ export function mapRecruitmentConfigDoc(data: Record<string, unknown>): Recruitm
     ? (data.questions as ApplicationQuestion[]).map(mapQuestion)
     : DEFAULT_RECRUITMENT_CONFIG.questions;
 
-  const programs: ApplicationProgram[] =
-    Array.isArray(data.programs) && data.programs.length > 0
-      ? (data.programs as ApplicationProgram[]).map((p, idx) => ({
-          id: String(p.id || `program-${idx + 1}`),
-          title: String(p.title || 'Moderator Application'),
-          badge: String(p.badge || ''),
-          description: String(p.description || ''),
-          availability: (p.availability as ApplicationProgram['availability']) || 'open',
-          accentColor: p.accentColor ? String(p.accentColor) : '',
-          ctaLabel: p.ctaLabel ? String(p.ctaLabel) : '',
-          minimumAge:
-            typeof p.minimumAge === 'number' && p.minimumAge >= 13 && p.minimumAge <= 25
-              ? p.minimumAge
-              : 13,
-          applyInstructions: p.applyInstructions ? String(p.applyInstructions) : '',
-          successMessage: p.successMessage ? String(p.successMessage) : '',
-          sectionHeadings: p.sectionHeadings
-            ? {
-                personalTitle: String(p.sectionHeadings.personalTitle || ''),
-                youtubeTitle: String(p.sectionHeadings.youtubeTitle || ''),
-                experienceTitle: String(p.sectionHeadings.experienceTitle || ''),
-                questionsTitle: String(p.sectionHeadings.questionsTitle || ''),
-              }
-            : undefined,
-          requirements:
-            Array.isArray(p.requirements) && p.requirements.length > 0
-              ? p.requirements.map(String)
-              : requirements,
-          questions:
-            Array.isArray(p.questions) && p.questions.length > 0
-              ? (p.questions as ApplicationQuestion[]).map(mapQuestion)
-              : questions,
-        }))
-      : [
-          {
-            ...DEFAULT_PROGRAMS[0],
-            availability: (data.availability as RecruitmentConfig['availability']) || 'open',
-            requirements,
-            questions,
-          },
-        ];
+  const programs: ApplicationProgram[] = Array.isArray(data.programs)
+    ? (data.programs as ApplicationProgram[]).map((p, idx) => ({
+        id: String(p.id || `program-${idx + 1}`),
+        title: String(p.title || 'Moderator Application'),
+        badge: String(p.badge || ''),
+        description: String(p.description || ''),
+        availability: (p.availability as ApplicationProgram['availability']) || 'open',
+        accentColor: p.accentColor ? String(p.accentColor) : '',
+        ctaLabel: p.ctaLabel ? String(p.ctaLabel) : '',
+        minimumAge:
+          typeof p.minimumAge === 'number' && p.minimumAge >= 0 && p.minimumAge <= 25
+            ? p.minimumAge
+            : 13,
+        applyInstructions: p.applyInstructions ? String(p.applyInstructions) : '',
+        successMessage: p.successMessage ? String(p.successMessage) : '',
+        sectionHeadings: p.sectionHeadings
+          ? {
+              personalTitle: String(p.sectionHeadings.personalTitle || ''),
+              youtubeTitle: String(p.sectionHeadings.youtubeTitle || ''),
+              experienceTitle: String(p.sectionHeadings.experienceTitle || ''),
+              questionsTitle: String(p.sectionHeadings.questionsTitle || ''),
+            }
+          : undefined,
+        requirements: Array.isArray(p.requirements) ? p.requirements.map(String) : requirements,
+        questions: Array.isArray(p.questions)
+          ? (p.questions as ApplicationQuestion[]).map(mapQuestion)
+          : questions,
+      }))
+    : [
+        {
+          ...DEFAULT_PROGRAMS[0],
+          availability: (data.availability as RecruitmentConfig['availability']) || 'open',
+          requirements,
+          questions,
+        },
+      ];
 
   return {
     id: String(data.id || 'global'),

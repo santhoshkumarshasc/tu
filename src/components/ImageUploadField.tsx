@@ -24,6 +24,7 @@ interface ImageUploadFieldProps {
   compressOptions?: ImageCompressOptions;
   previewShape?: 'square' | 'circle' | 'banner';
   compact?: boolean;
+  localHintText?: string;
 }
 
 export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
@@ -35,6 +36,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   compressOptions,
   previewShape = 'square',
   compact = false,
+  localHintText = 'Embedded directly for HTML Mail & uploaded as native file attachment on Discord',
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [processing, setProcessing] = useState(false);
@@ -46,6 +48,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
     approxBytes: number;
   } | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
 
   const isLocalDataUrl = isDataImageUrl(value);
 
@@ -85,6 +88,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   const handleClear = () => {
     setErrorText(null);
     setFileMeta(null);
+    setPreviewFailed(false);
     onChange('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -158,6 +162,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
             onChange={(e) => {
               setErrorText(null);
               setFileMeta(null);
+              setPreviewFailed(false);
               onChange(e.target.value);
             }}
             placeholder={placeholder}
@@ -198,19 +203,33 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
         {value.trim() ? (
           <div className="flex items-center justify-between gap-3 pt-1">
             <div className="flex items-center gap-2.5 min-w-0">
-              {previewShape === 'banner' ? (
+              {previewFailed ? (
+                <div
+                  className={`${
+                    previewShape === 'banner'
+                      ? 'h-12 w-24 rounded'
+                      : `w-10 h-10 ${previewShape === 'circle' ? 'rounded-full' : 'rounded-lg'}`
+                  } border-2 site-ink-border bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0`}
+                >
+                  <ImageIcon className="w-4 h-4 text-zinc-400" />
+                </div>
+              ) : previewShape === 'banner' ? (
                 <img
                   src={value}
                   alt={label}
+                  referrerPolicy="no-referrer"
+                  onError={() => setPreviewFailed(true)}
                   className="h-12 w-24 rounded border-2 site-ink-border object-cover bg-zinc-900 shrink-0"
                 />
               ) : (
                 <img
                   src={value}
                   alt={label}
+                  referrerPolicy="no-referrer"
+                  onError={() => setPreviewFailed(true)}
                   className={`w-10 h-10 ${
                     previewShape === 'circle' ? 'rounded-full' : 'rounded-lg'
-                  } border-2 site-ink-border object-cover bg-zinc-900 shrink-0`}
+                  } border-2 site-ink-border object-contain bg-zinc-900 shrink-0`}
                 />
               )}
               <div className="min-w-0 text-[11px]">
@@ -225,8 +244,10 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
                 </p>
                 <p className="text-zinc-500 dark:text-zinc-400 text-[10px]">
                   {isLocalDataUrl
-                    ? 'Embedded directly for HTML Mail & uploaded as native file attachment on Discord'
-                    : 'Loaded from image URL'}
+                    ? localHintText
+                    : previewFailed
+                      ? 'Preview could not load this URL — check the link or upload a local file'
+                      : 'Loaded from image URL'}
                 </p>
               </div>
             </div>
