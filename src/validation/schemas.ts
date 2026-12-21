@@ -425,7 +425,7 @@ export const siteCustomizationSchema = z.object({
   cardRadius: z.enum(['poster', 'sharp', 'soft']),
   festivalDecorationsEnabled: z.boolean().optional(),
   festivalTheme: z
-    .enum(['none', 'pongal', 'diwali', 'winter', 'new_year', 'spring', 'summer'])
+    .enum(['none', 'pongal', 'diwali', 'winter', 'new_year', 'spring', 'summer', 'monsoon'])
     .optional(),
   festivalBannerText: z.string().trim().max(160).optional(),
   festivalConfig: z
@@ -442,7 +442,7 @@ export const siteCustomizationSchema = z.object({
         .trim()
         .max(64)
         .refine((v) => !v || !Number.isNaN(Date.parse(v)), 'Season end date/time must be valid.'),
-      theme: z.enum(['none', 'pongal', 'diwali', 'winter', 'new_year', 'spring', 'summer']),
+      theme: z.enum(['none', 'pongal', 'diwali', 'winter', 'new_year', 'spring', 'summer', 'monsoon']),
       seasonBadge: z.string().trim().max(80),
       showHeroSeasonalBadge: z.boolean(),
       showBanner: z.boolean(),
@@ -491,6 +491,14 @@ export const siteCustomizationSchema = z.object({
         'none',
       ]),
       cornerShowOnMobile: z.boolean(),
+      weatherMode: z
+        .enum(['auto', 'clear', 'snow', 'rain', 'thunderstorm', 'sunbeams', 'mist', 'fireflies'])
+        .optional(),
+      weatherIntensity: z.enum(['light', 'moderate', 'heavy']).optional(),
+      weatherWind: z.enum(['calm', 'breeze', 'gale']).optional(),
+      weatherOpacity: z.number().int().min(20).max(100).optional(),
+      showWeatherClouds: z.boolean().optional(),
+      showLightningFlashes: z.boolean().optional(),
     })
     .optional(),
   disableDevTools: z.boolean().optional(),

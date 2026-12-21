@@ -27,7 +27,21 @@ export type FestivalThemeMode =
   | 'winter'
   | 'new_year'
   | 'spring'
-  | 'summer';
+  | 'summer'
+  | 'monsoon';
+
+export type WeatherAnimationMode =
+  | 'auto'
+  | 'clear'
+  | 'snow'
+  | 'rain'
+  | 'thunderstorm'
+  | 'sunbeams'
+  | 'mist'
+  | 'fireflies';
+
+export type WeatherIntensity = 'light' | 'moderate' | 'heavy';
+export type WeatherWindStrength = 'calm' | 'breeze' | 'gale';
 
 export type FestivalGarlandStyle =
   | 'auto'
@@ -86,6 +100,12 @@ export interface SeasonalFestivalConfig {
   cornerLeftStyle: FestivalCornerStyle;
   cornerRightStyle: FestivalCornerStyle;
   cornerShowOnMobile: boolean;
+  weatherMode?: WeatherAnimationMode;
+  weatherIntensity?: WeatherIntensity;
+  weatherWind?: WeatherWindStrength;
+  weatherOpacity?: number;
+  showWeatherClouds?: boolean;
+  showLightningFlashes?: boolean;
 }
 
 export interface SiteResponsibilityItem {
@@ -1359,9 +1379,9 @@ export const DEFAULT_FESTIVAL_CONFIG: SeasonalFestivalConfig = {
   showTopGarland: true,
   garlandStyle: 'auto',
   garlandOpacity: 95,
-  showFloatingParticles: true,
+  showFloatingParticles: false,
   particleStyle: 'auto',
-  particleCount: 16,
+  particleCount: 0,
   particleSpeed: 'normal',
   particleSize: 'medium',
   particleOpacity: 90,
@@ -1369,6 +1389,12 @@ export const DEFAULT_FESTIVAL_CONFIG: SeasonalFestivalConfig = {
   cornerLeftStyle: 'auto',
   cornerRightStyle: 'auto',
   cornerShowOnMobile: false,
+  weatherMode: 'clear',
+  weatherIntensity: 'moderate',
+  weatherWind: 'breeze',
+  weatherOpacity: 82,
+  showWeatherClouds: false,
+  showLightningFlashes: false,
 };
 
 export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
@@ -1595,6 +1621,20 @@ export const THEME_PRESETS: Array<{
     headerBgColor: '#0369A1',
     footerBgColor: '#082F49',
     festivalTheme: 'summer',
+    isFestival: true,
+  },
+  {
+    id: 'festival-monsoon',
+    label: 'Monsoon Rain',
+    primaryAccentColor: '#0EA5E9',
+    heroStartColor: '#38BDF8',
+    heroEndColor: '#0F172A',
+    pageBgColor: '#F0F9FF',
+    surfaceTintColor: '#E0F2FE',
+    inkColor: '#0C2D48',
+    headerBgColor: '#0F2942',
+    footerBgColor: '#071729',
+    festivalTheme: 'monsoon',
     isFestival: true,
   },
   {

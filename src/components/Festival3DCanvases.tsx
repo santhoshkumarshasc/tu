@@ -1,10 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import type { FestivalCornerStyle, FestivalGarlandStyle, FestivalParticleStyle } from '../types';
+import type { FestivalCornerStyle, FestivalGarlandStyle } from '../types';
 import {
   buildCornerModule3D,
   buildGarland3D,
-  buildParticle3DMesh,
   createStudioEnvironment,
   detectSoftwareWebGL,
   disposeObject3D,
@@ -13,124 +12,7 @@ import {
   type Garland3DInstance,
 } from '../utils/festival3dModels';
 
-interface ParticleRuntime {
-  mesh: THREE.Group;
-  xNorm: number; // -1..1
-  yFrac: number; // 0..1 top to bottom
-  speedFactor: number;
-  driftAmp: number;
-  driftFreq: number;
-  phase: number;
-  rotSpeedX: number;
-  rotSpeedY: number;
-  rotSpeedZ: number;
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-function createLoopScheduler(
-  renderer: THREE.WebGLRenderer,
-  isSoftwareGl: boolean,
-  onFrame: (elapsedSec: number, dt: number) => void
-): { start: () => void; renderOnce: () => void; stop: () => void } {
-  let rafId = 0;
-  let timerId = 0;
-  let disposed = false;
-  const startTime = performance.now();
-  let lastTime = startTime;
-
-  const afterDraw = (cb: () => void) => {
-    if (disposed) return;
-    const gl = renderer.getContext() as WebGL2RenderingContext;
-    const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
-    gl.flush();
-    const poll = () => {
-      if (disposed) {
-        if (sync) gl.deleteSync(sync);
-        return;
-      }
-      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.ALREADY_SIGNALED;
-      if (state === gl.UNSIGNALED) {
-        timerId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        timerId = window.setTimeout(cb, 80);
-      }
-    };
-    timerId = window.setTimeout(poll, 5);
-  };
-
-  const stepAndRender = () => {
-    const now = performance.now();
-    const dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000));
-    lastTime = now;
-    onFrame((now - startTime) / 1000, dt);
-  };
-
-  const tick = () => {
-    if (disposed) return;
-    stepAndRender();
-    if (isSoftwareGl) {
-      afterDraw(tick);
-    } else {
-      rafId = requestAnimationFrame(tick);
-    }
-  };
-
-  return {
-    start: () => {
-      if (prefersReducedMotion()) {
-        onFrame(0, 0.016);
-      } else if (isSoftwareGl) {
-        tick();
-      } else {
-        rafId = requestAnimationFrame(tick);
-      }
-    },
-    renderOnce: () => {
-      if (disposed) return;
-      onFrame((performance.now() - startTime) / 1000, 0.016);
-    },
-    stop: () => {
-      disposed = true;
-      cancelAnimationFrame(rafId);
-      clearTimeout(timerId);
-    },
-  };
-}
-
-function buildParticleBatch(
-  style: Exclude<FestivalParticleStyle, 'auto'>,
-  count: number,
-  scaleSize: number
-): { group: THREE.Group; list: ParticleRuntime[] } {
-  const group = new THREE.Group();
-  const list: ParticleRuntime[] = [];
-  for (let i = 0; i < count; i++) {
-    const mesh = buildParticle3DMesh(style, i);
-    const s = scaleSize * (0.82 + (i % 4) * 0.14);
-    mesh.scale.setScalar(s);
-    group.add(mesh);
-    list.push({
-      mesh,
-      xNorm: ((i / Math.max(1, count)) * 1.88 - 0.94) + ((i % 3) - 1) * 0.03,
-      yFrac: (i * 0.37) % 1,
-      speedFactor: 0.78 + (i % 5) * 0.14,
-      driftAmp: 0.18 + (i % 3) * 0.1,
-      driftFreq: 0.9 + (i % 4) * 0.25,
-      phase: i * 1.13,
-      rotSpeedX: (i % 2 === 0 ? 1 : -1) * (0.8 + (i % 3) * 0.35),
-      rotSpeedY: (i % 3 === 0 ? 1 : -1) * (1.1 + (i % 4) * 0.3),
-      rotSpeedZ: (i % 2 === 0 ? -1 : 1) * (0.55 + (i % 3) * 0.25),
-    });
-  }
-  return { group, list };
-}
-
-/* ----------------------------- 1. TOP 3D GARLAND STRIP CANVAS ----------------------------- */
+/* ----------------------------- 1. STATIC TOP 3D GARLAND STRIP CANVAS ----------------------------- */
 
 export const Garland3DCanvas: React.FC<{
   styleMode: Exclude<FestivalGarlandStyle, 'auto' | 'none'>;
@@ -201,24 +83,16 @@ export const Garland3DCanvas: React.FC<{
       const archCount = w < 640 ? 6 : w < 1024 ? 9 : 12;
       garlandInst = buildGarland3D(styleRef.current, viewWidth * 1.02, archCount);
       scene.add(garlandInst.group);
+      if (!isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
+      renderer.render(scene, camera);
     };
 
     syncViewportAndGarland();
 
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-
-    const scheduler = createLoopScheduler(renderer, isSoftwareGl, (elapsedSec) => {
-      if (garlandInst) {
-        garlandInst.update(elapsedSec);
-      }
-      renderer.render(scene, camera);
-    });
-
     rebuildRef.current = () => {
       syncViewportAndGarland();
-      if (prefersReducedMotion()) scheduler.renderOnce();
     };
 
     const ro = new ResizeObserver(() => {
@@ -226,17 +100,13 @@ export const Garland3DCanvas: React.FC<{
       const h = container.clientHeight;
       if (Math.abs(w - currentWidthPx) > 12 || Math.abs(h - currentHeightPx) > 4) {
         syncViewportAndGarland();
-        if (prefersReducedMotion()) scheduler.renderOnce();
       }
     });
     ro.observe(container);
 
-    scheduler.start();
-
     return () => {
       rebuildRef.current = null;
       ro.disconnect();
-      scheduler.stop();
       if (garlandInst) {
         scene.remove(garlandInst.group);
         disposeObject3D(garlandInst.group);
@@ -262,15 +132,9 @@ export const Garland3DCanvas: React.FC<{
   );
 };
 
-/* --------------------- 2. FULL-VIEWPORT 3D PARTICLES + CORNER MODULES CANVAS --------------------- */
+/* --------------------- 2. FULL-VIEWPORT STATIC 3D CORNER MODULES --------------------- */
 
 export interface Overlay3DProps {
-  showParticles: boolean;
-  particleStyle: Exclude<FestivalParticleStyle, 'auto'>;
-  particleCount: number;
-  particleSpeed: 'slow' | 'normal' | 'fast';
-  particleSize: 'small' | 'medium' | 'large';
-  particleOpacity: number;
   showCorners: boolean;
   cornerShowOnMobile: boolean;
   leftCornerStyle: Exclude<FestivalCornerStyle, 'auto'>;
@@ -319,11 +183,8 @@ export const ViewportOverlay3DCanvas: React.FC<Overlay3DProps> = (props) => {
     let halfH = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * camZ;
     let halfW = halfH;
 
-    let particleGroup: THREE.Group | null = null;
-    let particles: ParticleRuntime[] = [];
     let leftCornerInst: Corner3DInstance | null = null;
     let rightCornerInst: Corner3DInstance | null = null;
-    let prevKeyParticles = '';
     let prevKeyLeft = '';
     let prevKeyRight = '';
     let prevSizeKey = '';
@@ -347,6 +208,11 @@ export const ViewportOverlay3DCanvas: React.FC<Overlay3DProps> = (props) => {
       }
     };
 
+    const renderScene = () => {
+      if (!isSoftwareGl) renderer.compile(scene, camera);
+      renderer.render(scene, camera);
+    };
+
     const syncSize = () => {
       const w = Math.max(240, container.clientWidth || window.innerWidth);
       const h = Math.max(240, container.clientHeight || window.innerHeight);
@@ -359,33 +225,12 @@ export const ViewportOverlay3DCanvas: React.FC<Overlay3DProps> = (props) => {
       halfH = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * camZ;
       halfW = halfH * camera.aspect;
       positionCorners();
+      renderScene();
     };
 
     const syncContent = () => {
       const cur = propsRef.current;
 
-      // 1. Particles
-      const pKey = cur.showParticles && cur.particleCount > 0
-        ? `${cur.particleStyle}:${cur.particleCount}:${cur.particleSize}`
-        : 'off';
-      if (pKey !== prevKeyParticles) {
-        prevKeyParticles = pKey;
-        if (particleGroup) {
-          scene.remove(particleGroup);
-          disposeObject3D(particleGroup);
-          particleGroup = null;
-          particles = [];
-        }
-        if (pKey !== 'off') {
-          const baseScale = cur.particleSize === 'small' ? 0.45 : cur.particleSize === 'large' ? 0.85 : 0.64;
-          const batch = buildParticleBatch(cur.particleStyle, cur.particleCount, baseScale);
-          particleGroup = batch.group;
-          particles = batch.list;
-          scene.add(particleGroup);
-        }
-      }
-
-      // 2. Left Corner 3D Module
       const lKey = cur.showCorners && cur.leftCornerStyle !== 'none' ? cur.leftCornerStyle : 'none';
       if (lKey !== prevKeyLeft) {
         prevKeyLeft = lKey;
@@ -400,7 +245,6 @@ export const ViewportOverlay3DCanvas: React.FC<Overlay3DProps> = (props) => {
         }
       }
 
-      // 3. Right Corner 3D Module
       const rKey = cur.showCorners && cur.rightCornerStyle !== 'none' ? cur.rightCornerStyle : 'none';
       if (rKey !== prevKeyRight) {
         prevKeyRight = rKey;
@@ -416,53 +260,24 @@ export const ViewportOverlay3DCanvas: React.FC<Overlay3DProps> = (props) => {
       }
 
       positionCorners();
+      renderScene();
     };
 
     syncSize();
     syncContent();
-    if (!isSoftwareGl) renderer.compile(scene, camera);
-
-    const scheduler = createLoopScheduler(renderer, isSoftwareGl, (elapsedSec, dt) => {
-      const cur = propsRef.current;
-      const speedMult = cur.particleSpeed === 'slow' ? 0.55 : cur.particleSpeed === 'fast' ? 1.55 : 1.0;
-
-      if (particleGroup) {
-        const spanY = halfH * 2 + 1.6;
-        for (const p of particles) {
-          p.yFrac = (p.yFrac + (dt * 0.11 * p.speedFactor * speedMult)) % 1;
-          const worldY = halfH + 0.8 - p.yFrac * spanY;
-          const worldX = p.xNorm * halfW + Math.sin(elapsedSec * p.driftFreq + p.phase) * p.driftAmp;
-          p.mesh.position.set(worldX, worldY, Math.sin(p.phase) * 0.45);
-          p.mesh.rotation.x += dt * p.rotSpeedX;
-          p.mesh.rotation.y += dt * p.rotSpeedY;
-          p.mesh.rotation.z += dt * p.rotSpeedZ;
-        }
-      }
-
-      if (leftCornerInst && leftCornerInst.group.visible) leftCornerInst.update(elapsedSec);
-      if (rightCornerInst && rightCornerInst.group.visible) rightCornerInst.update(elapsedSec);
-
-      renderer.render(scene, camera);
-    });
 
     syncContentRef.current = () => {
       syncContent();
-      if (prefersReducedMotion()) scheduler.renderOnce();
     };
 
     const ro = new ResizeObserver(() => {
       syncSize();
-      if (prefersReducedMotion()) scheduler.renderOnce();
     });
     ro.observe(container);
-
-    scheduler.start();
 
     return () => {
       syncContentRef.current = null;
       ro.disconnect();
-      scheduler.stop();
-      if (particleGroup) disposeObject3D(particleGroup);
       if (leftCornerInst) disposeObject3D(leftCornerInst.group);
       if (rightCornerInst) disposeObject3D(rightCornerInst.group);
       envTex.dispose();
@@ -476,10 +291,6 @@ export const ViewportOverlay3DCanvas: React.FC<Overlay3DProps> = (props) => {
   useEffect(() => {
     syncContentRef.current?.();
   }, [
-    props.showParticles,
-    props.particleStyle,
-    props.particleCount,
-    props.particleSize,
     props.showCorners,
     props.cornerShowOnMobile,
     props.leftCornerStyle,
@@ -491,26 +302,19 @@ export const ViewportOverlay3DCanvas: React.FC<Overlay3DProps> = (props) => {
       ref={mountRef}
       aria-hidden="true"
       className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden"
-      style={{ opacity: Math.max(0.25, Math.min(1, props.particleOpacity / 100)) }}
     />
   );
 };
 
-/* ---------------- 3. COMBINED SINGLE-CANVAS ADMIN PREVIEW 3D SCENE ---------------- */
+/* ---------------- 3. COMBINED STATIC SINGLE-CANVAS ADMIN PREVIEW 3D SCENE ---------------- */
 
 export interface AdminPreview3DProps {
   showGarland: boolean;
   garlandStyle: Exclude<FestivalGarlandStyle, 'auto'>;
   hasBannerOffset: boolean;
-  showParticles: boolean;
-  particleStyle: Exclude<FestivalParticleStyle, 'auto'>;
-  particleCount: number;
-  particleSpeed: 'slow' | 'normal' | 'fast';
-  particleSize: 'small' | 'medium' | 'large';
   showCorners: boolean;
   leftCornerStyle: Exclude<FestivalCornerStyle, 'auto'>;
   rightCornerStyle: Exclude<FestivalCornerStyle, 'auto'>;
-  animated?: boolean;
 }
 
 export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
@@ -518,7 +322,6 @@ export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
   const propsRef = useRef(props);
   propsRef.current = props;
   const syncRef = useRef<(() => void) | null>(null);
-  const frozenElapsedRef = useRef<number>(0);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -557,13 +360,10 @@ export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
     let halfW = halfH * 2.5;
 
     let garlandInst: Garland3DInstance | null = null;
-    let particleGroup: THREE.Group | null = null;
-    let particles: ParticleRuntime[] = [];
     let leftCornerInst: Corner3DInstance | null = null;
     let rightCornerInst: Corner3DInstance | null = null;
 
     let prevGarlandKey = '';
-    let prevParticlesKey = '';
     let prevLeftKey = '';
     let prevRightKey = '';
     let prevDim = '';
@@ -584,6 +384,11 @@ export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
       }
     };
 
+    const renderScene = () => {
+      if (!isSoftwareGl) renderer.compile(scene, camera);
+      renderer.render(scene, camera);
+    };
+
     const syncSize = () => {
       const w = Math.max(240, container.clientWidth || 560);
       const h = Math.max(120, container.clientHeight || 175);
@@ -595,7 +400,7 @@ export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
       camera.updateProjectionMatrix();
       halfH = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * camZ;
       halfW = halfH * camera.aspect;
-      prevGarlandKey = ''; // rebuild garland span cleanly on aspect change
+      prevGarlandKey = '';
     };
 
     const syncAll = () => {
@@ -616,25 +421,6 @@ export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
             8
           );
           scene.add(garlandInst.group);
-        }
-      }
-
-      const pCount = Math.min(12, cur.particleCount);
-      const pKey = cur.showParticles && pCount > 0 ? `${cur.particleStyle}:${pCount}:${cur.particleSize}` : 'off';
-      if (pKey !== prevParticlesKey) {
-        prevParticlesKey = pKey;
-        if (particleGroup) {
-          scene.remove(particleGroup);
-          disposeObject3D(particleGroup);
-          particleGroup = null;
-          particles = [];
-        }
-        if (pKey !== 'off') {
-          const baseScale = cur.particleSize === 'small' ? 0.34 : cur.particleSize === 'large' ? 0.62 : 0.48;
-          const batch = buildParticleBatch(cur.particleStyle, pCount, baseScale);
-          particleGroup = batch.group;
-          particles = batch.list;
-          scene.add(particleGroup);
         }
       }
 
@@ -667,64 +453,26 @@ export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
       }
 
       layoutObjects();
+      renderScene();
     };
 
     syncSize();
     syncAll();
-    if (!isSoftwareGl) renderer.compile(scene, camera);
-
-    const scheduler = createLoopScheduler(renderer, isSoftwareGl, (_elapsedSec, dt) => {
-      const cur = propsRef.current;
-      const isAnim = cur.animated !== false;
-      const effectiveDt = isAnim ? dt : 0;
-      if (isAnim) {
-        frozenElapsedRef.current += dt;
-      }
-      const animElapsed = frozenElapsedRef.current;
-      const speedMult = cur.particleSpeed === 'slow' ? 0.55 : cur.particleSpeed === 'fast' ? 1.55 : 1.0;
-
-      if (garlandInst) garlandInst.update(animElapsed);
-      if (leftCornerInst) leftCornerInst.update(animElapsed);
-      if (rightCornerInst) rightCornerInst.update(animElapsed);
-
-      if (particleGroup) {
-        const spanY = halfH * 2 + 0.9;
-        for (const p of particles) {
-          if (isAnim) {
-            p.yFrac = (p.yFrac + effectiveDt * 0.22 * p.speedFactor * speedMult) % 1;
-            p.mesh.rotation.x += effectiveDt * p.rotSpeedX;
-            p.mesh.rotation.y += effectiveDt * p.rotSpeedY;
-            p.mesh.rotation.z += effectiveDt * p.rotSpeedZ;
-          }
-          const worldY = halfH + 0.45 - p.yFrac * spanY;
-          const worldX = p.xNorm * halfW + Math.sin(animElapsed * p.driftFreq + p.phase) * p.driftAmp * 0.65;
-          p.mesh.position.set(worldX, worldY, Math.sin(p.phase) * 0.25);
-        }
-      }
-
-      renderer.render(scene, camera);
-    });
 
     syncRef.current = () => {
       syncAll();
-      if (prefersReducedMotion()) scheduler.renderOnce();
     };
 
     const ro = new ResizeObserver(() => {
       syncSize();
       syncAll();
-      if (prefersReducedMotion()) scheduler.renderOnce();
     });
     ro.observe(container);
-
-    scheduler.start();
 
     return () => {
       syncRef.current = null;
       ro.disconnect();
-      scheduler.stop();
       if (garlandInst) disposeObject3D(garlandInst.group);
-      if (particleGroup) disposeObject3D(particleGroup);
       if (leftCornerInst) disposeObject3D(leftCornerInst.group);
       if (rightCornerInst) disposeObject3D(rightCornerInst.group);
       envTex.dispose();
@@ -741,10 +489,6 @@ export const AdminPreview3DCanvas: React.FC<AdminPreview3DProps> = (props) => {
     props.showGarland,
     props.garlandStyle,
     props.hasBannerOffset,
-    props.showParticles,
-    props.particleStyle,
-    props.particleCount,
-    props.particleSize,
     props.showCorners,
     props.leftCornerStyle,
     props.rightCornerStyle,

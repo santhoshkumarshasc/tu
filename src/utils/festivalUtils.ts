@@ -112,6 +112,7 @@ export function resolveEffectiveGarlandStyle(
     case 'spring':
       return 'marigold';
     case 'summer':
+    case 'monsoon':
       return 'festoon';
     case 'winter':
       return 'baubles';
@@ -136,6 +137,7 @@ export function resolveEffectiveParticleStyle(
     case 'spring':
       return 'blossoms';
     case 'summer':
+    case 'monsoon':
       return 'orbs';
     case 'winter':
     default:
@@ -156,6 +158,7 @@ export function resolveEffectiveCornerStyle(
     case 'spring':
       return 'kolam_bowl';
     case 'new_year':
+    case 'monsoon':
       return 'lantern_pair';
     case 'summer':
       return 'none';
@@ -171,20 +174,21 @@ export const FESTIVAL_THEME_OPTIONS: Array<{
   label: string;
   description: string;
 }> = [
-  { value: 'winter', label: 'Winter Holiday', description: 'Baubles garland & geometric snowflakes' },
-  { value: 'pongal', label: 'Pongal Harvest', description: 'Marigold flower chain, petals & brass Pongal pots' },
-  { value: 'diwali', label: 'Deepavali Glow', description: 'Swaying lanterns, embers & Rangoli diya lamps' },
-  { value: 'new_year', label: 'New Year Celebration', description: 'Bunting flags, confetti ribbons & lanterns' },
-  { value: 'spring', label: 'Puthandu Blossom', description: 'Marigold chain, spring blossoms & kolam bowls' },
-  { value: 'summer', label: 'Summer Festoon', description: 'Warm string lights & floating golden light orbs' },
-  { value: 'none', label: 'None (Clean)', description: 'Turn off seasonal theme decorations' },
+  { value: 'winter', label: 'Winter Holiday', description: 'Glass baubles & winter holiday palette' },
+  { value: 'monsoon', label: 'Monsoon Palette', description: 'Festoon bulbs & lantern pair decor' },
+  { value: 'pongal', label: 'Pongal Harvest', description: 'Marigold chain & brass Pongal pots' },
+  { value: 'diwali', label: 'Deepavali Glow', description: 'Lanterns & glowing diya lamps' },
+  { value: 'new_year', label: 'New Year Celebration', description: 'Bunting flags & hanging lanterns' },
+  { value: 'spring', label: 'Puthandu Blossom', description: 'Marigold chain & kolam urli bowls' },
+  { value: 'summer', label: 'Summer Festoon', description: 'Warm festoon string lights' },
+  { value: 'none', label: 'None (Clean)', description: 'Turn off festival decorations' },
 ];
 
 export const GARLAND_STYLE_OPTIONS: Array<{ value: FestivalGarlandStyle; label: string }> = [
   { value: 'auto', label: 'Auto (Match Selected Festival)' },
   { value: 'baubles', label: 'Holiday Glass Baubles' },
   { value: 'marigold', label: 'Marigold Flower Chain' },
-  { value: 'lanterns', label: 'Swaying Paper Lanterns' },
+  { value: 'lanterns', label: 'Paper Lanterns' },
   { value: 'bunting', label: 'Festival Bunting Flags' },
   { value: 'festoon', label: 'Warm Festoon Light Bulbs' },
   { value: 'none', label: 'Hidden (No Top Garland)' },

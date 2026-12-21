@@ -21,7 +21,6 @@ import {
   ShieldCheck,
   Sun,
   X,
-  Youtube,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
@@ -42,6 +41,7 @@ import {
   acceptAdminInvite,
   fetchAdminInviteForAcceptance,
 } from '../services/firestoreService';
+import { BrandLogo } from './BrandLogo';
 import { SiteCustomizerPanel } from './dashboard/SiteCustomizerPanel';
 import { DiscordNotificationsPanel } from './dashboard/DiscordNotificationsPanel';
 import { ActivityAndTeamPanel } from './dashboard/ActivityAndTeamPanel';
@@ -132,7 +132,6 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('customizer');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [logoFailed, setLogoFailed] = useState(false);
 
   // Invite redemption states when !isAdmin && inviteToken
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -142,10 +141,6 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
   const custom = config.siteCustomization;
   const permissions = resolveAdminPermissions(adminPermissions, true);
-
-  useEffect(() => {
-    setLogoFailed(false);
-  }, [custom.logoUrl]);
 
   useEffect(() => {
     if (!authReady || !user || isAdmin || !inviteToken) {
@@ -527,19 +522,11 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             }}
             className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0"
           >
-            {!logoFailed && custom.logoUrl ? (
-              <img
-                src={custom.logoUrl}
-                alt={`${config.channelName} logo`}
-                referrerPolicy="no-referrer"
-                onError={() => setLogoFailed(true)}
-                className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0"
-              />
-            ) : (
-              <span className="w-8 h-8 sm:w-9 sm:h-9 site-btn-radius site-accent-bg border-2 site-ink-border flex items-center justify-center text-white shrink-0">
-                <Youtube className="w-5 h-5" />
-              </span>
-            )}
+            <BrandLogo
+              logoUrl={custom.logoUrl}
+              alt={`${config.channelName} logo`}
+              className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0"
+            />
             <span className="font-poster text-xl sm:text-2xl font-extrabold uppercase tracking-wide">
               {config.channelName}
             </span>

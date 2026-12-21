@@ -832,7 +832,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className={labelClass}>Festival Decoration Style</label>
+                <label className={labelClass}>Festival &amp; Seasonal Style</label>
                 <select
                   value={resolveFestivalConfig(draft).theme}
                   onChange={(e) => {
@@ -853,12 +853,13 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   }}
                   className={inputClass}
                 >
-                  <option value="winter">Winter Holiday (Baubles &amp; Snowflakes)</option>
+                  <option value="winter">Winter Holiday (Glass Baubles)</option>
+                  <option value="monsoon">Monsoon Palette (Festoon &amp; Lanterns)</option>
                   <option value="pongal">Pongal Harvest (Marigold Chain &amp; Pongal Pots)</option>
-                  <option value="diwali">Deepavali Glow (Lanterns, Embers &amp; Diya Lamps)</option>
-                  <option value="new_year">New Year Celebration (Bunting &amp; Confetti)</option>
-                  <option value="spring">Puthandu Blossom (Blossoms &amp; Kolam Bowls)</option>
-                  <option value="summer">Summer Festoon (String Bulbs &amp; Warm Orbs)</option>
+                  <option value="diwali">Deepavali Glow (Lanterns &amp; Diya Lamps)</option>
+                  <option value="new_year">New Year Celebration (Bunting &amp; Lanterns)</option>
+                  <option value="spring">Puthandu Blossom (Marigold &amp; Kolam Bowls)</option>
+                  <option value="summer">Summer Festoon (Warm String Bulbs)</option>
                   <option value="none">None (Standard Clean Look)</option>
                 </select>
               </div>
@@ -909,7 +910,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   }}
                   className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
                 />
-                Show Festival Garlands &amp; Floating Decorations
+                Show Festival Garlands &amp; Corner Decorations
               </label>
 
               <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">

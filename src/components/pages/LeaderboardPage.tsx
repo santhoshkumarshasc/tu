@@ -14,6 +14,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import {
   DEFAULT_LAUNCH_COUNTDOWN,
   DEFAULT_SMP_CONFIG,
@@ -22,6 +23,7 @@ import {
   type LeaderboardEntry,
   type RecruitmentConfig,
 } from '../../types';
+import { BrandLogo } from '../BrandLogo';
 import type { PublicPage } from '../SiteLayout';
 import {
   computeLeaderboardSummaryStats,
@@ -135,7 +137,7 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank }) => {
       <div className="px-4 pt-6 pb-4 flex flex-col items-center text-center gap-2.5 flex-1 justify-center">
         {rank === 1 && (
           <Crown
-            className="w-7 h-7 text-amber-300 fill-amber-400 -mb-1"
+            className="w-7 h-7 text-amber-300 fill-amber-400 -mb-1 admin-float-slow"
             aria-label="First place crown"
           />
         )}
@@ -261,8 +263,17 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-6 sm:space-y-8">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: 'easeOut' }}
+          className="relative overflow-hidden site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]"
+        >
+          <div
+            aria-hidden="true"
+            className="hero-glow-breathe pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-emerald-400/20 blur-3xl"
+          />
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="max-w-2xl">
               <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
                 <Trophy className="w-4 h-4 shrink-0" />
@@ -277,21 +288,34 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               </p>
             </div>
 
-            {countdown.enabled && (
-              <div className="shrink-0">
-                <LaunchCountdown config={countdown} tone="light" centered={false} />
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-4 sm:gap-5 shrink-0">
+              {countdown.enabled && (
+                <div className="shrink-0">
+                  <LaunchCountdown config={countdown} tone="light" centered={false} />
+                </div>
+              )}
+              <BrandLogo
+                logoUrl={custom.logoUrl}
+                alt={`${config.channelName} logo`}
+                floating
+                className="w-20 h-20 sm:w-28 sm:h-28 object-contain drop-shadow-[0_14px_26px_rgba(0,0,0,0.45)] shrink-0"
+              />
+            </div>
           </div>
-        </section>
+        </motion.section>
 
         {/* Top 4 Stat Summary Cards */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          {statCards.map((stat) => {
+          {statCards.map((stat, idx) => {
             const Icon = stat.icon;
             return (
-              <div
+              <motion.div
                 key={stat.label}
+                initial={{ opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.35, delay: idx * 0.06, ease: 'easeOut' }}
+                whileHover={{ y: -3 }}
                 className="bg-white border site-ink-soft-border rounded-2xl shadow-[0_10px_28px_rgba(0,0,0,0.08)] px-3 py-3 sm:px-5 sm:py-4 flex items-center gap-2.5 sm:gap-4"
               >
                 <div
@@ -307,7 +331,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     {stat.label}
                   </p>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
         </section>
@@ -370,8 +394,10 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                 const Icon = meta.icon;
                 const active = category === tab;
                 return (
-                  <button
+                  <motion.button
                     key={tab}
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.96 }}
                     type="button"
                     onClick={() => setCategory(tab)}
                     className={`cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors ${
@@ -382,7 +408,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
                     <span>{meta.label}</span>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -487,23 +513,41 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               {/* Stepped Podium (2 | 1 | 3 on desktop, 1 -> 2 -> 3 on mobile) */}
               {viewTab === 'leaderboard' && first && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 items-end max-w-4xl mx-auto pt-2 md:pt-4">
-                  <div className="order-2 md:order-1">
+                  <motion.div
+                    initial={{ opacity: 0, y: 24 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.15 }}
+                    transition={{ duration: 0.4, delay: 0.08, ease: 'easeOut' }}
+                    className="order-2 md:order-1"
+                  >
                     {second ? (
                       <PodiumCard player={second} rank={2} />
                     ) : (
                       <div className="hidden md:block" />
                     )}
-                  </div>
-                  <div className="order-1 md:order-2">
+                  </motion.div>
+                  <motion.div
+                    initial={{ opacity: 0, y: 24 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.15 }}
+                    transition={{ duration: 0.42, ease: 'easeOut' }}
+                    className="order-1 md:order-2"
+                  >
                     <PodiumCard player={first} rank={1} />
-                  </div>
-                  <div className="order-3 md:order-3">
+                  </motion.div>
+                  <motion.div
+                    initial={{ opacity: 0, y: 24 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.15 }}
+                    transition={{ duration: 0.4, delay: 0.14, ease: 'easeOut' }}
+                    className="order-3 md:order-3"
+                  >
                     {third ? (
                       <PodiumCard player={third} rank={3} />
                     ) : (
                       <div className="hidden md:block" />
                     )}
-                  </div>
+                  </motion.div>
                 </div>
               )}
 
@@ -518,9 +562,14 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     );
                     const isTopTen = rank <= 10;
                     return (
-                      <div
+                      <motion.div
                         key={player.id}
-                        className="rounded-2xl border site-ink-soft-border bg-white shadow-[0_8px_22px_rgba(0,0,0,0.06)] hover:-translate-y-0.5 transition-transform px-3.5 py-3 sm:px-5 sm:py-3.5 flex items-center gap-3 sm:gap-4"
+                        initial={{ opacity: 0, x: -14 }}
+                        whileInView={{ opacity: 1, x: 0 }}
+                        viewport={{ once: true, amount: 0.1 }}
+                        transition={{ duration: 0.34, delay: Math.min(index, 8) * 0.04, ease: 'easeOut' }}
+                        whileHover={{ y: -2 }}
+                        className="rounded-2xl border site-ink-soft-border bg-white shadow-[0_8px_22px_rgba(0,0,0,0.06)] px-3.5 py-3 sm:px-5 sm:py-3.5 flex items-center gap-3 sm:gap-4"
                       >
                         <span
                           className={`w-9 h-9 rounded-xl flex items-center justify-center font-poster text-sm font-extrabold tabular-nums shrink-0 ${
@@ -552,13 +601,16 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         </div>
 
                         <div className="hidden sm:block flex-1 h-2.5 rounded-full site-surface-bg overflow-hidden">
-                          <div
+                          <motion.div
+                            initial={{ width: 0 }}
+                            whileInView={{ width: `${pct}%` }}
+                            viewport={{ once: true, amount: 0.1 }}
+                            transition={{ duration: 0.65, ease: 'easeOut' }}
                             className={`h-full rounded-full ${
                               rank <= 3
                                 ? 'bg-gradient-to-r from-amber-500 to-amber-300'
                                 : 'site-progress-fill'
                             }`}
-                            style={{ width: `${pct}%` }}
                           />
                         </div>
 
@@ -567,7 +619,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                             ? formatLeaderboardScore(player.value, player.unit)
                             : formatCompactNumber(player.value)}
                         </span>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>

@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Pickaxe, ShieldCheck } from 'lucide-react';
+import React from 'react';
+import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 interface LegalAndNotFoundViewsProps {
   page: 'privacy' | 'terms' | 'not_found';
@@ -11,15 +12,19 @@ interface LegalAndNotFoundViewsProps {
 export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
   page,
   channelName = 'Tamil Ulagam',
-  logoUrl = '/assets/aistudio/image_de800389.png',
+  logoUrl,
   onBackHome,
 }) => {
-  const [logoFailed, setLogoFailed] = useState(false);
-
   if (page === 'not_found') {
     return (
-      <div className="min-h-screen site-page-bg site-ink-text p-4 sm:p-8 flex items-center justify-center">
-        <div className="max-w-lg w-full bg-white rounded-3xl p-8 sm:p-10 text-center shadow-[0_14px_34px_rgba(0,0,0,0.1)]">
+      <div className="min-h-screen site-page-bg site-ink-text p-4 sm:p-8 flex items-center justify-center page-view-enter">
+        <div className="max-w-lg w-full bg-white rounded-3xl p-8 sm:p-10 text-center shadow-[0_14px_34px_rgba(0,0,0,0.1)] space-y-3">
+          <BrandLogo
+            logoUrl={logoUrl}
+            alt={`${channelName} logo`}
+            floating
+            className="w-20 h-20 object-contain mx-auto drop-shadow-[0_10px_20px_rgba(0,0,0,0.2)]"
+          />
           <p className="font-mono text-sm font-bold site-accent-text uppercase tracking-widest">
             404 · Page Not Found
           </p>
@@ -45,23 +50,15 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
   const isPrivacy = page === 'privacy';
 
   return (
-    <div className="min-h-screen site-page-bg site-ink-text">
+    <div className="min-h-screen site-page-bg site-ink-text page-view-enter">
       <header className="site-header-bg text-white">
         <div className="site-container py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            {!logoFailed && logoUrl ? (
-              <img
-                src={logoUrl}
-                alt={`${channelName} logo`}
-                referrerPolicy="no-referrer"
-                onError={() => setLogoFailed(true)}
-                className="w-10 h-10 object-contain shrink-0"
-              />
-            ) : (
-              <span className="w-9 h-9 rounded-xl site-accent-bg flex items-center justify-center text-white">
-                <Pickaxe className="w-5 h-5" />
-              </span>
-            )}
+            <BrandLogo
+              logoUrl={logoUrl}
+              alt={`${channelName} logo`}
+              className="w-10 h-10 object-contain shrink-0"
+            />
             <span className="font-poster text-xl sm:text-2xl font-extrabold uppercase tracking-wide text-white">
               {channelName} · SMP Portal
             </span>

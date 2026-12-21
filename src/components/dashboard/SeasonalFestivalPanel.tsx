@@ -15,7 +15,6 @@ import {
   THEME_PRESETS,
   type FestivalCornerStyle,
   type FestivalGarlandStyle,
-  type FestivalParticleStyle,
   type FestivalThemeMode,
   type SeasonalFestivalConfig,
   type SeasonalScheduleMode,
@@ -26,7 +25,6 @@ import {
   FESTIVAL_THEME_OPTIONS,
   GARLAND_STYLE_OPTIONS,
   getSeasonalScheduleStatus,
-  PARTICLE_STYLE_OPTIONS,
   resolveFestivalConfig,
 } from '../../utils/festivalUtils';
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from '../../utils/smpFeatures';
@@ -119,7 +117,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
               Festival Decorations &amp; Seasonal System
             </h3>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-              Control every 3D festival item (garlands, particles, corner ornaments, ribbon banner) and seasonal schedules across the website.
+              Control static 3D festival items (garlands, corner ornaments, ribbon banner) and seasonal schedules across the website.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -172,8 +170,8 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
                 </p>
                 <p className="text-[11px] text-white/75 font-medium">
                   {!festival.enabled || festival.theme === 'none'
-                    ? 'Decorations currently turned off'
-                    : `Theme: ${festival.theme.replace('_', ' ').toUpperCase()} · ${festival.particleCount} particles`}
+                    ? 'Festival decorations are currently turned off'
+                    : `Theme: ${festival.theme.replace('_', ' ').toUpperCase()}`}
                 </p>
               </div>
             </div>
@@ -597,7 +595,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
             All 3D Decoration Items Config
           </h3>
           <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Mix and match every 3D decoration item independently: top garlands, falling ambient particles, and corner ornaments.
+            Configure static 3D top garlands and static 3D corner ornaments independently.
           </p>
         </div>
 
@@ -659,129 +657,12 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
           </div>
         </div>
 
-        {/* 2. Floating 3D Particles Module */}
-        <div className="site-card-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-900 dark:text-zinc-100">
-              2. Floating 3D Ambient Particles
-            </span>
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={festival.showFloatingParticles}
-                onChange={(e) => patchFestival({ showFloatingParticles: e.target.checked })}
-                className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-              />
-              Enable Floating Particles
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className={labelClass}>Particle 3D Shape</label>
-              <select
-                value={festival.particleStyle}
-                disabled={!festival.showFloatingParticles}
-                onChange={(e) =>
-                  patchFestival({ particleStyle: e.target.value as FestivalParticleStyle })
-                }
-                className={`${inputClass} disabled:opacity-50`}
-              >
-                {PARTICLE_STYLE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className={labelClass}>Fall Speed</label>
-              <select
-                value={festival.particleSpeed}
-                disabled={!festival.showFloatingParticles}
-                onChange={(e) =>
-                  patchFestival({
-                    particleSpeed: e.target.value as SeasonalFestivalConfig['particleSpeed'],
-                  })
-                }
-                className={`${inputClass} disabled:opacity-50`}
-              >
-                <option value="slow">Slow &amp; Gentle</option>
-                <option value="normal">Normal Drift (Default)</option>
-                <option value="fast">Fast &amp; Lively</option>
-              </select>
-            </div>
-
-            <div>
-              <label className={labelClass}>Particle Size</label>
-              <select
-                value={festival.particleSize}
-                disabled={!festival.showFloatingParticles}
-                onChange={(e) =>
-                  patchFestival({
-                    particleSize: e.target.value as SeasonalFestivalConfig['particleSize'],
-                  })
-                }
-                className={`${inputClass} disabled:opacity-50`}
-              >
-                <option value="small">Small &amp; Subtle</option>
-                <option value="medium">Medium (Default)</option>
-                <option value="large">Large Bold Icons</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
-                  Particle Count
-                </label>
-                <span className="font-mono text-xs font-bold site-accent-text">
-                  {festival.particleCount} items
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={32}
-                step={2}
-                value={festival.particleCount}
-                disabled={!festival.showFloatingParticles}
-                onChange={(e) => patchFestival({ particleCount: Number(e.target.value) })}
-                className="w-full accent-emerald-600 cursor-pointer"
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
-                  Particle Opacity
-                </label>
-                <span className="font-mono text-xs font-bold site-accent-text">
-                  {festival.particleOpacity}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={20}
-                max={100}
-                step={5}
-                value={festival.particleOpacity}
-                disabled={!festival.showFloatingParticles}
-                onChange={(e) => patchFestival({ particleOpacity: Number(e.target.value) })}
-                className="w-full accent-emerald-600 cursor-pointer"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Corner 3D Ornaments */}
+        {/* 2. Corner 3D Ornaments */}
         <div className="site-card-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 inline-flex items-center gap-1.5">
               <Flame className="w-3.5 h-3.5 site-accent-text" />
-              3. Corner 3D Modules (Bottom Left &amp; Right)
+              2. Corner 3D Modules (Bottom Left &amp; Right)
             </span>
             <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
               <input

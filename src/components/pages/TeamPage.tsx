@@ -14,6 +14,7 @@ import {
   Users,
   Youtube,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import {
   TEAM_ROLE_CATEGORIES,
   type RecruitmentConfig,
@@ -21,6 +22,7 @@ import {
   type TeamRoleCategory,
   type TeamSocialLink,
 } from '../../types';
+import { BrandLogo } from '../BrandLogo';
 import type { PublicPage } from '../SiteLayout';
 
 interface TeamPageProps {
@@ -109,11 +111,17 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
     .filter((link): link is TeamSocialLink => Boolean(link));
 
   return (
-    <article className="relative rounded-3xl site-header-bg text-white shadow-[0_14px_34px_rgba(0,0,0,0.16)] md:min-h-[260px] flex flex-col justify-center">
+    <motion.article
+      initial={{ opacity: 0, y: 22 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.12 }}
+      transition={{ duration: 0.42, ease: 'easeOut' }}
+      className="group relative rounded-3xl site-header-bg text-white shadow-[0_14px_34px_rgba(0,0,0,0.16)] md:min-h-[260px] flex flex-col justify-center"
+    >
       {/* Decorative glow clipped strictly inside the rounded card */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
         <div
-          className={`absolute -bottom-16 h-64 w-64 rounded-full site-accent-soft-bg blur-3xl ${
+          className={`hero-glow-breathe absolute -bottom-16 h-64 w-64 rounded-full site-accent-soft-bg blur-3xl ${
             isImageRight ? 'right-10' : 'left-10'
           }`}
         />
@@ -127,7 +135,7 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
             alt={`${member.name} avatar`}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className={`h-[224px] w-auto max-w-[82%] object-contain ${alignObjectClass} drop-shadow-[0_12px_20px_rgba(0,0,0,0.36)]`}
+            className={`h-[224px] w-auto max-w-[82%] object-contain ${alignObjectClass} drop-shadow-[0_12px_20px_rgba(0,0,0,0.36)] transition-transform duration-300 group-hover:scale-[1.03]`}
           />
         ) : (
           <div className="mb-3 flex h-28 w-28 items-center justify-center rounded-2xl bg-white/10 font-poster text-4xl font-extrabold text-white">
@@ -149,7 +157,7 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
               alt={`${member.name} avatar`}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className={`max-h-full w-auto max-w-full object-contain ${alignObjectClass} drop-shadow-[0_16px_26px_rgba(0,0,0,0.4)]`}
+              className={`max-h-full w-auto max-w-full object-contain ${alignObjectClass} drop-shadow-[0_16px_26px_rgba(0,0,0,0.4)] transition-transform duration-300 group-hover:scale-[1.03]`}
             />
           ) : (
             <div className="mb-10 flex h-36 w-36 items-center justify-center rounded-3xl bg-white/10 font-poster text-5xl font-extrabold text-white">
@@ -239,7 +247,7 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
           ))}
         </div>
       </div>
-    </article>
+    </motion.article>
   );
 };
 
@@ -259,27 +267,48 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-6 sm:space-y-8">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]">
-          <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
-            <Users className="w-4 h-4 shrink-0" />
-            <span>{config.channelName} · Season 1 Staff &amp; Builders</span>
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: 'easeOut' }}
+          className="relative overflow-hidden site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)] flex flex-col md:flex-row md:items-center justify-between gap-6"
+        >
+          <div
+            aria-hidden="true"
+            className="hero-glow-breathe pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-emerald-400/20 blur-3xl"
+          />
+          <div className="relative z-10 max-w-2xl">
+            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
+              <Users className="w-4 h-4 shrink-0" />
+              <span>{config.channelName} · Season 1 Staff &amp; Builders</span>
+            </div>
+            <h1 className="font-poster text-[clamp(2.1rem,4.6vw,3.9rem)] font-extrabold uppercase leading-none mt-2 text-white">
+              MEET THE TEAM
+            </h1>
+            <p className="text-sm sm:text-base site-on-dark-text mt-3 leading-relaxed">
+              The founders, admins, moderators, builders, and helpers keeping Tamil Ulagam SMP fair,
+              protected, and fun for every Season 1 player.
+            </p>
           </div>
-          <h1 className="font-poster text-[clamp(2.1rem,4.6vw,3.9rem)] font-extrabold uppercase leading-none mt-2 text-white">
-            MEET THE TEAM
-          </h1>
-          <p className="text-sm sm:text-base site-on-dark-text mt-3 max-w-2xl leading-relaxed">
-            The founders, admins, moderators, builders, and helpers keeping Tamil Ulagam SMP fair,
-            protected, and fun for every Season 1 player.
-          </p>
-        </section>
+          <div className="relative z-10 shrink-0 self-center md:self-auto">
+            <BrandLogo
+              logoUrl={config.siteCustomization.logoUrl}
+              alt={`${config.channelName} logo`}
+              floating
+              className="w-24 h-24 sm:w-32 sm:h-32 object-contain drop-shadow-[0_14px_26px_rgba(0,0,0,0.45)]"
+            />
+          </div>
+        </motion.section>
 
         {/* Role Filter Bar */}
         <section className="flex flex-wrap items-center gap-2">
           {(['All', ...TEAM_ROLE_CATEGORIES] as const).map((cat) => {
             const active = roleFilter === cat;
             return (
-              <button
+              <motion.button
                 key={cat}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={() => setRoleFilter(cat)}
                 className={`cursor-pointer px-4 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors ${
@@ -289,7 +318,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
                 }`}
               >
                 {cat}
-              </button>
+              </motion.button>
             );
           })}
         </section>
@@ -333,7 +362,13 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
         )}
 
         {/* Community CTA Banner */}
-        <section className="site-surface-bg rounded-3xl p-6 sm:p-8 shadow-[0_10px_26px_rgba(0,0,0,0.08)] flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.15 }}
+          transition={{ duration: 0.4, ease: 'easeOut' }}
+          className="site-surface-bg rounded-3xl p-6 sm:p-8 shadow-[0_10px_26px_rgba(0,0,0,0.08)] flex flex-col md:flex-row md:items-center justify-between gap-6"
+        >
           <div className="space-y-1.5 max-w-2xl">
             <p className="text-xs font-extrabold uppercase tracking-[0.14em] site-accent-text">
               Season 1 — Reborn
@@ -347,22 +382,26 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
             </p>
           </div>
           <div className="flex flex-wrap gap-3 shrink-0">
-            <button
+            <motion.button
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={() => onNavigate('smp')}
-              className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
+              className="admin-sheen cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
             >
               Open SMP Hub <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
+            </motion.button>
+            <motion.button
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={() => onNavigate('leaderboard')}
               className="cursor-pointer inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider hover:opacity-90 transition-opacity"
             >
               View Leaderboard
-            </button>
+            </motion.button>
           </div>
-        </section>
+        </motion.section>
       </div>
     </div>
   );

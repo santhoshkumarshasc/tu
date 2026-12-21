@@ -16,6 +16,8 @@ import {
   type SiteCustomization,
 } from '../../types';
 import { resolveFestivalConfig } from '../../utils/festivalUtils';
+import { getCountdownBreakdown, padCountdownUnit } from '../../utils/smpFeatures';
+import { BrandLogo } from '../BrandLogo';
 import { FestivalDecorations } from '../FestivalDecorations';
 
 type PreviewViewport = 'desktop' | 'mobile';
@@ -52,16 +54,15 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
   const [viewport, setViewport] = useState<PreviewViewport>('desktop');
   const [focus, setFocus] = useState<PreviewFocus>('hero');
   const [animated, setAnimated] = useState(true);
-  const [logoError, setLogoError] = useState(false);
-  const [mascotError, setMascotError] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    setLogoError(false);
-  }, [draft.logoUrl]);
-
-  useEffect(() => {
-    setMascotError(false);
-  }, [draft.mascotUrl]);
+    if (!expanded || !animated) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [expanded, animated]);
 
   const festival = useMemo(() => resolveFestivalConfig(draft), [draft]);
   const smp = useMemo(
@@ -71,6 +72,10 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
   const countdown = useMemo(
     () => ({ ...DEFAULT_LAUNCH_COUNTDOWN, ...(draft.launchCountdown || {}) }),
     [draft.launchCountdown]
+  );
+  const countdownBreakdown = useMemo(
+    () => getCountdownBreakdown(countdown.targetIso, nowMs),
+    [countdown.targetIso, nowMs]
   );
 
   const cardRadiusPx =
@@ -219,21 +224,11 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
               style={{ backgroundColor: headerBg, borderColor: ink }}
             >
               <div className="flex items-center gap-2 min-w-0">
-                {draft.logoUrl && !logoError ? (
-                  <img
-                    src={draft.logoUrl}
-                    alt={channelName}
-                    onError={() => setLogoError(true)}
-                    className="w-7 h-7 rounded-lg object-cover border border-white/25 shrink-0"
-                  />
-                ) : (
-                  <div
-                    className="w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs text-white shrink-0"
-                    style={{ backgroundColor: accent }}
-                  >
-                    {channelName.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
+                <BrandLogo
+                  logoUrl={draft.logoUrl}
+                  alt={channelName}
+                  className="w-7 h-7 object-contain shrink-0"
+                />
                 <div className="truncate">
                   <p
                     className="font-extrabold uppercase tracking-wide text-sm leading-none truncate"
@@ -273,10 +268,12 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                 minHeight: focus === 'festival' ? '265px' : '235px',
               }}
             >
-              {/* Subtle Radial Hero Glow */}
+              {/* Subtle Breathing Radial Hero Glow */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 opacity-25"
+                className={`pointer-events-none absolute inset-0 ${
+                  animated ? 'hero-glow-breathe' : 'opacity-25'
+                }`}
                 style={{
                   background: `radial-gradient(circle at 50% 30%, ${heroStart}, transparent 68%)`,
                 }}
@@ -314,8 +311,8 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                   </h4>
                   <p className="text-xs text-white/80 max-w-md mx-auto">
                     {festival.enabled && festival.theme !== 'none'
-                      ? `Active 3D Theme: ${festival.theme.replace('_', ' ').toUpperCase()} · ${festival.particleCount} 3D particles`
-                      : 'Festival decorations are currently turned off — toggle them on in Seasons & Festivals.'}
+                      ? `Theme: ${festival.theme.replace('_', ' ').toUpperCase()}`
+                      : 'Festival decorations are currently turned off — configure them in Seasons & Festivals.'}
                   </p>
                 </div>
               ) : (
@@ -381,31 +378,28 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                     {countdown.enabled && (
                       <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/30 border border-white/15 text-[10px] font-bold text-amber-200">
                         <span>{countdown.label || 'Season Launch'}:</span>
-                        <span className="font-mono text-white">07d : 14h : 32m</span>
+                        <span className="font-mono text-white tabular-nums">
+                          {countdownBreakdown.isExpired
+                            ? countdown.liveMessage || 'LIVE NOW!'
+                            : `${padCountdownUnit(countdownBreakdown.days)}d : ${padCountdownUnit(
+                                countdownBreakdown.hours
+                              )}h : ${padCountdownUnit(countdownBreakdown.minutes)}m : ${padCountdownUnit(
+                                countdownBreakdown.seconds
+                              )}s`}
+                        </span>
                       </div>
                     )}
                   </div>
 
-                  {/* Hero Mascot Preview */}
-                  {draft.showMascot && draft.heroLayout !== 'centered' && (
-                    <div
-                      className={`shrink-0 ${animated ? 'admin-float-slow' : ''}`}
-                    >
-                      {draft.mascotUrl && !mascotError ? (
-                        <img
-                          src={draft.mascotUrl}
-                          alt="Hero Mascot Preview"
-                          onError={() => setMascotError(true)}
-                          className="w-24 h-24 sm:w-32 sm:h-32 object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.45)]"
-                        />
-                      ) : (
-                        <div
-                          className="w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center border-2 border-white/25 bg-white/10 text-xs font-extrabold uppercase"
-                          style={{ borderRadius: `${cardRadiusPx}px` }}
-                        >
-                          Mascot
-                        </div>
-                      )}
+                  {/* Hero Mascot Preview (Shown across centered, left, and right layouts when showMascot is true) */}
+                  {draft.showMascot && (
+                    <div className="shrink-0">
+                      <BrandLogo
+                        logoUrl={draft.mascotUrl || draft.logoUrl}
+                        alt="Hero Mascot Preview"
+                        floating={animated}
+                        className="w-24 h-24 sm:w-32 sm:h-32 object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.45)]"
+                      />
                     </div>
                   )}
                 </div>

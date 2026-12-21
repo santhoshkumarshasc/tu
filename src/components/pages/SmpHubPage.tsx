@@ -16,6 +16,7 @@ import {
   Terminal,
   Users,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import {
   DEFAULT_SMP_COMMANDS,
   DEFAULT_SMP_CONFIG,
@@ -23,6 +24,7 @@ import {
   type SmpCommandItem,
   type SmpEventItem,
 } from '../../types';
+import { BrandLogo } from '../BrandLogo';
 
 interface SmpHubPageProps {
   config: RecruitmentConfig;
@@ -263,8 +265,17 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-8 sm:space-y-10">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]">
-          <div className="max-w-3xl">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: 'easeOut' }}
+          className="relative overflow-hidden site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)] flex flex-col md:flex-row md:items-center justify-between gap-8"
+        >
+          <div
+            aria-hidden="true"
+            className="hero-glow-breathe pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-emerald-400/20 blur-3xl"
+          />
+          <div className="relative z-10 max-w-3xl">
             <p className="text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
               {smp.seasonName} · {smp.version} · {smp.difficulty} Survival
             </p>
@@ -277,22 +288,26 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <button
+              <motion.button
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={onNavigateLeaderboard}
-                className="cursor-pointer inline-flex items-center gap-2 whitespace-nowrap bg-white rounded-full px-6 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wider site-ink-text hover:site-surface-bg transition-colors"
+                className="admin-sheen cursor-pointer inline-flex items-center gap-2 whitespace-nowrap bg-white rounded-full px-6 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wider site-ink-text hover:site-surface-bg transition-colors"
               >
                 <span>View Leaderboard</span>
                 <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
+              </motion.button>
+              <motion.button
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.96 }}
                 type="button"
                 onClick={onNavigateRules}
                 className="cursor-pointer inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/30 bg-white/10 px-5 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white transition hover:bg-white/20"
               >
                 <ShieldCheck className="h-4 w-4 site-on-dark-accent" />
                 <span>Read Server Rules</span>
-              </button>
+              </motion.button>
               {quickLinks.map((link) => (
                 <a
                   key={link.label}
@@ -307,10 +322,24 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               ))}
             </div>
           </div>
-        </section>
+
+          <div className="relative z-10 shrink-0 self-center md:self-auto">
+            <BrandLogo
+              logoUrl={config.siteCustomization.logoUrl}
+              alt={`${config.channelName} logo`}
+              floating
+              className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_16px_30px_rgba(0,0,0,0.45)]"
+            />
+          </div>
+        </motion.section>
 
         {/* Live Status Banner (Separate top card above IP section) */}
-        <section>
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.15 }}
+          transition={{ duration: 0.4, ease: 'easeOut' }}
+        >
           <div className="site-banner-bg text-white rounded-3xl p-5 sm:p-8 lg:p-10 shadow-[0_18px_40px_rgba(0,0,0,0.18)] grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
             <div className="lg:col-span-5">
               <div className="aspect-[16/10] w-full rounded-2xl overflow-hidden site-header-bg shadow-inner flex flex-col items-center justify-center gap-2.5 p-6 text-center">
@@ -420,10 +449,16 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               </div>
             </div>
           </div>
-        </section>
+        </motion.section>
 
         {/* Server Join IP Cards */}
-        <section className="rounded-3xl border site-ink-soft-border bg-white p-5 sm:p-8 shadow-[0_12px_30px_rgba(0,0,0,0.08)]">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.15 }}
+          transition={{ duration: 0.4, ease: 'easeOut' }}
+          className="rounded-3xl border site-ink-soft-border bg-white p-5 sm:p-8 shadow-[0_12px_30px_rgba(0,0,0,0.08)]"
+        >
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             {/* Java Join */}
             <div className="rounded-2xl site-page-bg p-5">
@@ -510,7 +545,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             <span>·</span>
             <span className="tabular-nums">Market Coords: {smp.marketCoords}</span>
           </div>
-        </section>
+        </motion.section>
 
         {/* Featured Realms & Warps */}
         <section className="space-y-4">
@@ -541,10 +576,15 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-              {resolvedWarps.map((warp) => (
-                <article
+              {resolvedWarps.map((warp, idx) => (
+                <motion.article
                   key={warp.id}
-                  className="rounded-2xl border site-ink-soft-border group flex flex-col overflow-hidden bg-white p-3 shadow-[0_12px_30px_rgba(0,0,0,0.08)] hover:-translate-y-0.5 transition-transform"
+                  initial={{ opacity: 0, y: 20 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.12 }}
+                  transition={{ duration: 0.38, delay: (idx % 3) * 0.07, ease: 'easeOut' }}
+                  whileHover={{ y: -4 }}
+                  className="rounded-2xl border site-ink-soft-border group flex flex-col overflow-hidden bg-white p-3 shadow-[0_12px_30px_rgba(0,0,0,0.08)]"
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl site-surface-bg flex items-center justify-center">
                     {warp.imageUrl ? (
@@ -595,7 +635,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                       </div>
                     )}
                   </div>
-                </article>
+                </motion.article>
               ))}
             </div>
           )}
@@ -604,7 +644,13 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         {/* Interactive Utility Tools: Portal Calculator & Claim Estimator */}
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Nether Portal Calculator */}
-          <div className="rounded-3xl border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)] lg:col-span-7 sm:p-7">
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.4, ease: 'easeOut' }}
+            className="rounded-3xl border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)] lg:col-span-7 sm:p-7"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text">
@@ -711,10 +757,16 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 </button>
               )}
             </div>
-          </div>
+          </motion.div>
 
           {/* Claim Blocks Estimator */}
-          <div className="rounded-3xl flex flex-col justify-between border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)] lg:col-span-5 sm:p-7">
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.4, delay: 0.08, ease: 'easeOut' }}
+            className="rounded-3xl flex flex-col justify-between border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)] lg:col-span-5 sm:p-7"
+          >
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text">
                 Land Protection Planner
@@ -770,7 +822,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 <div className="text-xs site-ink-muted">approx. base size</div>
               </div>
             </div>
-          </div>
+          </motion.div>
         </section>
 
         {/* Command Reference */}
@@ -896,12 +948,17 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-              {resolvedEvents.map((event) => {
+              {resolvedEvents.map((event, idx) => {
                 const hasValidStart =
                   Boolean(event.startIso) && !Number.isNaN(Date.parse(event.startIso));
                 return (
-                  <div
+                  <motion.div
                     key={event.id}
+                    initial={{ opacity: 0, y: 18 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.12 }}
+                    transition={{ duration: 0.36, delay: (idx % 3) * 0.06, ease: 'easeOut' }}
+                    whileHover={{ y: -3 }}
                     className="rounded-3xl flex flex-col justify-between border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)]"
                   >
                     <div>
@@ -942,7 +999,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                         <span>Add to Calendar (.ics)</span>
                       </button>
                     )}
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
@@ -950,7 +1007,13 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         </section>
 
         {/* How to Join Guide */}
-        <section className="rounded-3xl site-banner-bg p-6 text-white shadow-[0_18px_40px_rgba(0,0,0,0.18)] sm:p-9">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.15 }}
+          transition={{ duration: 0.4, ease: 'easeOut' }}
+          className="rounded-3xl site-banner-bg p-6 text-white shadow-[0_18px_40px_rgba(0,0,0,0.18)] sm:p-9"
+        >
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="text-xs font-extrabold uppercase tracking-[0.12em] site-on-dark-accent">
@@ -966,8 +1029,10 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 { id: 'java' as JoinTab, label: 'Java Edition' },
                 { id: 'bedrock' as JoinTab, label: 'Bedrock / MCPE' },
               ].map((tab) => (
-                <button
+                <motion.button
                   key={tab.id}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.96 }}
                   type="button"
                   onClick={() => setJoinTab(tab.id)}
                   className={`cursor-pointer rounded-full px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition ${
@@ -977,12 +1042,18 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   }`}
                 >
                   {tab.label}
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>
 
-          <div className="mt-7 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <motion.div
+            key={joinTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+            className="mt-7 grid grid-cols-1 gap-4 md:grid-cols-3"
+          >
             {joinTab === 'java' && (
               <>
                 <div className="rounded-2xl bg-white/10 p-5 text-white">
@@ -1045,8 +1116,8 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 </div>
               </>
             )}
-          </div>
-        </section>
+          </motion.div>
+        </motion.section>
       </div>
     </div>
   );

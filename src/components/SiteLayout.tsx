@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, Menu, Pickaxe, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Menu, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { DEFAULT_SMP_CONFIG, type RecruitmentConfig } from '../types';
+import { BrandLogo } from './BrandLogo';
 import { FestivalDecorations } from './FestivalDecorations';
 import { resolveFestivalConfig } from '../utils/festivalUtils';
 
@@ -37,15 +38,10 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
   children,
 }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [logoFailed, setLogoFailed] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
 
   const custom = config.siteCustomization;
   const smp = { ...DEFAULT_SMP_CONFIG, ...(custom.smpConfig || {}) };
-
-  useEffect(() => {
-    setLogoFailed(false);
-  }, [custom.logoUrl]);
 
   const handleNav = (page: PublicPage) => {
     setMobileNavOpen(false);
@@ -114,21 +110,13 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
               e.preventDefault();
               handleNav('home');
             }}
-            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0"
+            className="group inline-flex items-center gap-2.5 whitespace-nowrap shrink-0"
           >
-            {!logoFailed && custom.logoUrl ? (
-              <img
-                src={custom.logoUrl}
-                alt={`${config.channelName} logo`}
-                referrerPolicy="no-referrer"
-                onError={() => setLogoFailed(true)}
-                className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0"
-              />
-            ) : (
-              <span className="w-9 h-9 rounded-full site-accent-soft-bg flex items-center justify-center site-on-dark-accent shrink-0">
-                <Pickaxe className="w-5 h-5" />
-              </span>
-            )}
+            <BrandLogo
+              logoUrl={custom.logoUrl}
+              alt={`${config.channelName} logo`}
+              className="w-10 h-10 sm:w-12 sm:h-12 object-contain shrink-0 transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_4px_10px_rgba(0,0,0,0.3)]"
+            />
             <span className="font-poster text-xl sm:text-2xl font-extrabold uppercase tracking-wider text-white">
               {config.channelName}
             </span>
@@ -216,7 +204,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
               <button
                 type="button"
                 onClick={() => handleNav('smp')}
-                className="hidden sm:inline-flex cursor-pointer items-center gap-2 px-5 py-2.5 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider shadow-[0_6px_18px_rgba(0,0,0,0.2)] hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex relative overflow-hidden admin-sheen cursor-pointer items-center gap-2 px-5 py-2.5 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider shadow-[0_6px_18px_rgba(0,0,0,0.2)] hover:-translate-y-0.5 hover:opacity-95 transition-all whitespace-nowrap shrink-0"
               >
                 {custom.headerCtaLabel || 'JOIN SMP'}
               </button>
@@ -234,7 +222,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 
         {/* Mobile Drawer */}
         {mobileNavOpen && (
-          <div className="lg:hidden site-footer-bg border-t border-white/10 py-4 site-on-dark-text">
+          <div className="lg:hidden site-footer-bg border-t border-white/10 py-4 site-on-dark-text admin-panel-enter">
             <div className="site-container flex flex-col gap-3 text-sm font-bold uppercase tracking-wider">
               <button type="button" onClick={() => handleNav('home')} className="text-left py-1.5 uppercase hover:opacity-80">
                 {custom.navHomeLabel || 'HOME'}
@@ -312,8 +300,10 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
       {/* FESTIVAL GARLANDS, BANNER & AMBIENT DECORATIONS */}
       <FestivalDecorations config={resolveFestivalConfig(custom)} />
 
-      {/* ACTIVE PAGE CONTENT */}
-      <main className="flex-1">{children}</main>
+      {/* ACTIVE PAGE CONTENT WITH ROUTE ENTER ANIMATION */}
+      <main key={activePage} className="flex-1 page-view-enter">
+        {children}
+      </main>
 
       {/* GROUNDED DARK EDITORIAL FOOTER */}
       <footer className="site-footer-bg site-on-dark-text mt-auto">
@@ -322,17 +312,12 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
             <div className={`${showFooterExploreLinks ? 'md:col-span-7' : 'md:col-span-12'} space-y-4`}>
               <div className="flex items-center gap-3.5">
                 <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 flex items-center justify-center">
-                  {!logoFailed && custom.logoUrl ? (
-                    <img
-                      src={custom.logoUrl}
-                      alt={`${config.channelName} emblem`}
-                      referrerPolicy="no-referrer"
-                      onError={() => setLogoFailed(true)}
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <Pickaxe className="w-7 h-7 site-on-dark-accent" />
-                  )}
+                  <BrandLogo
+                    logoUrl={custom.logoUrl}
+                    alt={`${config.channelName} emblem`}
+                    floating
+                    className="w-full h-full object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.35)]"
+                  />
                 </div>
                 <div>
                   <p className="font-poster text-2xl font-extrabold uppercase tracking-wider text-white leading-none">

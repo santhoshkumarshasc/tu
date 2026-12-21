@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   DEFAULT_SMP_CONFIG,
   type RecruitmentConfig,
 } from '../../types';
+import { BrandLogo } from '../BrandLogo';
 import { resolveBrandTokens, type PublicPage } from '../SiteLayout';
 import { LaunchCountdown } from '../LaunchCountdown';
 import { getSeasonalScheduleStatus, resolveFestivalConfig } from '../../utils/festivalUtils';
@@ -36,11 +37,6 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
   const configuredWarps = custom.smpWarps || [];
   const [activeScenarioId, setActiveScenarioId] = useState<string>(scenarios[0]?.id || 'grief');
   const [realmFilter, setRealmFilter] = useState<RealmFilter>('All');
-  const [mascotFailed, setMascotFailed] = useState(false);
-
-  useEffect(() => {
-    setMascotFailed(false);
-  }, [custom.mascotUrl]);
 
   const activeScenario = scenarios.find((s) => s.id === activeScenarioId) || scenarios[0];
   const availableDimensions: RealmFilter[] = Array.from(
@@ -105,6 +101,16 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
     <div className="pb-14 sm:pb-20">
       {/* FULL-BLEED THEMEABLE HERO BAND */}
       <section className="relative site-hero-band text-white overflow-hidden">
+        {/* Soft continuous breathing aura behind hero */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 hero-glow-breathe"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--hero-start, #86efac) 48%, transparent), transparent 65%)',
+          }}
+        />
+
         {/* Giant faint ghost watermark behind */}
         {watermarkText && (
           <div
@@ -142,37 +148,46 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
               <div className="absolute inset-x-0 top-1 sm:top-4 z-10 flex items-center justify-center pointer-events-none select-none">
                 <div className="w-full flex items-center justify-center gap-3 sm:gap-8 lg:gap-14 text-center px-2">
                   {leftHeadline && (
-                    <span className="font-poster font-extrabold uppercase text-white leading-[0.82] tracking-tight text-[clamp(3.1rem,10.5vw,10rem)]">
+                    <motion.span
+                      initial={{ opacity: 0, x: -24 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                      className="font-poster font-extrabold uppercase text-white leading-[0.82] tracking-tight text-[clamp(3.1rem,10.5vw,10rem)]"
+                    >
                       {leftHeadline}
-                    </span>
+                    </motion.span>
                   )}
                   {rightHeadline && (
-                    <span className="font-poster font-extrabold uppercase text-white leading-[0.82] tracking-tight text-[clamp(3.1rem,10.5vw,10rem)]">
+                    <motion.span
+                      initial={{ opacity: 0, x: 24 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                      className="font-poster font-extrabold uppercase text-white leading-[0.82] tracking-tight text-[clamp(3.1rem,10.5vw,10rem)]"
+                    >
                       {rightHeadline}
-                    </span>
+                    </motion.span>
                   )}
                 </div>
               </div>
 
-              {/* Front layer: Borderless Grounded Logo overlapping the headline */}
+              {/* Front layer: Borderless Grounded Logo overlapping the headline with gentle live float */}
               <motion.div
                 initial={{ opacity: 0, y: 18, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ duration: 0.45 }}
                 className="relative z-20 flex flex-col items-center justify-end pt-10 sm:pt-12"
               >
-                {!mascotFailed && custom.mascotUrl ? (
-                  <img
-                    src={custom.mascotUrl}
-                    alt={`${config.channelName} Logo`}
-                    referrerPolicy="no-referrer"
-                    onError={() => setMascotFailed(true)}
-                    className="h-[245px] sm:h-[325px] md:h-[365px] lg:h-[405px] w-auto object-contain object-bottom -mb-14 sm:-mb-20 drop-shadow-[0_24px_34px_rgba(0,0,0,0.45)] select-none"
-                  />
-                ) : (
-                  <div className="h-56 w-56 rounded-3xl site-accent-bg flex items-center justify-center text-white font-poster text-3xl uppercase">
+                {!custom.mascotUrl && !custom.logoUrl ? (
+                  <div className="admin-float-slow h-56 w-56 rounded-3xl site-accent-bg flex items-center justify-center text-white font-poster text-3xl uppercase">
                     {config.channelName}
                   </div>
+                ) : (
+                  <BrandLogo
+                    logoUrl={custom.mascotUrl || custom.logoUrl}
+                    alt={`${config.channelName} Logo`}
+                    floating
+                    className="h-[245px] sm:h-[325px] md:h-[365px] lg:h-[405px] w-auto object-contain object-bottom -mb-14 sm:-mb-20 drop-shadow-[0_24px_34px_rgba(0,0,0,0.45)] select-none"
+                  />
                 )}
               </motion.div>
             </div>
@@ -180,14 +195,24 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
             <div className="mt-6 sm:mt-8 flex flex-col items-center justify-center text-center min-h-[150px] sm:min-h-[200px] px-2">
               <div className="w-full flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:gap-x-7 text-center">
                 {leftHeadline && (
-                  <span className="font-poster font-extrabold uppercase text-white leading-[0.88] tracking-tight text-[clamp(3.2rem,10.5vw,9.5rem)]">
+                  <motion.span
+                    initial={{ opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45 }}
+                    className="font-poster font-extrabold uppercase text-white leading-[0.88] tracking-tight text-[clamp(3.2rem,10.5vw,9.5rem)]"
+                  >
                     {leftHeadline}
-                  </span>
+                  </motion.span>
                 )}
                 {rightHeadline && (
-                  <span className="font-poster font-extrabold uppercase text-white leading-[0.88] tracking-tight text-[clamp(3.2rem,10.5vw,9.5rem)]">
+                  <motion.span
+                    initial={{ opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45, delay: 0.08 }}
+                    className="font-poster font-extrabold uppercase text-white leading-[0.88] tracking-tight text-[clamp(3.2rem,10.5vw,9.5rem)]"
+                  >
                     {rightHeadline}
-                  </span>
+                  </motion.span>
                 )}
               </div>
             </div>
@@ -206,20 +231,24 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
         <section className="site-container relative z-20 mt-4 sm:mt-6">
           <div className="max-w-2xl mx-auto text-center flex flex-col items-center space-y-4 px-2">
             <div className="mt-4 sm:mt-6 flex flex-wrap justify-center gap-3">
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ y: -2, scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={() => onNavigate('smp')}
-                className="cursor-pointer inline-flex items-center gap-2 px-7 py-3 rounded-full site-deep-btn text-xs sm:text-sm font-extrabold uppercase tracking-wider site-shadow-card transition-all"
+                className="relative overflow-hidden admin-sheen cursor-pointer inline-flex items-center gap-2 px-7 py-3 rounded-full site-deep-btn text-xs sm:text-sm font-extrabold uppercase tracking-wider site-shadow-card transition-all"
               >
                 {custom.heroPrimaryCta || 'Explore SMP Hub'}
-              </button>
-              <button
+              </motion.button>
+              <motion.button
                 type="button"
+                whileHover={{ y: -2, scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={() => onNavigate('leaderboard')}
                 className="cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white site-ink-text border site-ink-soft-border text-xs sm:text-sm font-extrabold uppercase tracking-wider site-shadow-card hover:site-surface-bg transition-colors"
               >
                 {custom.heroSecondaryCta || 'View Leaderboard'}
-              </button>
+              </motion.button>
             </div>
             <p className="font-body font-bold text-lg sm:text-2xl site-ink-text max-w-lg leading-snug">
               {resolveBrandTokens(dockTagline, config.channelName)}
@@ -281,12 +310,17 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {filteredWarps.map((warp) => (
-                <button
+              {filteredWarps.map((warp, idx) => (
+                <motion.button
                   key={warp.id}
                   type="button"
+                  initial={{ opacity: 0, y: 18 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.12 }}
+                  transition={{ duration: 0.36, delay: Math.min(idx * 0.06, 0.24) }}
+                  whileHover={{ y: -4 }}
                   onClick={() => onNavigate('smp')}
-                  className="cursor-pointer text-left bg-white rounded-2xl p-3 site-shadow-card hover:-translate-y-1 transition-transform group flex flex-col"
+                  className="cursor-pointer text-left bg-white rounded-2xl p-3 site-shadow-card transition-shadow hover:shadow-xl group flex flex-col"
                 >
                   <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden site-surface-bg flex items-center justify-center">
                     {warp.imageUrl ? (
@@ -321,7 +355,7 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                       {warp.summary}
                     </p>
                   </div>
-                </button>
+                </motion.button>
               ))}
             </div>
           )}
@@ -331,7 +365,13 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
       {/* FAIR & PROTECTED BANNER */}
       {showShieldBanner && (
         <section className="site-container mt-14 sm:mt-18">
-          <div className="site-banner-bg text-white rounded-3xl p-5 sm:p-8 lg:p-10 shadow-[0_18px_40px_rgba(0,0,0,0.18)] grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.45 }}
+            className="site-banner-bg text-white rounded-3xl p-5 sm:p-8 lg:p-10 shadow-[0_18px_40px_rgba(0,0,0,0.18)] grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center"
+          >
             <div className="lg:col-span-5">
               <div className="aspect-[16/10] w-full rounded-2xl overflow-hidden site-header-bg shadow-inner flex items-center justify-center">
                 {secondaryWarp?.imageUrl ? (
@@ -385,14 +425,20 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                 ))}
               </div>
             </div>
-          </div>
+          </motion.div>
         </section>
       )}
 
       {/* SOFT TINTED SUPPORT & COMMUNITY STRIP */}
       {custom.showChatDemoSection && activeScenario && (
         <section className="site-container mt-8 sm:mt-10">
-          <div className="site-surface-bg rounded-3xl p-5 sm:p-8 site-shadow-card grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.42 }}
+            className="site-surface-bg rounded-3xl p-5 sm:p-8 site-shadow-card grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
+          >
             <div className="lg:col-span-7 space-y-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 {scenarios.map((sc) => (
@@ -400,9 +446,9 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                     key={sc.id}
                     type="button"
                     onClick={() => setActiveScenarioId(sc.id)}
-                    className={`cursor-pointer py-1.5 px-3.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
+                    className={`cursor-pointer py-1.5 px-3.5 rounded-full text-xs font-bold transition-all whitespace-nowrap ${
                       activeScenario.id === sc.id
-                        ? 'site-header-bg text-white'
+                        ? 'site-header-bg text-white scale-[1.03]'
                         : 'bg-white/80 site-ink-text hover:bg-white'
                     }`}
                   >
@@ -411,7 +457,13 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                 ))}
               </div>
 
-              <div className="bg-white rounded-2xl p-4 sm:p-5 space-y-2.5 text-sm shadow-[0_6px_18px_rgba(0,0,0,0.06)]">
+              <motion.div
+                key={activeScenario.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22 }}
+                className="bg-white rounded-2xl p-4 sm:p-5 space-y-2.5 text-sm shadow-[0_6px_18px_rgba(0,0,0,0.06)]"
+              >
                 <div>
                   <span className="font-bold site-accent-text">{activeScenario.viewer}:</span>{' '}
                   <span className="site-ink-text">{activeScenario.message}</span>
@@ -424,7 +476,7 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                   <MessageSquare className="w-4 h-4 shrink-0 site-accent-text" />
                   <span>{activeScenario.reply}</span>
                 </div>
-              </div>
+              </motion.div>
             </div>
 
             <div className="lg:col-span-5 text-center lg:text-left space-y-3">
@@ -451,7 +503,7 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                 </button>
               </div>
             </div>
-          </div>
+          </motion.div>
         </section>
       )}
     </div>
