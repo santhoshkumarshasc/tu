@@ -27,6 +27,7 @@ import {
 } from './types';
 import {
   getAdminSessionInfo,
+  loadCachedRecruitmentConfig,
   mapActivityLogDoc,
   mapAdminDoc,
   mapAdminInviteConfigDoc,
@@ -34,6 +35,7 @@ import {
   mapCustomAdminDoc,
   mapDiscordConfigDoc,
   mapRecruitmentConfigDoc,
+  saveCachedRecruitmentConfig,
   warmDiscordServerRelay,
 } from './services/firestoreService';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -231,12 +233,13 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminPermissions, setAdminPermissions] = useState<AdminPermissions | null>(null);
+  const [adminSource, setAdminSource] = useState<'owner' | 'admins' | 'custom_admins' | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const adminViewedPublicRef = useRef(false);
 
-  const [config, setConfig] = useState<RecruitmentConfig>({
-    ...DEFAULT_RECRUITMENT_CONFIG,
-    updatedAt: null,
+  const [config, setConfig] = useState<RecruitmentConfig>(() => {
+    const cached = loadCachedRecruitmentConfig();
+    return cached || { ...DEFAULT_RECRUITMENT_CONFIG, updatedAt: null };
   });
   const [applications] = useState<ModeratorApplication[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailDeliveryLog[]>([]);
@@ -272,6 +275,8 @@ export function App() {
       '--btn-radius',
       custom.cardRadius === 'sharp' ? '4px' : custom.cardRadius === 'soft' ? '9999px' : '12px'
     );
+
+    upsertMetaTag('name', 'theme-color', custom.headerBgColor || '#0B3B24');
 
     const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (iconLink && custom.logoUrl) {
@@ -341,20 +346,24 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Validate Firestore connection on boot + public recruitment_config/global listener
+  // Single real-time Firestore listener (cache-first + server sync, no duplicate startup read)
   useEffect(() => {
-    void testConnection();
     const unsub = onSnapshot(
       doc(db, 'recruitment_config', 'global'),
+      { includeMetadataChanges: true },
       (snap) => {
         if (snap.exists()) {
-          setConfig(mapRecruitmentConfigDoc(snap.data()));
-        } else {
+          const data = snap.data();
+          setConfig(mapRecruitmentConfigDoc(data));
+          if (!snap.metadata.fromCache) {
+            saveCachedRecruitmentConfig(data);
+          }
+        } else if (!snap.metadata.fromCache) {
           setConfig({ ...DEFAULT_RECRUITMENT_CONFIG, updatedAt: null });
         }
       },
       () => {
-        // Keep built-in defaults if offline or rules uninitialized
+        void testConnection();
       }
     );
     return () => unsub();
@@ -368,9 +377,11 @@ export function App() {
         adminViewedPublicRef.current = false;
         setIsAdmin(false);
         setAdminPermissions(null);
+        setAdminSource(null);
         setEmailLogs([]);
         setActivityLogs([]);
         setAdmins([]);
+        setCustomAdmins([]);
         setDiscordConfig(null);
         setInviteConfig(null);
         setAdminInvites([]);
@@ -380,6 +391,7 @@ export function App() {
       const session = await getAdminSessionInfo(firebaseUser);
       setIsAdmin(session.isAdmin);
       setAdminPermissions(session.permissions);
+      setAdminSource(session.source || null);
       setAuthReady(true);
 
       const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -391,12 +403,38 @@ export function App() {
     return () => unsub();
   }, []);
 
-  // Keep delegated team member's own permissions synced in real time
+  // Keep delegated or custom email-based admin's own permissions synced in real time
   const uid = user?.uid || null;
   const userEmail = user?.email || '';
   useEffect(() => {
     if (!authReady || !uid || !isAdmin) return;
-    if (isBootstrappedAdminEmail(userEmail)) return;
+    if (isBootstrappedAdminEmail(userEmail) || adminSource === 'owner') return;
+
+    const normalizedEmail = userEmail.trim().toLowerCase();
+    if (adminSource === 'custom_admins' && normalizedEmail) {
+      const unsub = onSnapshot(
+        doc(db, 'custom_admins', normalizedEmail),
+        (snap) => {
+          if (!snap.exists() || snap.data().status !== 'active') {
+            setIsAdmin(false);
+            setAdminPermissions(null);
+            setAdminSource(null);
+            return;
+          }
+          const data = snap.data();
+          setAdminPermissions(
+            resolveAdminPermissions(
+              data.permissions as Partial<AdminPermissions> | undefined,
+              true
+            )
+          );
+        },
+        () => {
+          // Ignore transient permission errors during sign-out
+        }
+      );
+      return () => unsub();
+    }
 
     const unsub = onSnapshot(
       doc(db, 'admins', uid),
@@ -404,6 +442,7 @@ export function App() {
         if (!snap.exists()) {
           setIsAdmin(false);
           setAdminPermissions(null);
+          setAdminSource(null);
           return;
         }
         const data = snap.data();
@@ -419,7 +458,7 @@ export function App() {
       }
     );
     return () => unsub();
-  }, [authReady, uid, isAdmin, userEmail]);
+  }, [authReady, uid, isAdmin, userEmail, adminSource]);
 
   // Permission-scoped admin live Firestore listeners
   useEffect(() => {

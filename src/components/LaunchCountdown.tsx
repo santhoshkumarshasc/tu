@@ -38,8 +38,8 @@ export const LaunchCountdown: React.FC<LaunchCountdownProps> = ({
 
   const isPosterBack = variant === 'poster_back';
   const isLight = tone === 'light';
-  const textPrimary = isLight ? 'text-white' : 'text-[#052E16]';
-  const textMuted = isLight ? 'text-emerald-100/75' : 'text-[#052E16]/75';
+  const textPrimary = isLight ? 'text-white' : 'site-ink-text';
+  const textMuted = isLight ? 'site-on-dark-muted' : 'site-ink-muted';
 
   return (
     <div

@@ -216,15 +216,15 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-8 sm:space-y-10">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
+        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]">
           <div className="max-w-3xl">
-            <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
+            <p className="text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
               {smp.seasonName} · {smp.version} · {smp.difficulty} Survival
             </p>
             <h1 className="font-poster text-balance mt-2 text-[clamp(2.25rem,4.8vw,4rem)] font-extrabold uppercase leading-none text-white">
               {config.channelName} SMP HUB
             </h1>
-            <p className="mt-3 max-w-2xl text-sm sm:text-base leading-relaxed text-emerald-50/85">
+            <p className="mt-3 max-w-2xl text-sm sm:text-base leading-relaxed site-on-dark-text">
               Connect from Java or Bedrock (MCPE), explore server realms, search
               survival commands, calculate Nether portal links, and track weekly community events.
             </p>
@@ -233,7 +233,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               <button
                 type="button"
                 onClick={onNavigateLeaderboard}
-                className="cursor-pointer inline-flex items-center gap-2 whitespace-nowrap bg-white rounded-full px-6 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#0B3B24] hover:bg-green-50 transition-colors"
+                className="cursor-pointer inline-flex items-center gap-2 whitespace-nowrap bg-white rounded-full px-6 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wider site-ink-text hover:site-surface-bg transition-colors"
               >
                 <span>View Leaderboard</span>
                 <ArrowRight className="h-4 w-4" />
@@ -243,7 +243,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 onClick={onNavigateRules}
                 className="cursor-pointer inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-white/30 bg-white/10 px-5 py-3 text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white transition hover:bg-white/20"
               >
-                <ShieldCheck className="h-4 w-4 text-green-300" />
+                <ShieldCheck className="h-4 w-4 site-on-dark-accent" />
                 <span>Read Server Rules</span>
               </button>
               {quickLinks.map((link) => (
@@ -263,7 +263,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         </section>
 
         {/* Server Join & Real Status Lookup */}
-        <section className="rounded-3xl border border-[#0B3B24]/10 bg-white p-5 sm:p-8 shadow-[0_12px_30px_rgba(5,46,22,0.08)]">
+        <section className="rounded-3xl border site-ink-soft-border bg-white p-5 sm:p-8 shadow-[0_12px_30px_rgba(0,0,0,0.08)]">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* Java Join */}
             <div className="rounded-2xl site-page-bg p-5 lg:col-span-4">
@@ -301,25 +301,25 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             {/* Bedrock Join */}
             <div className="rounded-2xl site-page-bg p-5 lg:col-span-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold uppercase tracking-[0.1em] text-green-700">
+                <span className="text-xs font-extrabold uppercase tracking-[0.1em] site-accent-text">
                   Bedrock / MCPE (Mobile)
                 </span>
-                <Smartphone className="h-4 w-4 text-green-700" />
+                <Smartphone className="h-4 w-4 site-accent-text" />
               </div>
-              <div className="mt-2 font-mono text-lg font-bold text-[#052E16] tabular-nums break-all">
+              <div className="mt-2 font-mono text-lg font-bold site-ink-text tabular-nums break-all">
                 {smp.bedrockIp}
               </div>
-              <div className="mt-1 text-xs text-[#052E16]/70 tabular-nums">
+              <div className="mt-1 text-xs site-ink-muted tabular-nums">
                 Port {smp.bedrockPort} · {smp.crossplayEnabled ? 'Crossplay Enabled' : 'Bedrock Only'}
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => handleCopy('bedrock', smp.bedrockIp)}
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border border-[#0B3B24]/15 bg-white px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-[#052E16] hover:bg-[#DCFCE7] transition-colors"
+                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border site-ink-soft-border bg-white px-4 py-2 text-xs font-extrabold uppercase tracking-wider site-ink-text hover:site-surface-bg transition-colors"
                 >
                   {copiedKey === 'bedrock' ? (
-                    <Check className="h-3.5 w-3.5 text-green-700" />
+                    <Check className="h-3.5 w-3.5 site-accent-text" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
@@ -328,10 +328,10 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 <button
                   type="button"
                   onClick={() => handleCopy('port', smp.bedrockPort)}
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border border-[#0B3B24]/15 bg-white px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-[#052E16] hover:bg-[#DCFCE7] transition-colors tabular-nums"
+                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border site-ink-soft-border bg-white px-4 py-2 text-xs font-extrabold uppercase tracking-wider site-ink-text hover:site-surface-bg transition-colors tabular-nums"
                 >
                   {copiedKey === 'port' ? (
-                    <Check className="h-3.5 w-3.5 text-green-700" />
+                    <Check className="h-3.5 w-3.5 site-accent-text" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
@@ -341,22 +341,22 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             </div>
 
             {/* Real On-Demand Status Check */}
-            <div className="flex flex-col justify-between rounded-2xl border border-[#0B3B24]/10 bg-white p-5 lg:col-span-4">
+            <div className="flex flex-col justify-between rounded-2xl border site-ink-soft-border bg-white p-5 lg:col-span-4">
               <div>
-                <div className="text-xs font-extrabold uppercase tracking-[0.1em] text-green-700">
+                <div className="text-xs font-extrabold uppercase tracking-[0.1em] site-accent-text">
                   Live Server Check
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-[#052E16]/75">
-                  Query <span className="font-mono font-bold text-[#052E16]">{smp.statusQueryHost || smp.javaIp}</span>{' '}
+                <p className="mt-1 text-xs leading-relaxed site-ink-muted">
+                  Query <span className="font-mono font-bold site-ink-text">{smp.statusQueryHost || smp.javaIp}</span>{' '}
                   directly for live reachability and player count.
                 </p>
                 {statusResult && (
-                  <div className="mt-3 rounded-xl bg-[#F0FDF4] p-3 text-xs">
+                  <div className="mt-3 rounded-xl site-page-bg p-3 text-xs">
                     {!statusResult.ok ? (
                       <p className="font-bold text-red-800">{statusResult.error}</p>
                     ) : statusResult.online ? (
-                      <div className="space-y-1 text-[#052E16]">
-                        <div className="font-extrabold text-green-800">
+                      <div className="space-y-1 site-ink-text">
+                        <div className="font-extrabold site-accent-text">
                           Online ·{' '}
                           <span className="tabular-nums">
                             {statusResult.playersOnline ?? 0}/{statusResult.playersMax ?? 0}
@@ -364,14 +364,14 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                           players
                         </div>
                         {statusResult.version && (
-                          <div className="text-[#052E16]/75">Version: {statusResult.version}</div>
+                          <div className="site-ink-muted">Version: {statusResult.version}</div>
                         )}
                         {statusResult.motd && (
-                          <div className="text-[#052E16]/75 line-clamp-2">{statusResult.motd}</div>
+                          <div className="site-ink-muted line-clamp-2">{statusResult.motd}</div>
                         )}
                       </div>
                     ) : (
-                      <div className="font-bold text-[#052E16]/75">
+                      <div className="font-bold site-ink-muted">
                         Server reported offline or unreachable for{' '}
                         <span className="font-mono">{statusResult.host}</span>.
                       </div>
@@ -394,7 +394,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   type="button"
                   disabled={statusLoading}
                   onClick={() => handleCheckStatus('bedrock')}
-                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border border-[#0B3B24]/15 site-page-bg px-4 py-2 text-xs font-extrabold uppercase tracking-wider site-ink-text hover:opacity-85 disabled:opacity-60 transition-opacity"
+                  className="cursor-pointer rounded-full inline-flex items-center gap-1.5 border site-ink-soft-border site-page-bg px-4 py-2 text-xs font-extrabold uppercase tracking-wider site-ink-text hover:opacity-85 disabled:opacity-60 transition-opacity"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${statusLoading && statusEdition === 'bedrock' ? 'animate-spin' : ''}`} />
                   <span>Check Bedrock</span>
@@ -403,7 +403,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             </div>
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#0B3B24]/10 pt-4 text-xs font-bold text-[#052E16]/70">
+          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t site-ink-soft-border pt-4 text-xs font-bold site-ink-muted">
             <span>{smp.whitelistRequired ? 'Whitelist Required' : 'Open Entry'}</span>
             <span>·</span>
             <span>{smp.crossplayEnabled ? 'Java + Bedrock Crossplay' : 'Java Edition'}</span>
@@ -418,25 +418,25 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         <section className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.12em] text-green-700">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text">
                 Explore the World
               </p>
-              <h2 className="font-poster mt-1 text-3xl sm:text-4xl font-extrabold uppercase text-[#052E16]">
+              <h2 className="font-poster mt-1 text-3xl sm:text-4xl font-extrabold uppercase site-ink-text">
                 FEATURED REALMS &amp; WARPS
               </h2>
             </div>
-            <p className="max-w-md text-sm text-[#052E16]/75">
+            <p className="max-w-md text-sm site-ink-muted">
               Configured directly from the Admin Panel under SMP Server settings.
             </p>
           </div>
 
           {resolvedWarps.length === 0 ? (
-            <div className="rounded-3xl border border-[#0B3B24]/10 bg-white p-8 sm:p-10 text-center shadow-[0_12px_30px_rgba(5,46,22,0.08)] space-y-2.5">
-              <MapPin className="w-8 h-8 mx-auto text-green-700" />
-              <h3 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase text-[#052E16]">
+            <div className="rounded-3xl border site-ink-soft-border bg-white p-8 sm:p-10 text-center shadow-[0_12px_30px_rgba(0,0,0,0.08)] space-y-2.5">
+              <MapPin className="w-8 h-8 mx-auto site-accent-text" />
+              <h3 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase site-ink-text">
                 NO REALMS PUBLISHED YET
               </h3>
-              <p className="text-sm text-[#052E16]/70 max-w-lg mx-auto">
+              <p className="text-sm site-ink-muted max-w-lg mx-auto">
                 Admins can add featured realms, coordinates, warp commands, and showcase images in
                 the Admin Panel under SMP Server.
               </p>
@@ -446,7 +446,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               {resolvedWarps.map((warp) => (
                 <article
                   key={warp.id}
-                  className="rounded-2xl border border-[#0B3B24]/10 group flex flex-col overflow-hidden bg-white p-3 shadow-[0_12px_30px_rgba(5,46,22,0.08)] hover:-translate-y-0.5 transition-transform"
+                  className="rounded-2xl border site-ink-soft-border group flex flex-col overflow-hidden bg-white p-3 shadow-[0_12px_30px_rgba(0,0,0,0.08)] hover:-translate-y-0.5 transition-transform"
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl site-surface-bg flex items-center justify-center">
                     {warp.imageUrl ? (
@@ -460,7 +460,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                         }}
                       />
                     ) : (
-                      <MapPin className="w-9 h-9 text-green-700/60" />
+                      <MapPin className="w-9 h-9 site-accent-text" />
                     )}
                     <button
                       type="button"
@@ -481,18 +481,18 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                     </button>
                   </div>
                   <div className="flex flex-1 flex-col px-2 pt-4 pb-2">
-                    <div className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-green-700">
+                    <div className="text-[11px] font-extrabold uppercase tracking-[0.08em] site-accent-text">
                       {warp.dimension}
                     </div>
-                    <h3 className="font-poster mt-0.5 text-2xl font-extrabold uppercase text-[#052E16]">
+                    <h3 className="font-poster mt-0.5 text-2xl font-extrabold uppercase site-ink-text">
                       {warp.name}
                     </h3>
-                    <p className="mt-1.5 flex-1 text-xs sm:text-sm leading-relaxed text-[#052E16]/75">
+                    <p className="mt-1.5 flex-1 text-xs sm:text-sm leading-relaxed site-ink-muted">
                       {warp.summary}
                     </p>
                     {warp.coords && (
-                      <div className="mt-4 flex items-center gap-1.5 border-t border-[#0B3B24]/10 pt-3 font-mono text-xs font-bold text-[#052E16] tabular-nums">
-                        <MapPin className="h-3.5 w-3.5 text-green-700 shrink-0" />
+                      <div className="mt-4 flex items-center gap-1.5 border-t site-ink-soft-border pt-3 font-mono text-xs font-bold site-ink-text tabular-nums">
+                        <MapPin className="h-3.5 w-3.5 site-accent-text shrink-0" />
                         <span>{warp.coords}</span>
                       </div>
                     )}
@@ -506,20 +506,20 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         {/* Interactive Utility Tools: Portal Calculator & Claim Estimator */}
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Nether Portal Calculator */}
-          <div className="rounded-3xl border border-[#0B3B24]/10 bg-white p-6 shadow-[0_12px_30px_rgba(5,46,22,0.08)] lg:col-span-7 sm:p-7">
+          <div className="rounded-3xl border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)] lg:col-span-7 sm:p-7">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.12em] text-green-700">
+                <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text">
                   Survival Utility
                 </p>
-                <h2 className="font-poster mt-1 text-3xl font-extrabold uppercase text-[#052E16]">
+                <h2 className="font-poster mt-1 text-3xl font-extrabold uppercase site-ink-text">
                   NETHER PORTAL CALCULATOR
                 </h2>
-                <p className="mt-1 text-sm text-[#052E16]/75">
+                <p className="mt-1 text-sm site-ink-muted">
                   Link base portals accurately using the 8:1 Overworld to Nether coordinate ratio.
                 </p>
               </div>
-              <Compass className="h-6 w-6 shrink-0 text-green-700" />
+              <Compass className="h-6 w-6 shrink-0 site-accent-text" />
             </div>
 
             <div className="mt-5 flex flex-wrap gap-2">
@@ -549,37 +549,37 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
 
             <div className="mt-5 grid grid-cols-3 gap-3">
               <label className="block">
-                <span className="text-xs font-extrabold uppercase tracking-wide text-[#052E16]/75">X</span>
+                <span className="text-xs font-extrabold uppercase tracking-wide site-ink-muted">X</span>
                 <input
                   type="number"
                   value={coordX}
                   onChange={(e) => setCoordX(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#0B3B24]/15 bg-[#F0FDF4] px-3 py-2.5 font-mono text-sm font-bold text-[#052E16] tabular-nums focus:outline-none focus:ring-2 focus:ring-green-600"
+                  className="mt-1 w-full rounded-xl border site-ink-soft-border site-page-bg px-3 py-2.5 font-mono text-sm font-bold site-ink-text tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                 />
               </label>
               <label className="block">
-                <span className="text-xs font-extrabold uppercase tracking-wide text-[#052E16]/75">Y</span>
+                <span className="text-xs font-extrabold uppercase tracking-wide site-ink-muted">Y</span>
                 <input
                   type="number"
                   value={coordY}
                   onChange={(e) => setCoordY(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#0B3B24]/15 bg-[#F0FDF4] px-3 py-2.5 font-mono text-sm font-bold text-[#052E16] tabular-nums focus:outline-none focus:ring-2 focus:ring-green-600"
+                  className="mt-1 w-full rounded-xl border site-ink-soft-border site-page-bg px-3 py-2.5 font-mono text-sm font-bold site-ink-text tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                 />
               </label>
               <label className="block">
-                <span className="text-xs font-extrabold uppercase tracking-wide text-[#052E16]/75">Z</span>
+                <span className="text-xs font-extrabold uppercase tracking-wide site-ink-muted">Z</span>
                 <input
                   type="number"
                   value={coordZ}
                   onChange={(e) => setCoordZ(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#0B3B24]/15 bg-[#F0FDF4] px-3 py-2.5 font-mono text-sm font-bold text-[#052E16] tabular-nums focus:outline-none focus:ring-2 focus:ring-green-600"
+                  className="mt-1 w-full rounded-xl border site-ink-soft-border site-page-bg px-3 py-2.5 font-mono text-sm font-bold site-ink-text tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                 />
               </label>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl site-surface-bg p-4">
               <div>
-                <div className="text-xs font-extrabold uppercase tracking-wide text-green-800">
+                <div className="text-xs font-extrabold uppercase tracking-wide site-accent-text">
                   {convertedPortal ? convertedPortal.label : 'Enter valid numbers'}
                 </div>
                 <div className="mt-1 font-mono text-xl font-bold site-ink-text tabular-nums">
@@ -616,22 +616,22 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
           </div>
 
           {/* Claim Blocks Estimator */}
-          <div className="rounded-3xl flex flex-col justify-between border border-[#0B3B24]/10 bg-white p-6 shadow-[0_12px_30px_rgba(5,46,22,0.08)] lg:col-span-5 sm:p-7">
+          <div className="rounded-3xl flex flex-col justify-between border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)] lg:col-span-5 sm:p-7">
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.12em] text-green-700">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text">
                 Land Protection Planner
               </p>
-              <h2 className="font-poster mt-1 text-3xl font-extrabold uppercase text-[#052E16]">
+              <h2 className="font-poster mt-1 text-3xl font-extrabold uppercase site-ink-text">
                 CLAIM BLOCKS ESTIMATOR
               </h2>
-              <p className="mt-1 text-sm text-[#052E16]/75">
+              <p className="mt-1 text-sm site-ink-muted">
                 New players start with 100 blocks and earn ~100 extra claim blocks per active hour.
               </p>
 
               <div className="mt-6">
-                <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wide text-[#052E16]">
+                <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wide site-ink-text">
                   <span>Playtime Hours</span>
-                  <span className="font-mono text-sm text-green-700 tabular-nums">
+                  <span className="font-mono text-sm site-accent-text tabular-nums">
                     {playHours} hrs
                   </span>
                 </div>
@@ -644,7 +644,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   onChange={(e) => setPlayHours(Number(e.target.value))}
                   className="mt-3 w-full accent-green-700"
                 />
-                <div className="mt-1 flex justify-between text-[11px] font-mono text-[#052E16]/60 tabular-nums">
+                <div className="mt-1 flex justify-between text-[11px] font-mono site-ink-muted tabular-nums">
                   <span>0h</span>
                   <span>100h</span>
                   <span>200h</span>
@@ -654,22 +654,22 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
 
             <div className="mt-6 grid grid-cols-2 gap-3 rounded-2xl site-surface-bg p-4">
               <div>
-                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#052E16]/70">
+                <div className="text-[11px] font-extrabold uppercase tracking-wide site-ink-muted">
                   Total Claim Area
                 </div>
-                <div className="mt-1 font-mono text-2xl font-bold text-[#052E16] tabular-nums">
+                <div className="mt-1 font-mono text-2xl font-bold site-ink-text tabular-nums">
                   {claimEstimate.totalBlocks.toLocaleString()}
                 </div>
-                <div className="text-xs text-[#052E16]/70">blocks protected</div>
+                <div className="text-xs site-ink-muted">blocks protected</div>
               </div>
               <div>
-                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#052E16]/70">
+                <div className="text-[11px] font-extrabold uppercase tracking-wide site-ink-muted">
                   Square Footprint
                 </div>
-                <div className="mt-1 font-mono text-2xl font-bold text-green-800 tabular-nums">
+                <div className="mt-1 font-mono text-2xl font-bold site-accent-text tabular-nums">
                   {claimEstimate.sideLength} × {claimEstimate.sideLength}
                 </div>
-                <div className="text-xs text-[#052E16]/70">approx. base size</div>
+                <div className="text-xs site-ink-muted">approx. base size</div>
               </div>
             </div>
           </div>
@@ -679,22 +679,22 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         <section className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.12em] text-green-700">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text">
                 In-Game Cheat Sheet
               </p>
-              <h2 className="font-poster mt-1 text-3xl sm:text-4xl font-extrabold uppercase text-[#052E16]">
+              <h2 className="font-poster mt-1 text-3xl sm:text-4xl font-extrabold uppercase site-ink-text">
                 SMP COMMAND REFERENCE
               </h2>
             </div>
 
             <div className="relative w-full sm:w-72">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-green-700" />
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 site-accent-text" />
               <input
                 type="text"
                 value={cmdSearch}
                 onChange={(e) => setCmdSearch(e.target.value)}
                 placeholder="Search commands..."
-                className="w-full rounded-full border border-[#0B3B24]/15 bg-white py-2 pl-10 pr-4 text-sm font-medium text-[#052E16] placeholder:text-[#052E16]/50 focus:outline-none focus:ring-2 focus:ring-green-600 shadow-sm"
+                className="w-full rounded-full border site-ink-soft-border bg-white py-2 pl-10 pr-4 text-sm font-medium site-ink-text placeholder:text-[color-mix(in_srgb,var(--ink-color)_50%,transparent)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)] shadow-sm"
               />
             </div>
           </div>
@@ -708,7 +708,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 className={`cursor-pointer rounded-full px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition ${
                   cmdCategory === category
                     ? 'site-header-bg text-white'
-                    : 'bg-white border border-[#0B3B24]/15 site-ink-text hover:opacity-85'
+                    : 'bg-white border site-ink-soft-border site-ink-text hover:opacity-85'
                 }`}
               >
                 {category}
@@ -716,31 +716,31 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             ))}
           </div>
 
-          <div className="rounded-3xl overflow-hidden border border-[#0B3B24]/10 bg-white shadow-[0_12px_30px_rgba(5,46,22,0.08)]">
-            <div className="divide-y divide-[#0B3B24]/10">
+          <div className="rounded-3xl overflow-hidden border site-ink-soft-border bg-white shadow-[0_12px_30px_rgba(0,0,0,0.08)]">
+            <div className="divide-y divide-[color-mix(in_srgb,var(--ink-color)_12%,transparent)]">
               {filteredCommands.length === 0 ? (
-                <div className="p-8 text-center text-sm font-bold text-[#052E16]/65">
+                <div className="p-8 text-center text-sm font-bold site-ink-muted">
                   No commands match your search. Try clearing the filter.
                 </div>
               ) : (
                 filteredCommands.map((item) => (
                   <div
                     key={item.command}
-                    className="flex flex-col gap-3 px-5 py-4 transition hover:bg-[#F0FDF4] sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-3 px-5 py-4 transition hover:site-page-bg sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className="inline-flex items-center gap-1.5 font-mono text-sm font-bold text-green-700">
+                        <span className="inline-flex items-center gap-1.5 font-mono text-sm font-bold site-accent-text">
                           <Terminal className="h-3.5 w-3.5 shrink-0" />
                           <span>{item.command}</span>
                         </span>
-                        <span className="text-[11px] font-bold uppercase tracking-wide text-[#052E16]/55">
+                        <span className="text-[11px] font-bold uppercase tracking-wide site-ink-muted">
                           {item.category}
                         </span>
                       </div>
-                      <p className="mt-1 text-sm text-[#052E16]/85">{item.description}</p>
+                      <p className="mt-1 text-sm site-ink-muted">{item.description}</p>
                       {item.example && (
-                        <p className="mt-0.5 font-mono text-xs text-[#052E16]/55">
+                        <p className="mt-0.5 font-mono text-xs site-ink-muted">
                           Example: {item.example}
                         </p>
                       )}
@@ -748,11 +748,11 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCopy(`cmd-${item.command}`, item.example || item.command)}
-                      className="cursor-pointer rounded-full inline-flex shrink-0 items-center gap-1.5 self-start bg-[#F0FDF4] px-4 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#052E16] hover:bg-[#DCFCE7] transition-colors sm:self-center"
+                      className="cursor-pointer rounded-full inline-flex shrink-0 items-center gap-1.5 self-start site-page-bg px-4 py-1.5 text-xs font-extrabold uppercase tracking-wider site-ink-text hover:site-surface-bg transition-colors sm:self-center"
                     >
                       {copiedKey === `cmd-${item.command}` ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-green-700" />
+                          <Check className="h-3.5 w-3.5 site-accent-text" />
                           <span>Copied</span>
                         </>
                       ) : (
@@ -773,25 +773,25 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         <section className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.12em] text-green-700">
+              <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text">
                 Community Calendar
               </p>
-              <h2 className="font-poster mt-1 text-3xl sm:text-4xl font-extrabold uppercase text-[#052E16]">
+              <h2 className="font-poster mt-1 text-3xl sm:text-4xl font-extrabold uppercase site-ink-text">
                 WEEKLY SMP EVENTS
               </h2>
             </div>
-            <p className="max-w-md text-sm text-[#052E16]/75">
+            <p className="max-w-md text-sm site-ink-muted">
               Configured directly from the Admin Panel under SMP Server settings.
             </p>
           </div>
 
           {resolvedEvents.length === 0 ? (
-            <div className="rounded-3xl border border-[#0B3B24]/10 bg-white p-8 sm:p-10 text-center shadow-[0_12px_30px_rgba(5,46,22,0.08)] space-y-2.5">
-              <CalendarPlus className="w-8 h-8 mx-auto text-green-700" />
-              <h3 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase text-[#052E16]">
+            <div className="rounded-3xl border site-ink-soft-border bg-white p-8 sm:p-10 text-center shadow-[0_12px_30px_rgba(0,0,0,0.08)] space-y-2.5">
+              <CalendarPlus className="w-8 h-8 mx-auto site-accent-text" />
+              <h3 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase site-ink-text">
                 NO EVENTS SCHEDULED YET
               </h3>
-              <p className="text-sm text-[#052E16]/70 max-w-lg mx-auto">
+              <p className="text-sm site-ink-muted max-w-lg mx-auto">
                 Admins can add weekly SMP events, schedules, modes, rewards, and calendar invites
                 in the Admin Panel under SMP Server.
               </p>
@@ -804,30 +804,30 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 return (
                   <div
                     key={event.id}
-                    className="rounded-3xl flex flex-col justify-between border border-[#0B3B24]/10 bg-white p-6 shadow-[0_12px_30px_rgba(5,46,22,0.08)]"
+                    className="rounded-3xl flex flex-col justify-between border site-ink-soft-border bg-white p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)]"
                   >
                     <div>
-                      <div className="text-xs font-extrabold uppercase tracking-wide text-green-700">
+                      <div className="text-xs font-extrabold uppercase tracking-wide site-accent-text">
                         {event.schedule}
                       </div>
-                      <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase text-[#052E16]">
+                      <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase site-ink-text">
                         {event.title}
                       </h3>
                       {event.summary && (
-                        <p className="mt-2 text-xs sm:text-sm leading-relaxed text-[#052E16]/75">
+                        <p className="mt-2 text-xs sm:text-sm leading-relaxed site-ink-muted">
                           {event.summary}
                         </p>
                       )}
                       {(event.mode || event.reward) && (
-                        <div className="mt-4 space-y-1 border-t border-[#0B3B24]/10 pt-3 text-xs text-[#052E16]/75">
+                        <div className="mt-4 space-y-1 border-t site-ink-soft-border pt-3 text-xs site-ink-muted">
                           {event.mode && (
                             <div>
-                              <span className="font-bold text-[#052E16]">Mode:</span> {event.mode}
+                              <span className="font-bold site-ink-text">Mode:</span> {event.mode}
                             </div>
                           )}
                           {event.reward && (
                             <div>
-                              <span className="font-bold text-[#052E16]">Reward:</span>{' '}
+                              <span className="font-bold site-ink-text">Reward:</span>{' '}
                               {event.reward}
                             </div>
                           )}
@@ -852,10 +852,10 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
         </section>
 
         {/* How to Join Guide */}
-        <section className="rounded-3xl site-banner-bg p-6 text-white shadow-[0_18px_40px_rgba(5,46,22,0.18)] sm:p-9">
+        <section className="rounded-3xl site-banner-bg p-6 text-white shadow-[0_18px_40px_rgba(0,0,0,0.18)] sm:p-9">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-green-300">
+              <p className="text-xs font-extrabold uppercase tracking-[0.12em] site-on-dark-accent">
                 Crossplay Ready
               </p>
               <h2 className="font-poster mt-1 text-3xl sm:text-4xl font-extrabold uppercase text-white">
@@ -874,7 +874,7 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   onClick={() => setJoinTab(tab.id)}
                   className={`cursor-pointer rounded-full px-4 py-2 text-xs font-extrabold uppercase tracking-wider transition ${
                     joinTab === tab.id
-                      ? 'bg-white text-[#0B3B24]'
+                      ? 'bg-white site-ink-text'
                       : 'border border-white/30 bg-white/10 text-white hover:bg-white/20'
                   }`}
                 >
@@ -888,28 +888,28 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             {joinTab === 'java' && (
               <>
                 <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 01</div>
+                  <div className="font-mono text-xs font-bold site-on-dark-accent">STEP 01</div>
                   <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">Read Server Rules</h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                  <p className="mt-1.5 text-sm site-on-dark-text">
                     Review Tamil Ulagam fair-play guidelines and land-claim etiquette before entering survival.
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 02</div>
+                  <div className="font-mono text-xs font-bold site-on-dark-accent">STEP 02</div>
                   <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">
                     Launch MC {smp.version}
                   </h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                  <p className="mt-1.5 text-sm site-on-dark-text">
                     Open Multiplayer → Add Server, name it Tamil Ulagam, and paste{' '}
                     <span className="font-mono text-white font-bold">{smp.javaIp}</span>.
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 03</div>
+                  <div className="font-mono text-xs font-bold site-on-dark-accent">STEP 03</div>
                   <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">
                     Claim Starter Base
                   </h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                  <p className="mt-1.5 text-sm site-on-dark-text">
                     Grab starter supplies at spawn and use a Golden Shovel to protect your land.
                   </p>
                 </div>
@@ -919,29 +919,29 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
             {joinTab === 'bedrock' && (
               <>
                 <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 01</div>
+                  <div className="font-mono text-xs font-bold site-on-dark-accent">STEP 01</div>
                   <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">
                     Sign In with Xbox
                   </h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                  <p className="mt-1.5 text-sm site-on-dark-text">
                     Make sure Minecraft Bedrock (MCPE) is updated and signed in to your Xbox/Microsoft account.
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 02</div>
+                  <div className="font-mono text-xs font-bold site-on-dark-accent">STEP 02</div>
                   <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">
                     Add External Server
                   </h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                  <p className="mt-1.5 text-sm site-on-dark-text">
                     Go to Play → Servers → Add Server. Use IP{' '}
                     <span className="font-mono text-white font-bold">{smp.bedrockIp}</span> and Port{' '}
                     <span className="font-mono text-white font-bold tabular-nums">{smp.bedrockPort}</span>.
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-5 text-white">
-                  <div className="font-mono text-xs font-bold text-green-300">STEP 03</div>
+                  <div className="font-mono text-xs font-bold site-on-dark-accent">STEP 03</div>
                   <h3 className="font-poster mt-2 text-2xl font-extrabold uppercase">Play Crossplay</h3>
-                  <p className="mt-1.5 text-sm text-emerald-50/85">
+                  <p className="mt-1.5 text-sm site-on-dark-text">
                     You enter the exact same world, economy, and clan system as PC Java players.
                   </p>
                 </div>

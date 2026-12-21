@@ -226,6 +226,9 @@ export interface SiteCustomization {
   heroTitle: string;
   heroPrimaryCta: string;
   heroSecondaryCta: string;
+  heroLeftText?: string;
+  heroRightText?: string;
+  heroWatermarkText?: string;
   heroCalloutLeft?: string;
   heroCalloutRight?: string;
   heroDockTagline?: string;
@@ -1308,7 +1311,10 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   heroTitle: 'TAMIL ULAGAM SMP',
   heroPrimaryCta: 'Explore SMP Hub',
   heroSecondaryCta: 'View Leaderboard',
-  heroCalloutLeft: 'Java & Bedrock Crossplay',
+  heroLeftText: '',
+  heroRightText: '',
+  heroWatermarkText: '',
+  heroCalloutLeft: '',
   heroCalloutRight: '',
   heroDockTagline: 'Friendly Tamil survival built for crossplay adventure.',
   showHeroDock: true,
@@ -1357,7 +1363,7 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   youtubeChannelLink: '',
   discordInviteLink: '',
   showLegalLinks: true,
-  showFooterServerInfo: true,
+  showFooterServerInfo: false,
   showFooterExploreLinks: true,
   footerContactEmail: '',
   allowApplicantDm: true,
@@ -1381,6 +1387,8 @@ export const THEME_PRESETS: Array<{
   pageBgColor: string;
   surfaceTintColor: string;
   inkColor: string;
+  headerBgColor: string;
+  footerBgColor: string;
 }> = [
   {
     id: 'light-green',
@@ -1391,6 +1399,8 @@ export const THEME_PRESETS: Array<{
     pageBgColor: '#F0FDF4',
     surfaceTintColor: '#DCFCE7',
     inkColor: '#052E16',
+    headerBgColor: '#0B3B24',
+    footerBgColor: '#0B2217',
   },
   {
     id: 'tamil-ulagam-logo',
@@ -1401,6 +1411,8 @@ export const THEME_PRESETS: Array<{
     pageBgColor: '#F8FCFA',
     surfaceTintColor: '#ECFDF5',
     inkColor: '#092329',
+    headerBgColor: '#0B5E6B',
+    footerBgColor: '#06252B',
   },
   {
     id: 'classic-crimson',
@@ -1408,9 +1420,11 @@ export const THEME_PRESETS: Array<{
     primaryAccentColor: '#DC2626',
     heroStartColor: '#991B1B',
     heroEndColor: '#440916',
-    pageBgColor: '#FFFFFF',
-    surfaceTintColor: '#FFF5F5',
-    inkColor: '#18181B',
+    pageBgColor: '#FFFBFB',
+    surfaceTintColor: '#FFF1F2',
+    inkColor: '#1F1215',
+    headerBgColor: '#5B0D18',
+    footerBgColor: '#2B070C',
   },
   {
     id: 'tamil-emerald',
@@ -1421,6 +1435,8 @@ export const THEME_PRESETS: Array<{
     pageBgColor: '#F6F5F1',
     surfaceTintColor: '#EDF4F0',
     inkColor: '#111A16',
+    headerBgColor: '#14532D',
+    footerBgColor: '#071A12',
   },
   {
     id: 'temple-gold',
@@ -1431,6 +1447,8 @@ export const THEME_PRESETS: Array<{
     pageBgColor: '#FAF7F0',
     surfaceTintColor: '#FEF6E7',
     inkColor: '#1C1917',
+    headerBgColor: '#5C270B',
+    footerBgColor: '#241106',
   },
   {
     id: 'ocean-monument',
@@ -1441,6 +1459,8 @@ export const THEME_PRESETS: Array<{
     pageBgColor: '#F4F8F7',
     surfaceTintColor: '#ECFDFB',
     inkColor: '#0F2221',
+    headerBgColor: '#115E59',
+    footerBgColor: '#042F2E',
   },
   {
     id: 'end-obsidian',
@@ -1451,6 +1471,8 @@ export const THEME_PRESETS: Array<{
     pageBgColor: '#F5F7FA',
     surfaceTintColor: '#EFF6FF',
     inkColor: '#0F172A',
+    headerBgColor: '#1E3A8A',
+    footerBgColor: '#0F172A',
   },
 ];
 

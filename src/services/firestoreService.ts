@@ -115,54 +115,97 @@ export async function computeLookupHash(applicationId: string, email: string): P
     .join('');
 }
 
+const PORTAL_CONFIG_CACHE_KEY = 'tu_portal_config_cache_v1';
+
+export function loadCachedRecruitmentConfig(): RecruitmentConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PORTAL_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      data?: Record<string, unknown>;
+      updatedAtMs?: number | null;
+    };
+    if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
+      return null;
+    }
+    const hydrated = mapRecruitmentConfigDoc(parsed.data);
+    return {
+      ...hydrated,
+      updatedAt:
+        typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
+          ? new Date(parsed.updatedAtMs)
+          : hydrated.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedRecruitmentConfig(rawData: Record<string, unknown>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const updatedAtDate = toDate(rawData.updatedAt);
+    const { updatedAt: _ignored, ...serializable } = rawData;
+    window.localStorage.setItem(
+      PORTAL_CONFIG_CACHE_KEY,
+      JSON.stringify({
+        data: serializable,
+        updatedAtMs: updatedAtDate ? updatedAtDate.getTime() : null,
+      })
+    );
+  } catch {
+    // Ignore quota or restricted storage errors
+  }
+}
+
 export async function getAdminSessionInfo(user: User | null): Promise<{
   isAdmin: boolean;
   permissions: AdminPermissions | null;
+  source?: 'owner' | 'admins' | 'custom_admins' | null;
 }> {
   if (!user || !user.emailVerified) {
-    return { isAdmin: false, permissions: null };
+    return { isAdmin: false, permissions: null, source: null };
   }
   if (isBootstrappedAdminEmail(user.email)) {
-    return { isAdmin: true, permissions: { ...ALL_ADMIN_PERMISSIONS } };
+    return { isAdmin: true, permissions: { ...ALL_ADMIN_PERMISSIONS }, source: 'owner' };
   }
-  try {
-    const snap = await getDoc(doc(db, 'admins', user.uid));
-    if (snap.exists()) {
-      const data = snap.data();
+
+  const normalizedEmail = (user.email || '').trim().toLowerCase();
+  const [adminResult, customResult] = await Promise.allSettled([
+    getDoc(doc(db, 'admins', user.uid)),
+    normalizedEmail
+      ? getDoc(doc(db, 'custom_admins', normalizedEmail))
+      : Promise.resolve(null),
+  ]);
+
+  if (adminResult.status === 'fulfilled' && adminResult.value && adminResult.value.exists()) {
+    const data = adminResult.value.data();
+    return {
+      isAdmin: true,
+      source: 'admins',
+      permissions: resolveAdminPermissions(
+        data.permissions as Partial<AdminPermissions> | undefined,
+        true
+      ),
+    };
+  }
+
+  if (customResult.status === 'fulfilled' && customResult.value && customResult.value.exists()) {
+    const data = customResult.value.data();
+    if (data.status === 'active') {
       return {
         isAdmin: true,
+        source: 'custom_admins',
         permissions: resolveAdminPermissions(
           data.permissions as Partial<AdminPermissions> | undefined,
           true
         ),
       };
     }
-  } catch {
-    // Fall through to check custom email-based admin accounts
   }
 
-  const normalizedEmail = (user.email || '').trim().toLowerCase();
-  if (normalizedEmail) {
-    try {
-      const customSnap = await getDoc(doc(db, 'custom_admins', normalizedEmail));
-      if (customSnap.exists()) {
-        const data = customSnap.data();
-        if (data.status === 'active') {
-          return {
-            isAdmin: true,
-            permissions: resolveAdminPermissions(
-              data.permissions as Partial<AdminPermissions> | undefined,
-              true
-            ),
-          };
-        }
-      }
-    } catch {
-      return { isAdmin: false, permissions: null };
-    }
-  }
-
-  return { isAdmin: false, permissions: null };
+  return { isAdmin: false, permissions: null, source: null };
 }
 
 export async function checkIsAdmin(user: User | null): Promise<boolean> {

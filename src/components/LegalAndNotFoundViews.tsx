@@ -18,21 +18,21 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
 
   if (page === 'not_found') {
     return (
-      <div className="min-h-screen bg-[#F0FDF4] site-ink-text p-4 sm:p-8 flex items-center justify-center">
-        <div className="max-w-lg w-full bg-white rounded-3xl p-8 sm:p-10 text-center shadow-[0_14px_34px_rgba(5,46,22,0.1)]">
-          <p className="font-mono text-sm font-bold text-green-700 uppercase tracking-widest">
+      <div className="min-h-screen site-page-bg site-ink-text p-4 sm:p-8 flex items-center justify-center">
+        <div className="max-w-lg w-full bg-white rounded-3xl p-8 sm:p-10 text-center shadow-[0_14px_34px_rgba(0,0,0,0.1)]">
+          <p className="font-mono text-sm font-bold site-accent-text uppercase tracking-widest">
             404 · Page Not Found
           </p>
-          <h1 className="font-poster text-5xl font-extrabold uppercase mt-2 text-[#052E16]">
+          <h1 className="font-poster text-5xl font-extrabold uppercase mt-2 site-ink-text">
             CHUNK NOT LOADED
           </h1>
-          <p className="text-sm text-[#052E16]/75 mt-3 leading-relaxed">
+          <p className="text-sm site-ink-muted mt-3 leading-relaxed">
             The requested route does not exist on the {channelName} SMP community portal.
           </p>
           <button
             type="button"
             onClick={onBackHome}
-            className="mt-6 cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#0B3B24] text-sm font-extrabold uppercase tracking-wider text-white hover:bg-[#14532D] transition-colors"
+            className="mt-6 cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-full site-header-bg text-sm font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             Return to Homepage
@@ -45,8 +45,8 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
   const isPrivacy = page === 'privacy';
 
   return (
-    <div className="min-h-screen bg-[#F0FDF4] site-ink-text">
-      <header className="bg-[#0B3B24] text-white">
+    <div className="min-h-screen site-page-bg site-ink-text">
+      <header className="site-header-bg text-white">
         <div className="site-container py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             {!logoFailed && logoUrl ? (
@@ -58,7 +58,7 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
                 className="w-10 h-10 object-contain shrink-0"
               />
             ) : (
-              <span className="w-9 h-9 rounded-xl bg-green-600 flex items-center justify-center text-white">
+              <span className="w-9 h-9 rounded-xl site-accent-bg flex items-center justify-center text-white">
                 <Pickaxe className="w-5 h-5" />
               </span>
             )}
@@ -69,7 +69,7 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
           <button
             type="button"
             onClick={onBackHome}
-            className="cursor-pointer inline-flex items-center gap-2 px-5 py-2 rounded-full bg-white text-[#0B3B24] text-xs font-extrabold uppercase tracking-wider hover:bg-green-50 transition-colors"
+            className="cursor-pointer inline-flex items-center gap-2 px-5 py-2 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider hover:site-surface-bg transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to Website
@@ -78,9 +78,9 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
       </header>
 
       <main className="site-container py-8 sm:py-12">
-        <div className="bg-white rounded-3xl p-6 sm:p-8 space-y-6 shadow-[0_14px_34px_rgba(5,46,22,0.08)]">
+        <div className="bg-white rounded-3xl p-6 sm:p-8 space-y-6 shadow-[0_14px_34px_rgba(0,0,0,0.08)]">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.12em] text-green-700 flex items-center gap-1.5">
+            <p className="text-xs font-bold uppercase tracking-[0.12em] site-accent-text flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4" />
               {isPrivacy ? 'Player Data Privacy' : 'Community Terms'}
             </p>
@@ -92,7 +92,7 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
           </div>
 
           {isPrivacy ? (
-            <div className="space-y-4 text-sm leading-relaxed text-[#052E16]/85">
+            <div className="space-y-4 text-sm leading-relaxed site-ink-muted">
               <p>
                 <strong>1. Public Community Information:</strong> Browsing {channelName} SMP server
                 IP details, commands, tools, leaderboard standings, team profiles, and rules requires
@@ -108,7 +108,7 @@ export const LegalAndNotFoundViews: React.FC<LegalAndNotFoundViewsProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-4 text-sm leading-relaxed text-[#052E16]/85">
+            <div className="space-y-4 text-sm leading-relaxed site-ink-muted">
               <p>
                 <strong>1. Community Membership:</strong> All players must follow the {channelName}{' '}
                 SMP rules, Minecraft EULA, and fair-play guidelines while playing on Java or Bedrock.

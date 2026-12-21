@@ -63,8 +63,8 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
   const navLinkClass = (page: PublicPage) =>
     `cursor-pointer uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 underline-offset-4 ${
       activePage === page
-        ? 'text-green-300 underline decoration-2'
-        : 'text-emerald-50/85 hover:text-white hover:underline'
+        ? 'site-on-dark-accent underline decoration-2'
+        : 'site-on-dark-text opacity-85 hover:opacity-100 hover:text-white hover:underline'
     }`;
 
   const showSmpNav = custom.showSmpNav !== false;
@@ -74,7 +74,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
   const showRulesNav = custom.showRulesNav !== false;
   const showSignInButton = custom.showSignInButton !== false;
   const showHeaderCta = custom.showHeaderCta !== false;
-  const showFooterServerInfo = custom.showFooterServerInfo !== false;
   const showFooterExploreLinks = custom.showFooterExploreLinks !== false;
   const announcementActive = Boolean(custom.announcementEnabled && custom.announcementText?.trim());
 
@@ -124,7 +123,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0"
               />
             ) : (
-              <span className="w-9 h-9 rounded-full bg-green-500/20 flex items-center justify-center text-green-300 shrink-0">
+              <span className="w-9 h-9 rounded-full site-accent-soft-bg flex items-center justify-center site-on-dark-accent shrink-0">
                 <Pickaxe className="w-5 h-5" />
               </span>
             )}
@@ -191,7 +190,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                     setMobileNavOpen(false);
                     void onSignOut();
                   }}
-                  className="cursor-pointer uppercase tracking-wider text-emerald-50/85 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+                  className="cursor-pointer uppercase tracking-wider site-on-dark-text opacity-85 hover:opacity-100 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
                 >
                   SIGN OUT
                 </button>
@@ -202,7 +201,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                     setMobileNavOpen(false);
                     void onSignIn();
                   }}
-                  className="cursor-pointer uppercase tracking-wider text-emerald-50/85 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+                  className="cursor-pointer uppercase tracking-wider site-on-dark-text opacity-85 hover:opacity-100 hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
                 >
                   SIGN IN
                 </button>
@@ -233,28 +232,28 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 
         {/* Mobile Drawer */}
         {mobileNavOpen && (
-          <div className="lg:hidden site-footer-bg border-t border-white/10 py-4 text-emerald-50">
+          <div className="lg:hidden site-footer-bg border-t border-white/10 py-4 site-on-dark-text">
             <div className="site-container flex flex-col gap-3 text-sm font-bold uppercase tracking-wider">
-              <button type="button" onClick={() => handleNav('home')} className="text-left py-1.5 uppercase hover:text-green-300">
+              <button type="button" onClick={() => handleNav('home')} className="text-left py-1.5 uppercase hover:opacity-80">
                 {custom.navHomeLabel || 'HOME'}
               </button>
               {showSmpNav && (
-                <button type="button" onClick={() => handleNav('smp')} className="text-left py-1.5 uppercase text-green-300">
+                <button type="button" onClick={() => handleNav('smp')} className="text-left py-1.5 uppercase site-on-dark-accent">
                   {custom.navSmpLabel || 'SMP HUB'}
                 </button>
               )}
               {showLeaderboardNav && (
-                <button type="button" onClick={() => handleNav('leaderboard')} className="text-left py-1.5 uppercase hover:text-green-300">
+                <button type="button" onClick={() => handleNav('leaderboard')} className="text-left py-1.5 uppercase hover:opacity-80">
                   {custom.navLeaderboardLabel || 'LEADERBOARD'}
                 </button>
               )}
               {showTeamNav && (
-                <button type="button" onClick={() => handleNav('team')} className="text-left py-1.5 uppercase hover:text-green-300">
+                <button type="button" onClick={() => handleNav('team')} className="text-left py-1.5 uppercase hover:opacity-80">
                   {custom.navTeamLabel || 'TEAM'}
                 </button>
               )}
               {showAboutNav && (
-                <button type="button" onClick={() => handleNav('about')} className="text-left py-1.5 uppercase hover:text-green-300">
+                <button type="button" onClick={() => handleNav('about')} className="text-left py-1.5 uppercase hover:opacity-80">
                   {custom.navAboutLabel || 'ABOUT'}
                 </button>
               )}
@@ -262,7 +261,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 <button
                   type="button"
                   onClick={() => handleNav('requirements')}
-                  className="text-left py-1.5 uppercase hover:text-green-300"
+                  className="text-left py-1.5 uppercase hover:opacity-80"
                 >
                   {custom.navRequirementsLabel || 'RULES'}
                 </button>
@@ -287,7 +286,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       setMobileNavOpen(false);
                       void onSignOut();
                     }}
-                    className="text-left py-1.5 uppercase hover:text-green-300"
+                    className="text-left py-1.5 uppercase hover:opacity-80"
                   >
                     SIGN OUT ({user.email})
                   </button>
@@ -298,7 +297,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       setMobileNavOpen(false);
                       void onSignIn();
                     }}
-                    className="text-left py-1.5 uppercase hover:text-green-300"
+                    className="text-left py-1.5 uppercase hover:opacity-80"
                   >
                     SIGN IN WITH GOOGLE
                   </button>
@@ -312,10 +311,10 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
       <main className="flex-1">{children}</main>
 
       {/* GROUNDED DARK EDITORIAL FOOTER */}
-      <footer className="site-footer-bg text-emerald-50 mt-auto">
+      <footer className="site-footer-bg site-on-dark-text mt-auto">
         <div className="site-container pt-10 pb-8">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-8 border-b border-white/10">
-            <div className="md:col-span-5 space-y-4">
+            <div className={`${showFooterExploreLinks ? 'md:col-span-7' : 'md:col-span-12'} space-y-4`}>
               <div className="flex items-center gap-3.5">
                 <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 flex items-center justify-center">
                   {!logoFailed && custom.logoUrl ? (
@@ -327,68 +326,55 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       className="w-full h-full object-contain"
                     />
                   ) : (
-                    <Pickaxe className="w-7 h-7 text-green-400" />
+                    <Pickaxe className="w-7 h-7 site-on-dark-accent" />
                   )}
                 </div>
                 <div>
                   <p className="font-poster text-2xl font-extrabold uppercase tracking-wider text-white leading-none">
                     {config.channelName}
                   </p>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-green-300 mt-1">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] site-on-dark-accent mt-1">
                     {smp.seasonName} · Minecraft SMP
                   </p>
                 </div>
               </div>
-              <p className="text-xs sm:text-sm text-emerald-100/70 leading-relaxed max-w-md">
+              <p className="text-xs sm:text-sm site-on-dark-muted leading-relaxed max-w-md">
                 {resolveBrandTokens(custom.footerDescription, config.channelName)}
               </p>
-              <button
-                type="button"
-                onClick={handleCopyFooterIp}
-                className="inline-flex cursor-pointer items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-mono font-bold text-white transition-colors"
-              >
-                {copiedIp ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-green-300" />
-                    <span>Copied {smp.javaIp}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-green-300" />
-                    <span>{smp.javaIp}</span>
-                    <span className="text-emerald-200/60 tabular-nums">· PE :{smp.bedrockPort}</span>
-                  </>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleCopyFooterIp}
+                  className="inline-flex cursor-pointer items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-mono font-bold text-white transition-colors"
+                >
+                  {copiedIp ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 site-on-dark-accent" />
+                      <span>Copied {smp.javaIp}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 site-on-dark-accent" />
+                      <span>{smp.javaIp}</span>
+                      <span className="site-on-dark-muted opacity-75 tabular-nums">· PE :{smp.bedrockPort}</span>
+                    </>
+                  )}
+                </button>
+                {custom.footerContactEmail && (
+                  <a
+                    href={`mailto:${custom.footerContactEmail}`}
+                    className="text-xs font-medium text-white/90 hover:text-white underline underline-offset-2"
+                  >
+                    {custom.footerContactEmail}
+                  </a>
                 )}
-              </button>
+              </div>
             </div>
 
-            {showFooterServerInfo && (
-              <div className="md:col-span-3 space-y-2.5 text-xs">
-                <p className="font-extrabold uppercase tracking-[0.16em] text-white">Server Info</p>
-                <div className="space-y-1.5 text-emerald-100/75 font-medium">
-                  <p>Java: <span className="font-mono text-white">{smp.javaIp}</span></p>
-                  <p>Bedrock: <span className="font-mono text-white">{smp.bedrockIp} :{smp.bedrockPort}</span></p>
-                  <p>Version: <span className="text-white">{smp.version}</span></p>
-                  <p>Difficulty: <span className="text-white">{smp.difficulty}</span></p>
-                  {custom.footerContactEmail && (
-                    <p>
-                      Contact:{' '}
-                      <a
-                        href={`mailto:${custom.footerContactEmail}`}
-                        className="text-white underline underline-offset-2"
-                      >
-                        {custom.footerContactEmail}
-                      </a>
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
             {showFooterExploreLinks && (
-              <div className="md:col-span-4 space-y-3">
+              <div className="md:col-span-5 space-y-3">
                 <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-white">Explore</p>
-                <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-bold uppercase tracking-wider text-emerald-100/80">
+                <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-bold uppercase tracking-wider site-on-dark-muted">
                   <button type="button" onClick={() => handleNav('home')} className="cursor-pointer uppercase hover:text-white">
                     {custom.navHomeLabel || 'HOME'}
                   </button>
@@ -451,7 +437,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
             )}
           </div>
 
-          <div className="pt-5 flex flex-wrap items-center justify-between gap-4 text-xs text-emerald-100/60">
+          <div className="pt-5 flex flex-wrap items-center justify-between gap-4 text-xs site-on-dark-muted opacity-80">
             <span>
               © {new Date().getFullYear()} {config.channelName}.{' '}
               {resolveBrandTokens(custom.footerCopyright, config.channelName)}

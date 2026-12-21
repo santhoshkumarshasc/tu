@@ -293,8 +293,10 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
       pageBgColor: preset.pageBgColor,
       surfaceTintColor: preset.surfaceTintColor,
       inkColor: preset.inkColor,
+      headerBgColor: preset.headerBgColor,
+      footerBgColor: preset.footerBgColor,
     }));
-    setStatusMessage(`Loaded "${preset.label}" palette. Publish Changes when ready.`);
+    setStatusMessage(`Loaded "${preset.label}" full-site palette. Publish Changes when ready.`);
     setErrorMessage(null);
   };
 
@@ -592,7 +594,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
             <div>
               <h3 className={headingClass}>Color Palette Presets</h3>
               <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-                Pick a starting palette or customize individual hex tokens below.
+                Pick a palette to retheme the entire website (header, hero, pages, cards, buttons, and footer) or fine-tune individual hex tokens below.
               </p>
             </div>
 
@@ -601,7 +603,8 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                 const isSelected =
                   draft.primaryAccentColor.toUpperCase() === preset.primaryAccentColor &&
                   draft.heroStartColor.toUpperCase() === preset.heroStartColor &&
-                  draft.pageBgColor.toUpperCase() === preset.pageBgColor;
+                  draft.pageBgColor.toUpperCase() === preset.pageBgColor &&
+                  (draft.headerBgColor || '#0B3B24').toUpperCase() === preset.headerBgColor;
                 return (
                   <button
                     key={preset.id}
@@ -877,11 +880,45 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                 />
               </div>
               <div>
-                <label className={labelClass}>Hero Main Title</label>
+                <label className={labelClass}>Hero Main Title (Auto-Split)</label>
                 <input
                   type="text"
                   value={draft.heroTitle}
                   onChange={(e) => updateField('heroTitle', e.target.value)}
+                  placeholder="TAMIL ULAGAM"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Hero Split Text — Left (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draft.heroLeftText || ''}
+                  onChange={(e) => updateField('heroLeftText', e.target.value)}
+                  placeholder="Leave blank to auto-split Hero Main Title"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Hero Split Text — Right (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draft.heroRightText || ''}
+                  onChange={(e) => updateField('heroRightText', e.target.value)}
+                  placeholder="Leave blank to auto-split Hero Main Title"
+                  className={inputClass}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Hero Background Watermark (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={draft.heroWatermarkText || ''}
+                  onChange={(e) => updateField('heroWatermarkText', e.target.value)}
+                  placeholder={`Defaults to ${channelName}`}
                   className={inputClass}
                 />
               </div>
@@ -912,33 +949,13 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   className={inputClass}
                 />
               </div>
-              <div>
-                <label className={labelClass}>Hero Callout (Left Side)</label>
-                <input
-                  type="text"
-                  value={draft.heroCalloutLeft || ''}
-                  onChange={(e) => updateField('heroCalloutLeft', e.target.value)}
-                  placeholder="Tamil Gaming Community"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Hero Callout (Right Side)</label>
-                <input
-                  type="text"
-                  value={draft.heroCalloutRight || ''}
-                  onChange={(e) => updateField('heroCalloutRight', e.target.value)}
-                  placeholder="Survival · Economy · Clans"
-                  className={inputClass}
-                />
-              </div>
               <div className="md:col-span-2">
-                <label className={labelClass}>Hero Floating Dock Tagline</label>
+                <label className={labelClass}>Hero Tagline (Below Buttons)</label>
                 <input
                   type="text"
                   value={draft.heroDockTagline || ''}
                   onChange={(e) => updateField('heroDockTagline', e.target.value)}
-                  placeholder="Crossplay survival with protected claims, active events, and friendly Tamil staff."
+                  placeholder="Friendly Tamil survival built for crossplay adventure."
                   className={inputClass}
                 />
               </div>
@@ -2896,15 +2913,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   className="w-4 h-4 accent-emerald-600"
                 />
                 Show Privacy Policy &amp; Terms Links
-              </label>
-              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.showFooterServerInfo !== false}
-                  onChange={(e) => updateField('showFooterServerInfo', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600"
-                />
-                Show Server Info Column
               </label>
               <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
                 <input

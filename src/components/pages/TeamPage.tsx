@@ -43,21 +43,21 @@ function getSafeExternalUrl(raw: string): string | null {
 function renderSocialIcon(link: TeamSocialLink) {
   const hint = `${link.label} ${link.url}`.toLowerCase();
   if (hint.includes('youtube') || hint.includes('youtu.be')) {
-    return <Youtube className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+    return <Youtube className="w-3.5 h-3.5 site-on-dark-accent shrink-0" />;
   }
   if (hint.includes('instagram') || hint.includes('instagr.am')) {
-    return <Instagram className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+    return <Instagram className="w-3.5 h-3.5 site-on-dark-accent shrink-0" />;
   }
   if (hint.includes('discord')) {
-    return <MessageSquare className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+    return <MessageSquare className="w-3.5 h-3.5 site-on-dark-accent shrink-0" />;
   }
   if (hint.includes('twitch')) {
-    return <Twitch className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+    return <Twitch className="w-3.5 h-3.5 site-on-dark-accent shrink-0" />;
   }
   if (hint.includes('github')) {
-    return <Github className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+    return <Github className="w-3.5 h-3.5 site-on-dark-accent shrink-0" />;
   }
-  return <Globe className="w-3.5 h-3.5 text-green-300 shrink-0" />;
+  return <Globe className="w-3.5 h-3.5 site-on-dark-accent shrink-0" />;
 }
 
 const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'right' }> = ({
@@ -109,11 +109,11 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
     .filter((link): link is TeamSocialLink => Boolean(link));
 
   return (
-    <article className="relative rounded-3xl site-header-bg text-white shadow-[0_14px_34px_rgba(5,46,22,0.16)] md:min-h-[260px] flex flex-col justify-center">
+    <article className="relative rounded-3xl site-header-bg text-white shadow-[0_14px_34px_rgba(0,0,0,0.16)] md:min-h-[260px] flex flex-col justify-center">
       {/* Decorative glow clipped strictly inside the rounded card */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
         <div
-          className={`absolute -bottom-16 h-64 w-64 rounded-full bg-green-400/15 blur-3xl ${
+          className={`absolute -bottom-16 h-64 w-64 rounded-full site-accent-soft-bg blur-3xl ${
             isImageRight ? 'right-10' : 'left-10'
           }`}
         />
@@ -131,7 +131,7 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
           />
         ) : (
           <div className="mb-3 flex h-28 w-28 items-center justify-center rounded-2xl bg-white/10 font-poster text-4xl font-extrabold text-white">
-            {initials || <Pickaxe className="h-9 w-9 text-green-300" />}
+            {initials || <Pickaxe className="h-9 w-9 site-on-dark-accent" />}
           </div>
         )}
       </div>
@@ -153,7 +153,7 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
             />
           ) : (
             <div className="mb-10 flex h-36 w-36 items-center justify-center rounded-3xl bg-white/10 font-poster text-5xl font-extrabold text-white">
-              {initials || <Pickaxe className="h-11 w-11 text-green-300" />}
+              {initials || <Pickaxe className="h-11 w-11 site-on-dark-accent" />}
             </div>
           )}
         </div>
@@ -168,10 +168,10 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
         }`}
       >
         <div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
+          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
             {member.category}
-            <span className="text-green-400/60">·</span>
-            <span className="text-emerald-100/85 tracking-[0.12em]">{member.role}</span>
+            <span className="site-on-dark-accent">·</span>
+            <span className="site-on-dark-muted tracking-[0.12em]">{member.role}</span>
           </span>
           <h2 className="font-poster text-[clamp(2.2rem,4.5vw,3.6rem)] font-extrabold uppercase leading-none mt-2 text-white break-words">
             {member.name}
@@ -179,14 +179,14 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
         </div>
 
         {member.bio && (
-          <p className="text-sm sm:text-base text-emerald-50/85 leading-relaxed max-w-2xl">
+          <p className="text-sm sm:text-base site-on-dark-text leading-relaxed max-w-2xl">
             {member.bio}
           </p>
         )}
 
         {member.specialty && (
-          <div className="inline-flex items-center self-start rounded-full bg-white/10 px-4 py-1.5 text-xs font-bold text-emerald-50">
-            <span className="uppercase tracking-wider text-green-300 mr-1.5">Focus:</span>
+          <div className="inline-flex items-center self-start rounded-full bg-white/10 px-4 py-1.5 text-xs font-bold site-on-dark-text">
+            <span className="uppercase tracking-wider site-on-dark-accent mr-1.5">Focus:</span>
             <span>{member.specialty}</span>
           </div>
         )}
@@ -195,31 +195,31 @@ const TeamMemberBanner: React.FC<{ member: TeamMember; imageSide: 'left' | 'righ
           <button
             type="button"
             onClick={handleCopyIgn}
-            className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white font-mono text-xs font-extrabold text-[#0B3B24] hover:bg-green-50 transition-colors"
+            className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white font-mono text-xs font-extrabold site-ink-text hover:site-surface-bg transition-colors"
           >
             {copiedIgn ? (
               <>
-                <Check className="w-3.5 h-3.5 text-green-700" />
+                <Check className="w-3.5 h-3.5 site-accent-text" />
                 <span>Copied {member.ign}</span>
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5 text-green-700" />
+                <Copy className="w-3.5 h-3.5 site-accent-text" />
                 <span>IGN: {member.ign}</span>
               </>
             )}
           </button>
 
           {member.discordHandle && (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 text-xs font-semibold text-emerald-50">
-              <MessageSquare className="w-3.5 h-3.5 text-green-300" />
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 text-xs font-semibold site-on-dark-text">
+              <MessageSquare className="w-3.5 h-3.5 site-on-dark-accent" />
               {member.discordHandle}
             </span>
           )}
 
           {member.youtubeHandle && (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 text-xs font-semibold text-emerald-50">
-              <Youtube className="w-3.5 h-3.5 text-green-300" />
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 text-xs font-semibold site-on-dark-text">
+              <Youtube className="w-3.5 h-3.5 site-on-dark-accent" />
               {member.youtubeHandle}
             </span>
           )}
@@ -259,15 +259,15 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-6 sm:space-y-8">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
-          <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
+        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]">
+          <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
             <Users className="w-4 h-4 shrink-0" />
             <span>{config.channelName} · Season 1 Staff &amp; Builders</span>
           </div>
           <h1 className="font-poster text-[clamp(2.1rem,4.6vw,3.9rem)] font-extrabold uppercase leading-none mt-2 text-white">
             MEET THE TEAM
           </h1>
-          <p className="text-sm sm:text-base text-emerald-50/85 mt-3 max-w-2xl leading-relaxed">
+          <p className="text-sm sm:text-base site-on-dark-text mt-3 max-w-2xl leading-relaxed">
             The founders, admins, moderators, builders, and helpers keeping Tamil Ulagam SMP fair,
             protected, and fun for every Season 1 player.
           </p>
@@ -285,7 +285,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
                 className={`cursor-pointer px-4 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider transition-colors ${
                   active
                     ? 'site-header-bg text-white shadow-sm'
-                    : 'bg-white border border-[#0B3B24]/15 site-ink-text hover:opacity-85'
+                    : 'bg-white border site-ink-soft-border site-ink-text hover:opacity-85'
                 }`}
               >
                 {cat}
@@ -296,12 +296,12 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
 
         {/* Alternating Pop-Out Team Banners */}
         {filtered.length === 0 ? (
-          <div className="bg-white border border-[#0B3B24]/10 rounded-3xl p-8 sm:p-10 text-center shadow-[0_12px_30px_rgba(5,46,22,0.08)] space-y-3">
-            <ShieldCheck className="w-10 h-10 text-green-700 mx-auto" />
-            <h2 className="font-poster text-3xl font-extrabold uppercase text-[#052E16]">
+          <div className="bg-white border site-ink-soft-border rounded-3xl p-8 sm:p-10 text-center shadow-[0_12px_30px_rgba(0,0,0,0.08)] space-y-3">
+            <ShieldCheck className="w-10 h-10 site-accent-text mx-auto" />
+            <h2 className="font-poster text-3xl font-extrabold uppercase site-ink-text">
               NO TEAM MEMBERS IN {roleFilter.toUpperCase()}
             </h2>
-            <p className="text-sm text-[#052E16]/75 max-w-md mx-auto">
+            <p className="text-sm site-ink-muted max-w-md mx-auto">
               Admins can add members to this role group from the Admin Panel Team tab.
             </p>
             <button
@@ -333,7 +333,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ config, onNavigate }) => {
         )}
 
         {/* Community CTA Banner */}
-        <section className="site-surface-bg rounded-3xl p-6 sm:p-8 shadow-[0_10px_26px_rgba(5,46,22,0.08)] flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <section className="site-surface-bg rounded-3xl p-6 sm:p-8 shadow-[0_10px_26px_rgba(0,0,0,0.08)] flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-1.5 max-w-2xl">
             <p className="text-xs font-extrabold uppercase tracking-[0.14em] site-accent-text">
               Season 1 — Reborn

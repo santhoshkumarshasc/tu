@@ -15,14 +15,14 @@ export const AboutPage: React.FC<AboutPageProps> = ({ config, onNavigate }) => {
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-8 sm:space-y-10">
         {/* Page Header Banner */}
-        <div className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
-          <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
+        <div className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]">
+          <p className="text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
             {resolveBrandTokens(custom.aboutEyebrow, config.channelName)}
           </p>
           <h1 className="font-poster text-[clamp(2rem,4.5vw,3.75rem)] font-extrabold uppercase leading-none mt-2 text-white">
             {resolveBrandTokens(custom.aboutTitle, config.channelName)}
           </h1>
-          <p className="text-sm sm:text-base text-emerald-50/85 mt-3 max-w-2xl leading-relaxed">
+          <p className="text-sm sm:text-base site-on-dark-text mt-3 max-w-2xl leading-relaxed">
             {resolveBrandTokens(custom.aboutSubtitle, config.channelName)}
           </p>
         </div>
@@ -30,21 +30,21 @@ export const AboutPage: React.FC<AboutPageProps> = ({ config, onNavigate }) => {
         {/* SMP Features + Official Security Notice */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
           <div className="lg:col-span-5 space-y-5">
-            <div className="rounded-3xl bg-white border border-[#0B3B24]/10 p-6 shadow-[0_12px_30px_rgba(5,46,22,0.08)] space-y-3">
-              <p className="font-poster text-2xl font-extrabold uppercase flex items-center gap-2 text-[#052E16]">
-                <Lock className="w-5 h-5 text-green-700 shrink-0" />
+            <div className="rounded-3xl bg-white border site-ink-soft-border p-6 shadow-[0_12px_30px_rgba(0,0,0,0.08)] space-y-3">
+              <p className="font-poster text-2xl font-extrabold uppercase flex items-center gap-2 site-ink-text">
+                <Lock className="w-5 h-5 site-accent-text shrink-0" />
                 {custom.aboutPermissionTitle}
               </p>
-              <p className="text-sm leading-relaxed text-[#052E16]/75 whitespace-pre-line">
+              <p className="text-sm leading-relaxed site-ink-muted whitespace-pre-line">
                 {resolveBrandTokens(custom.aboutPermissionBody, config.channelName)}
               </p>
             </div>
 
             <div className="rounded-3xl site-surface-bg p-6 space-y-4">
-              <h2 className="font-poster text-2xl font-extrabold uppercase text-[#052E16]">
+              <h2 className="font-poster text-2xl font-extrabold uppercase site-ink-text">
                 Ready for Season 1?
               </h2>
-              <p className="text-sm text-[#052E16]/80">
+              <p className="text-sm site-ink-muted">
                 Explore server commands and IP details in the SMP Hub, check Season 1 rules, or meet
                 the team behind {config.channelName}.
               </p>
@@ -52,9 +52,9 @@ export const AboutPage: React.FC<AboutPageProps> = ({ config, onNavigate }) => {
                 <button
                   type="button"
                   onClick={() => onNavigate('smp')}
-                  className="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white text-[#0B3B24] text-xs font-extrabold uppercase tracking-wider hover:bg-green-50 whitespace-nowrap transition-colors"
+                  className="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider hover:site-surface-bg whitespace-nowrap transition-colors"
                 >
-                  <Compass className="w-4 h-4 text-green-700" />
+                  <Compass className="w-4 h-4 site-accent-text" />
                   Open SMP Hub
                 </button>
                 <button
@@ -72,13 +72,13 @@ export const AboutPage: React.FC<AboutPageProps> = ({ config, onNavigate }) => {
             {custom.aboutResponsibilities.map((item, idx) => (
               <div
                 key={`${item.num}-${idx}`}
-                className="bg-white border border-[#0B3B24]/10 rounded-2xl p-5 shadow-[0_10px_26px_rgba(5,46,22,0.07)]"
+                className="bg-white border site-ink-soft-border rounded-2xl p-5 shadow-[0_10px_26px_rgba(0,0,0,0.07)]"
               >
-                <span className="font-mono text-xs font-bold text-green-700">{item.num}</span>
-                <h3 className="font-poster text-2xl font-extrabold uppercase mt-1 text-[#052E16]">
+                <span className="font-mono text-xs font-bold site-accent-text">{item.num}</span>
+                <h3 className="font-poster text-2xl font-extrabold uppercase mt-1 site-ink-text">
                   {item.title}
                 </h3>
-                <p className="text-sm text-[#052E16]/75 mt-1.5 leading-relaxed">{item.detail}</p>
+                <p className="text-sm site-ink-muted mt-1.5 leading-relaxed">{item.detail}</p>
               </div>
             ))}
           </div>

@@ -77,7 +77,7 @@ const PlayerHeadAvatar: React.FC<{
           className="w-full h-full object-cover [image-rendering:pixelated]"
         />
       ) : (
-        <span className="font-poster font-extrabold text-[#052E16] text-base sm:text-lg">
+        <span className="font-poster font-extrabold site-ink-text text-base sm:text-lg">
           {initials}
         </span>
       )}
@@ -94,38 +94,38 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank }) => {
   const styles =
     rank === 1
       ? {
-          wrap: 'md:-mt-4 site-header-bg text-white shadow-[0_18px_40px_rgba(5,46,22,0.22)]',
-          pedestal: 'lb-pedestal-1 h-20 sm:h-24 text-[#052E16]',
+          wrap: 'md:-mt-4 site-header-bg text-white shadow-[0_18px_40px_rgba(0,0,0,0.22)]',
+          pedestal: 'lb-pedestal-1 h-20 sm:h-24 site-ink-text',
           avatarSize: 'w-16 h-16 sm:w-20 sm:h-20 rounded-2xl',
           avatarBorder: 'ring-2 ring-amber-300 bg-white shadow-md',
           minH: 'min-h-[275px] sm:min-h-[305px]',
           nameColor: 'text-white',
-          subColor: 'text-emerald-200/80',
+          subColor: 'site-on-dark-muted',
           valColor: 'text-amber-300',
-          unitColor: 'text-emerald-100/80',
+          unitColor: 'site-on-dark-muted',
         }
       : rank === 2
         ? {
-            wrap: 'bg-white text-[#052E16] border border-[#0B3B24]/10 shadow-[0_12px_30px_rgba(5,46,22,0.08)]',
-            pedestal: 'lb-pedestal-2 h-16 sm:h-20 text-[#052E16]',
+            wrap: 'bg-white site-ink-text border site-ink-soft-border shadow-[0_12px_30px_rgba(0,0,0,0.08)]',
+            pedestal: 'lb-pedestal-2 h-16 sm:h-20 site-ink-text',
             avatarSize: 'w-14 h-14 sm:w-16 sm:h-16 rounded-2xl',
             avatarBorder: 'ring-2 ring-slate-200 shadow-sm',
             minH: 'min-h-[240px] sm:min-h-[260px]',
-            nameColor: 'text-[#052E16]',
-            subColor: 'text-[#052E16]/65',
-            valColor: 'text-[#052E16]',
-            unitColor: 'text-[#052E16]/65',
+            nameColor: 'site-ink-text',
+            subColor: 'site-ink-muted',
+            valColor: 'site-ink-text',
+            unitColor: 'site-ink-muted',
           }
         : {
-            wrap: 'bg-white text-[#052E16] border border-[#0B3B24]/10 shadow-[0_12px_30px_rgba(5,46,22,0.08)]',
-            pedestal: 'lb-pedestal-3 h-14 sm:h-16 text-[#052E16]',
+            wrap: 'bg-white site-ink-text border site-ink-soft-border shadow-[0_12px_30px_rgba(0,0,0,0.08)]',
+            pedestal: 'lb-pedestal-3 h-14 sm:h-16 site-ink-text',
             avatarSize: 'w-14 h-14 sm:w-16 sm:h-16 rounded-2xl',
             avatarBorder: 'ring-2 ring-orange-200 shadow-sm',
             minH: 'min-h-[220px] sm:min-h-[240px]',
-            nameColor: 'text-[#052E16]',
-            subColor: 'text-[#052E16]/65',
-            valColor: 'text-[#052E16]',
-            unitColor: 'text-[#052E16]/65',
+            nameColor: 'site-ink-text',
+            subColor: 'site-ink-muted',
+            valColor: 'site-ink-text',
+            unitColor: 'site-ink-muted',
           };
 
   return (
@@ -241,7 +241,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
       label: 'HOURS PLAYED',
       value: formatCompactNumber(summary.totalPlaytimeHours),
       icon: Clock,
-      iconBg: 'bg-emerald-100 text-emerald-800',
+      iconBg: 'site-surface-bg site-accent-text',
     },
     {
       label: 'TOTAL KILLS',
@@ -261,17 +261,17 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
     <div className="py-8 sm:py-12">
       <div className="site-container space-y-6 sm:space-y-8">
         {/* Editorial Deep Green Hero Banner */}
-        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(5,46,22,0.14)]">
+        <section className="site-header-bg text-white rounded-3xl p-6 sm:p-10 shadow-[0_14px_34px_rgba(0,0,0,0.14)]">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] text-green-300">
+              <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
                 <Trophy className="w-4 h-4 shrink-0" />
                 <span>{seasonLabel} · Official Rankings</span>
               </div>
               <h1 className="font-poster text-[clamp(2.1rem,4.6vw,3.9rem)] font-extrabold uppercase leading-none mt-2 text-white">
                 SMP LEADERBOARD
               </h1>
-              <p className="text-sm sm:text-base text-emerald-50/85 mt-3 leading-relaxed">
+              <p className="text-sm sm:text-base site-on-dark-text mt-3 leading-relaxed">
                 Track top survival legends across balance, playtime, PvP duels, builds, and events
                 on {config.channelName}.
               </p>
@@ -292,7 +292,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
             return (
               <div
                 key={stat.label}
-                className="bg-white border border-[#0B3B24]/10 rounded-2xl shadow-[0_10px_28px_rgba(5,46,22,0.08)] px-3 py-3 sm:px-5 sm:py-4 flex items-center gap-2.5 sm:gap-4"
+                className="bg-white border site-ink-soft-border rounded-2xl shadow-[0_10px_28px_rgba(0,0,0,0.08)] px-3 py-3 sm:px-5 sm:py-4 flex items-center gap-2.5 sm:gap-4"
               >
                 <div
                   className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${stat.iconBg}`}
@@ -300,10 +300,10 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                   <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="font-poster font-extrabold text-2xl sm:text-3xl leading-none text-[#052E16] tabular-nums">
+                  <p className="font-poster font-extrabold text-2xl sm:text-3xl leading-none site-ink-text tabular-nums">
                     {stat.value}
                   </p>
-                  <p className="text-[9px] sm:text-[11px] font-extrabold uppercase tracking-[0.06em] sm:tracking-[0.12em] text-[#052E16]/65 mt-1 leading-tight">
+                  <p className="text-[9px] sm:text-[11px] font-extrabold uppercase tracking-[0.06em] sm:tracking-[0.12em] site-ink-muted mt-1 leading-tight">
                     {stat.label}
                   </p>
                 </div>
@@ -313,7 +313,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
         </section>
 
         {/* Segmented View Toggle + Search Bar */}
-        <section className="bg-white border border-[#0B3B24]/10 rounded-2xl p-2.5 sm:p-3 shadow-[0_10px_28px_rgba(5,46,22,0.08)] flex flex-col md:flex-row md:items-center gap-2.5">
+        <section className="bg-white border site-ink-soft-border rounded-2xl p-2.5 sm:p-3 shadow-[0_10px_28px_rgba(0,0,0,0.08)] flex flex-col md:flex-row md:items-center gap-2.5">
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -342,7 +342,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
           </div>
 
           <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-green-700 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 site-accent-text absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchRef}
               type="text"
@@ -350,11 +350,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search a player name..."
               aria-label="Search leaderboard players"
-              className="w-full rounded-full site-page-bg border border-[#0B3B24]/15 pl-10 pr-10 py-2 text-sm site-ink-text placeholder:opacity-55 focus:outline-none focus:ring-2 focus:ring-green-600"
+              className="w-full rounded-full site-page-bg border site-ink-soft-border pl-10 pr-10 py-2 text-sm site-ink-text placeholder:opacity-55 focus:outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
             />
             <span
               aria-hidden="true"
-              className="hidden sm:inline-flex items-center justify-center w-6 h-6 rounded-full border border-[#0B3B24]/20 bg-white text-[11px] font-mono font-bold text-[#052E16]/70 absolute right-2.5 top-1/2 -translate-y-1/2"
+              className="hidden sm:inline-flex items-center justify-center w-6 h-6 rounded-full border site-ink-soft-border bg-white text-[11px] font-mono font-bold site-ink-muted absolute right-2.5 top-1/2 -translate-y-1/2"
             >
               /
             </span>
@@ -364,7 +364,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
         {/* Category Pill Bar + Spotlight + Podium + Ranked List */}
         <section className="space-y-6">
           <div className="relative flex flex-col items-center">
-            <div className="relative z-10 inline-flex flex-wrap justify-center items-center gap-1.5 rounded-full border border-[#0B3B24]/10 bg-white p-1.5 shadow-[0_8px_24px_rgba(5,46,22,0.08)]">
+            <div className="relative z-10 inline-flex flex-wrap justify-center items-center gap-1.5 rounded-full border site-ink-soft-border bg-white p-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
               {categoryTabs.map((tab) => {
                 const meta = CATEGORY_META[tab];
                 const Icon = meta.icon;
@@ -398,24 +398,24 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
           {/* Category Title & Player Count Row */}
           <div className="flex flex-wrap items-center justify-between gap-2 md:-mt-12 relative z-10">
             <div className="inline-flex items-center gap-2.5">
-              <span className="w-9 h-9 rounded-full bg-white shadow-sm flex items-center justify-center text-green-700 shrink-0">
+              <span className="w-9 h-9 rounded-full bg-white shadow-sm flex items-center justify-center site-accent-text shrink-0">
                 <ActiveCategoryIcon className="w-4 h-4" />
               </span>
-              <h2 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase text-[#052E16] tracking-wide leading-none">
+              <h2 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase site-ink-text tracking-wide leading-none">
                 {activeMeta.heading}
               </h2>
             </div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#052E16]/65 tabular-nums">
+            <p className="text-xs font-extrabold uppercase tracking-wider site-ink-muted tabular-nums">
               {ranked.length} {ranked.length === 1 ? 'player' : 'players'} tracked
             </p>
           </div>
 
           {/* Empty State / Pre-Launch Podium Showcase */}
           {ranked.length === 0 ? (
-            <div className="bg-white border border-[#0B3B24]/10 rounded-3xl p-6 sm:p-10 shadow-[0_12px_30px_rgba(5,46,22,0.08)] space-y-6">
+            <div className="bg-white border site-ink-soft-border rounded-3xl p-6 sm:p-10 shadow-[0_12px_30px_rgba(0,0,0,0.08)] space-y-6">
               <div className="grid grid-cols-3 gap-3 sm:gap-5 items-end max-w-2xl mx-auto opacity-90 pointer-events-none select-none">
-                <div className="rounded-2xl border border-[#0B3B24]/10 site-page-bg h-28 sm:h-36 flex flex-col justify-end overflow-hidden">
-                  <div className="lb-pedestal-2 h-12 sm:h-14 flex items-center justify-center font-poster font-extrabold text-3xl text-[#052E16]">
+                <div className="rounded-2xl border site-ink-soft-border site-page-bg h-28 sm:h-36 flex flex-col justify-end overflow-hidden">
+                  <div className="lb-pedestal-2 h-12 sm:h-14 flex items-center justify-center font-poster font-extrabold text-3xl site-ink-text">
                     2
                   </div>
                 </div>
@@ -423,27 +423,27 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                   <div className="flex justify-center pt-4">
                     <Crown className="w-6 h-6 sm:w-7 sm:h-7 text-amber-300 fill-amber-400" />
                   </div>
-                  <div className="lb-pedestal-1 h-14 sm:h-20 flex items-center justify-center font-poster font-extrabold text-4xl text-[#052E16]">
+                  <div className="lb-pedestal-1 h-14 sm:h-20 flex items-center justify-center font-poster font-extrabold text-4xl site-ink-text">
                     1
                   </div>
                 </div>
-                <div className="rounded-2xl border border-[#0B3B24]/10 site-page-bg h-24 sm:h-32 flex flex-col justify-end overflow-hidden">
-                  <div className="lb-pedestal-3 h-11 sm:h-12 flex items-center justify-center font-poster font-extrabold text-3xl text-[#052E16]">
+                <div className="rounded-2xl border site-ink-soft-border site-page-bg h-24 sm:h-32 flex flex-col justify-end overflow-hidden">
+                  <div className="lb-pedestal-3 h-11 sm:h-12 flex items-center justify-center font-poster font-extrabold text-3xl site-ink-text">
                     3
                   </div>
                 </div>
               </div>
 
               <div className="text-center max-w-xl mx-auto space-y-2.5">
-                <p className="text-xs font-extrabold uppercase tracking-[0.16em] text-green-700">
+                <p className="text-xs font-extrabold uppercase tracking-[0.16em] site-accent-text">
                   {seasonLabel}
                 </p>
-                <h3 className="font-poster text-3xl sm:text-4xl font-extrabold uppercase text-[#052E16]">
+                <h3 className="font-poster text-3xl sm:text-4xl font-extrabold uppercase site-ink-text">
                   {entries.length === 0
                     ? 'RANKINGS OPEN AT LAUNCH'
                     : 'NO PLAYERS MATCH THIS FILTER'}
                 </h3>
-                <p className="text-sm text-[#052E16]/75 leading-relaxed">
+                <p className="text-sm site-ink-muted leading-relaxed">
                   {entries.length === 0
                     ? `${config.channelName} starts fresh in Season 1. Once launch begins, admins will publish live player standings here for balance, playtime, PvP, builds, and events.`
                     : 'Try switching categories or clearing your search query to see ranked players.'}
@@ -520,15 +520,15 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     return (
                       <div
                         key={player.id}
-                        className="rounded-2xl border border-[#0B3B24]/10 bg-white shadow-[0_8px_22px_rgba(5,46,22,0.06)] hover:-translate-y-0.5 transition-transform px-3.5 py-3 sm:px-5 sm:py-3.5 flex items-center gap-3 sm:gap-4"
+                        className="rounded-2xl border site-ink-soft-border bg-white shadow-[0_8px_22px_rgba(0,0,0,0.06)] hover:-translate-y-0.5 transition-transform px-3.5 py-3 sm:px-5 sm:py-3.5 flex items-center gap-3 sm:gap-4"
                       >
                         <span
                           className={`w-9 h-9 rounded-xl flex items-center justify-center font-poster text-sm font-extrabold tabular-nums shrink-0 ${
                             rank === 1
-                              ? 'bg-amber-300 text-[#052E16]'
+                              ? 'bg-amber-300 site-ink-text'
                               : isTopTen
-                                ? 'bg-amber-100 text-[#052E16]'
-                                : 'bg-[#DCFCE7] text-[#052E16]'
+                                ? 'bg-amber-100 site-ink-text'
+                                : 'site-surface-bg site-ink-text'
                           }`}
                         >
                           {rank}
@@ -537,32 +537,32 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         <PlayerHeadAvatar
                           ign={player.ign}
                           sizeClass="w-9 h-9 sm:w-10 sm:h-10 rounded-xl"
-                          borderClass="ring-1 ring-[#0B3B24]/15"
+                          borderClass="ring-1 ring-[color-mix(in_srgb,var(--ink-color)_15%,transparent)]"
                         />
 
                         <div className="min-w-0 w-32 sm:w-44 shrink-0">
-                          <p className="font-bold text-sm sm:text-base text-[#052E16] truncate">
+                          <p className="font-bold text-sm sm:text-base site-ink-text truncate">
                             {player.ign}
                           </p>
                           {(player.clan || player.badge || category === 'All') && (
-                            <p className="text-[10px] font-bold uppercase tracking-wider text-green-700 truncate">
+                            <p className="text-[10px] font-bold uppercase tracking-wider site-accent-text truncate">
                               {player.clan || player.badge || player.category}
                             </p>
                           )}
                         </div>
 
-                        <div className="hidden sm:block flex-1 h-2.5 rounded-full bg-[#DCFCE7] overflow-hidden">
+                        <div className="hidden sm:block flex-1 h-2.5 rounded-full site-surface-bg overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
                               rank <= 3
                                 ? 'bg-gradient-to-r from-amber-500 to-amber-300'
-                                : 'bg-gradient-to-r from-green-800 to-green-400'
+                                : 'site-progress-fill'
                             }`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
 
-                        <span className="ml-auto font-poster text-xl sm:text-2xl font-extrabold text-[#052E16] tabular-nums whitespace-nowrap shrink-0">
+                        <span className="ml-auto font-poster text-xl sm:text-2xl font-extrabold site-ink-text tabular-nums whitespace-nowrap shrink-0">
                           {viewTab === 'all' && category === 'All'
                             ? formatLeaderboardScore(player.value, player.unit)
                             : formatCompactNumber(player.value)}

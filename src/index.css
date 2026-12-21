@@ -26,6 +26,13 @@
   html {
     font-family: var(--font-body);
     scroll-behavior: smooth;
+    background-color: var(--page-bg, #f0fdf4);
+    color: var(--ink-color, #052e16);
+  }
+
+  body {
+    background-color: var(--page-bg, #f0fdf4);
+    color: var(--ink-color, #052e16);
   }
 
   .font-poster,
@@ -62,50 +69,91 @@
   background-color: var(--page-bg, #f0fdf4);
 }
 
-.site-header-bg {
+@utility site-header-bg {
   background-color: var(--header-bg, #0b3b24);
 }
 
-.site-footer-bg {
+@utility site-footer-bg {
   background-color: var(--footer-bg, #0b2217);
 }
 
-.site-page-bg {
+@utility site-page-bg {
   background-color: var(--page-bg, #f0fdf4);
 }
 
-.site-hero-band {
+@utility site-hero-band {
   background-color: var(--header-bg, #0b3b24);
+  background-image: linear-gradient(
+    180deg,
+    var(--header-bg, #0b3b24) 0%,
+    color-mix(in srgb, var(--header-bg, #0b3b24) 88%, var(--hero-end, #4ade80) 12%) 100%
+  );
 }
 
-.site-banner-bg {
+@utility site-banner-bg {
   background-color: color-mix(in srgb, var(--header-bg, #0b3b24) 84%, var(--brand-accent, #15803d) 16%);
+}
+
+@utility site-accent-bg {
+  background-color: var(--brand-accent, #15803d);
+}
+
+@utility site-accent-soft-bg {
+  background-color: color-mix(in srgb, var(--brand-accent, #15803d) 14%, transparent);
+}
+
+@utility site-accent-text {
+  color: var(--brand-accent, #15803d);
+}
+
+@utility site-accent-border {
+  border-color: var(--brand-accent, #15803d);
+}
+
+@utility site-on-dark-accent {
+  color: color-mix(in srgb, var(--brand-accent, #15803d) 30%, white 70%);
+}
+
+@utility site-on-dark-text {
+  color: color-mix(in srgb, white 92%, var(--surface-tint, #dcfce7) 8%);
+}
+
+@utility site-on-dark-muted {
+  color: color-mix(in srgb, white 74%, var(--surface-tint, #dcfce7) 26%);
+}
+
+@utility site-surface-bg {
+  background-color: var(--surface-tint, #dcfce7);
+}
+
+@utility site-ink-text {
+  color: var(--ink-color, #052e16);
+}
+
+@utility site-ink-muted {
+  color: color-mix(in srgb, var(--ink-color, #052e16) 72%, transparent);
+}
+
+@utility site-ink-border {
+  border-color: var(--ink-color, #052e16);
+}
+
+@utility site-ink-soft-border {
+  border-color: color-mix(in srgb, var(--ink-color, #052e16) 20%, transparent);
+}
+
+@utility site-ink-ring {
+  --tw-ring-color: var(--header-bg, #0b3b24);
+}
+
+@utility site-progress-fill {
+  background-image: linear-gradient(90deg, var(--header-bg, #0b3b24) 0%, var(--brand-accent, #15803d) 100%);
 }
 
 .bg-hero-burgundy-grid,
 .bg-hero-emerald-grid {
-  background-color: #0b3b24;
+  background-color: var(--header-bg, #0b3b24);
   background-image: none;
-}
-
-.site-accent-bg {
-  background-color: var(--brand-accent, #15803d);
-}
-
-.site-accent-text {
-  color: var(--brand-accent, #15803d);
-}
-
-.site-surface-bg {
-  background-color: var(--surface-tint, #dcfce7);
-}
-
-.site-ink-text {
-  color: var(--ink-color, #052e16);
-}
-
-.site-ink-border {
-  border-color: var(--ink-color, #052e16);
 }
 
 .site-card-radius,
@@ -118,12 +166,25 @@
   border-radius: var(--btn-radius, 12px);
 }
 
+.site-deep-btn {
+  background-color: var(--header-bg, #0b3b24);
+  color: #ffffff;
+}
+
+.site-deep-btn:hover {
+  filter: brightness(1.15);
+}
+
+.site-shadow-card {
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--ink-color, #052e16) 10%, transparent);
+}
+
 .lb-spotlight {
   background: linear-gradient(
     180deg,
-    rgba(21, 128, 61, 0.16) 0%,
-    rgba(134, 239, 172, 0.14) 52%,
-    rgba(134, 239, 172, 0) 100%
+    color-mix(in srgb, var(--brand-accent, #15803d) 16%, transparent) 0%,
+    color-mix(in srgb, var(--hero-start, #86efac) 14%, transparent) 52%,
+    transparent 100%
   );
   clip-path: polygon(34% 0%, 66% 0%, 100% 100%, 0% 100%);
 }
