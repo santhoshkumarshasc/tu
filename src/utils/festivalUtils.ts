@@ -124,7 +124,7 @@ export function resolveEffectiveGarlandStyle(
 export function resolveEffectiveParticleStyle(
   style: FestivalParticleStyle,
   theme: FestivalThemeMode
-): FestivalParticleStyle {
+): Exclude<FestivalParticleStyle, 'auto'> {
   if (style !== 'auto') return style;
   switch (theme) {
     case 'pongal':

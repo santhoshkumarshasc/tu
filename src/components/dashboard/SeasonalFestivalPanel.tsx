@@ -37,6 +37,8 @@ interface SeasonalFestivalPanelProps {
   channelName: string;
   onUpdateDraft: (updater: (prev: SiteCustomization) => SiteCustomization) => void;
   onApplyThemePreset: (preset: (typeof THEME_PRESETS)[number]) => void;
+  showInlinePreview?: boolean;
+  onShowMainPreview?: () => void;
   inputClass: string;
   labelClass: string;
   cardClass: string;
@@ -50,6 +52,8 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
   channelName,
   onUpdateDraft,
   onApplyThemePreset,
+  showInlinePreview = true,
+  onShowMainPreview,
   inputClass,
   labelClass,
   cardClass,
@@ -115,7 +119,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
               Festival Decorations &amp; Seasonal System
             </h3>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-              Control every 2D festival item (garlands, particles, corner ornaments, ribbon banner) and seasonal schedules across the website.
+              Control every 3D festival item (garlands, particles, corner ornaments, ribbon banner) and seasonal schedules across the website.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -124,7 +128,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  scheduleStatus.isActive ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'
+                  scheduleStatus.isActive ? 'bg-emerald-500' : 'bg-zinc-400'
                 }`}
               />
               {scheduleStatus.label}
@@ -139,40 +143,58 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
           </div>
         </div>
 
-        {/* Interactive Live Preview Box */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
-              <Eye className="w-3.5 h-3.5" /> Live Decoration Preview
-            </span>
-            <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
-              Updates in real time as you adjust items below
-            </span>
-          </div>
+        {/* Interactive Live 3D Preview Box (shown inline only when main Live Preview is collapsed) */}
+        {showInlinePreview ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+                <Eye className="w-3.5 h-3.5" /> Live 3D Decoration Preview
+              </span>
+              <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
+                Updates in real time as you adjust items below
+              </span>
+            </div>
 
-          <div
-            className="relative rounded-2xl border-2 site-ink-border dark:border-zinc-600 overflow-hidden min-h-[175px] flex flex-col justify-between shadow-inner"
-            style={{ backgroundColor: draft.headerBgColor || '#0B3B24' }}
-          >
-            <FestivalDecorations config={festival} previewMode />
+            <div
+              className="relative rounded-2xl border-2 site-ink-border dark:border-zinc-600 overflow-hidden min-h-[210px] flex flex-col justify-between shadow-inner"
+              style={{ backgroundColor: draft.headerBgColor || '#0B3B24' }}
+            >
+              <FestivalDecorations config={festival} previewMode />
 
-            <div className="relative z-10 px-6 py-7 text-center text-white space-y-1.5 pointer-events-none">
-              {festival.showHeroSeasonalBadge && festival.seasonBadge.trim() && (
-                <p className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300">
-                  {festival.seasonBadge.replace(/\{CHANNEL\}/gi, channelName)}
+              <div className="relative z-10 px-6 py-7 text-center text-white space-y-1.5 pointer-events-none">
+                {festival.showHeroSeasonalBadge && festival.seasonBadge.trim() && (
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300">
+                    {festival.seasonBadge.replace(/\{CHANNEL\}/gi, channelName)}
+                  </p>
+                )}
+                <p className="font-poster text-2xl sm:text-3xl font-extrabold uppercase tracking-wide leading-none">
+                  {channelName} · {smp.seasonName}
                 </p>
-              )}
-              <p className="font-poster text-2xl sm:text-3xl font-extrabold uppercase tracking-wide leading-none">
-                {channelName} · {smp.seasonName}
-              </p>
-              <p className="text-[11px] text-white/75 font-medium">
-                {!festival.enabled || festival.theme === 'none'
-                  ? 'Decorations currently turned off'
-                  : `Theme: ${festival.theme.replace('_', ' ').toUpperCase()} · ${festival.particleCount} particles`}
-              </p>
+                <p className="text-[11px] text-white/75 font-medium">
+                  {!festival.enabled || festival.theme === 'none'
+                    ? 'Decorations currently turned off'
+                    : `Theme: ${festival.theme.replace('_', ' ').toUpperCase()} · ${festival.particleCount} particles`}
+                </p>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-dashed site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-4 py-2.5 text-xs">
+            <span className="font-bold text-zinc-700 dark:text-zinc-300 inline-flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5 site-accent-text" />
+              Live 3D Preview is currently active in the Live Animated Preview panel above.
+            </span>
+            {onShowMainPreview && (
+              <button
+                type="button"
+                onClick={onShowMainPreview}
+                className="font-extrabold uppercase text-[11px] site-accent-text hover:underline"
+              >
+                Focus Top Preview
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Master Toggle & Theme Picker */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
@@ -219,7 +241,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
               One-Click Festival Theme &amp; Color Packs
             </h3>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-              Click any festival pack to update both site colors and matching 2D decorations automatically, or customize individual items below.
+              Click any festival pack to update both site colors and matching 3D decorations automatically, or customize individual items below.
             </p>
           </div>
         </div>
@@ -441,7 +463,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
               Festival Ribbon Banner
             </h3>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-              Display a festive announcement ribbon above the 2D garland with custom colors and an optional link.
+              Display a festive announcement ribbon above the 3D garland with custom colors and an optional link.
             </p>
           </div>
           <label className="inline-flex items-center gap-2 text-xs font-extrabold uppercase text-zinc-800 dark:text-zinc-200 cursor-pointer">
@@ -567,15 +589,15 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
         </div>
       </div>
 
-      {/* INDIVIDUAL 2D DECORATION ITEMS CONFIGURATION */}
+      {/* INDIVIDUAL 3D DECORATION ITEMS CONFIGURATION */}
       <div className={cardClass}>
         <div>
           <h3 className={`${headingClass} flex items-center gap-2`}>
             <Layers className="w-5 h-5 site-accent-text shrink-0" />
-            All 2D Decoration Items Config
+            All 3D Decoration Items Config
           </h3>
           <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Mix and match every 2D decoration item independently: top garlands, falling ambient particles, and corner ornaments.
+            Mix and match every 3D decoration item independently: top garlands, falling ambient particles, and corner ornaments.
           </p>
         </div>
 
@@ -583,7 +605,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
         <div className="site-card-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-900 dark:text-zinc-100">
-              1. Top Garland Strip (Below Navbar)
+              1. Top 3D Garland Strip (Below Navbar)
             </span>
             <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
               <input
@@ -598,7 +620,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className={labelClass}>Garland 2D Item Type</label>
+              <label className={labelClass}>Garland 3D Item Type</label>
               <select
                 value={festival.garlandStyle}
                 disabled={!festival.showTopGarland}
@@ -637,11 +659,11 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
           </div>
         </div>
 
-        {/* 2. Floating 2D Particles Module */}
+        {/* 2. Floating 3D Particles Module */}
         <div className="site-card-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-900 dark:text-zinc-100">
-              2. Floating 2D Ambient Particles
+              2. Floating 3D Ambient Particles
             </span>
             <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
               <input
@@ -656,7 +678,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className={labelClass}>Particle 2D Shape</label>
+              <label className={labelClass}>Particle 3D Shape</label>
               <select
                 value={festival.particleStyle}
                 disabled={!festival.showFloatingParticles}
@@ -754,12 +776,12 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
           </div>
         </div>
 
-        {/* 3. Corner 2D Illustrated Ornaments */}
+        {/* 3. Corner 3D Ornaments */}
         <div className="site-card-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-900 dark:text-zinc-100 inline-flex items-center gap-1.5">
               <Flame className="w-3.5 h-3.5 site-accent-text" />
-              3. Corner 2D Illustrated Modules (Bottom Left &amp; Right)
+              3. Corner 3D Modules (Bottom Left &amp; Right)
             </span>
             <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
               <input
@@ -774,7 +796,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className={labelClass}>Bottom-Left 2D Item</label>
+              <label className={labelClass}>Bottom-Left 3D Item</label>
               <select
                 value={festival.cornerLeftStyle}
                 disabled={!festival.showCornerOrnaments}
@@ -791,7 +813,7 @@ export const SeasonalFestivalPanel: React.FC<SeasonalFestivalPanelProps> = ({
               </select>
             </div>
             <div>
-              <label className={labelClass}>Bottom-Right 2D Item</label>
+              <label className={labelClass}>Bottom-Right 3D Item</label>
               <select
                 value={festival.cornerRightStyle}
                 disabled={!festival.showCornerOrnaments}

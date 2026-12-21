@@ -65,6 +65,7 @@ import {
 } from '../../utils/smpFeatures';
 import { getFirstZodError, siteCustomizationSchema } from '../../validation/schemas';
 import { ImageUploadField } from '../ImageUploadField';
+import { AdminLiveSitePreview } from './AdminLiveSitePreview';
 import { SeasonalFestivalPanel } from './SeasonalFestivalPanel';
 import { resolveFestivalConfig } from '../../utils/festivalUtils';
 import retroMascotUrl from '../../assets/images/retro_studio_mascot_1796444311746.jpg';
@@ -101,6 +102,7 @@ const BUNDLED_MASCOTS: Array<{ label: string; url: string }> = [
 
 export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config }) => {
   const [section, setSection] = useState<CustomizerSection>('theme');
+  const [livePreviewOpen, setLivePreviewOpen] = useState(true);
   const [channelName, setChannelName] = useState(config.channelName);
   const [channelTagline, setChannelTagline] = useState(config.channelTagline);
   const [draft, setDraft] = useState<SiteCustomization>(config.siteCustomization);
@@ -593,6 +595,16 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
         </div>
       )}
 
+      {/* Persistent Interactive Live Animated Site & 3D Preview */}
+      <AdminLiveSitePreview
+        draft={draft}
+        channelName={channelName}
+        channelTagline={channelTagline}
+        isDirty={isDirty}
+        expanded={livePreviewOpen}
+        onToggleExpanded={() => setLivePreviewOpen((prev) => !prev)}
+      />
+
       {/* Section Navigation */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2 site-card-radius bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 shadow-[0_5px_0_var(--ink-color)]">
         {subTabs.map((t) => {
@@ -602,9 +614,9 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               key={t.id}
               type="button"
               onClick={() => setSection(t.id)}
-              className={`flex items-center justify-center gap-2 px-3 py-2.5 site-btn-radius border-2 text-xs font-extrabold uppercase tracking-wide transition-colors whitespace-nowrap ${
+              className={`flex items-center justify-center gap-2 px-3 py-2.5 site-btn-radius border-2 text-xs font-extrabold uppercase tracking-wide transition-all duration-200 whitespace-nowrap ${
                 active
-                  ? 'site-accent-bg text-white site-ink-border shadow-[0_2px_0_var(--ink-color)]'
+                  ? 'site-accent-bg text-white site-ink-border shadow-[0_2px_0_var(--ink-color)] -translate-y-0.5'
                   : 'border-transparent text-zinc-700 dark:text-zinc-300 hover:site-surface-bg dark:hover:bg-[#241A1F]'
               }`}
             >
@@ -617,7 +629,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
       {/* TAB 1: THEME & LAYOUT */}
       {section === 'theme' && (
-        <div className="space-y-6">
+        <div key="tab-theme" className="space-y-6 admin-panel-enter">
           <div className={cardClass}>
             <div>
               <h3 className={headingClass}>Color Palette Presets</h3>
@@ -919,21 +931,25 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
       {/* TAB: SEASONS & FESTIVALS */}
       {section === 'seasonal' && (
-        <SeasonalFestivalPanel
-          draft={draft}
-          channelName={channelName}
-          onUpdateDraft={setDraft}
-          onApplyThemePreset={applyThemePreset}
-          inputClass={inputClass}
-          labelClass={labelClass}
-          cardClass={cardClass}
-          headingClass={headingClass}
-        />
+        <div key="tab-seasonal" className="admin-panel-enter">
+          <SeasonalFestivalPanel
+            draft={draft}
+            channelName={channelName}
+            onUpdateDraft={setDraft}
+            onApplyThemePreset={applyThemePreset}
+            showInlinePreview={!livePreviewOpen}
+            onShowMainPreview={() => setLivePreviewOpen(true)}
+            inputClass={inputClass}
+            labelClass={labelClass}
+            cardClass={cardClass}
+            headingClass={headingClass}
+          />
+        </div>
       )}
 
       {/* TAB 2: BRANDING & HERO */}
       {section === 'branding' && (
-        <div className="space-y-6">
+        <div key="tab-branding" className="space-y-6 admin-panel-enter">
           <div className={cardClass}>
             <h3 className={headingClass}>Channel Identity, Logo &amp; Hero Mascot</h3>
 
@@ -1252,7 +1268,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
       {/* TAB 3: PAGES & CONTENT */}
       {section === 'pages' && (
-        <div className="space-y-6">
+        <div key="tab-pages" className="space-y-6 admin-panel-enter">
           {/* Homepage Section Toggles, Headings & Banners */}
           <div className={cardClass}>
             <div>
@@ -1898,7 +1914,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
       {/* TAB: SMP SERVER & LAUNCH COUNTDOWN CONFIG */}
       {section === 'smp' && (
-        <div className="space-y-6">
+        <div key="tab-smp" className="space-y-6 admin-panel-enter">
           {/* LAUNCH COUNTDOWN TIMER CONFIG */}
           <div className={cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2570,7 +2586,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
       {/* TAB: LEADERBOARD MANAGER */}
       {section === 'leaderboard' && (
-        <div className={cardClass}>
+        <div key="tab-leaderboard" className={`${cardClass} admin-panel-enter`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className={`${headingClass} inline-flex items-center gap-2`}>
@@ -2719,7 +2735,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
       {/* TAB: TEAM DIRECTORY MANAGER */}
       {section === 'team' && (
-        <div className={cardClass}>
+        <div key="tab-team" className={`${cardClass} admin-panel-enter`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className={`${headingClass} inline-flex items-center gap-2`}>
@@ -3029,7 +3045,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
 
       {/* TAB 4: FOOTER & LINKS */}
       {section === 'footer' && (
-        <div className={cardClass}>
+        <div key="tab-footer" className={`${cardClass} admin-panel-enter`}>
           <div>
             <h3 className={headingClass}>Footer Content &amp; Community Links</h3>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">

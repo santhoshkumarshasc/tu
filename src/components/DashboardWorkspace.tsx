@@ -711,7 +711,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               </p>
             </div>
           ) : (
-            <>
+            <div key={activeTab} className="admin-panel-enter">
               {activeTab === 'customizer' && permissions.customizeSite && (
                 <SiteCustomizerPanel config={config} />
               )}
@@ -746,7 +746,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                   onOpenDiscordTab={() => setActiveTab('discord')}
                 />
               )}
-            </>
+            </div>
           )}
         </div>
       </main>

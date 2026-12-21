@@ -298,6 +298,54 @@
   animation: festival-flame 1.3s ease-in-out infinite;
 }
 
+@keyframes admin-panel-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.995);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes admin-float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-0.8deg);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) rotate(0.8deg);
+  }
+}
+
+@keyframes admin-sheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.admin-panel-enter {
+  animation: admin-panel-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.admin-float-slow {
+  animation: admin-float-slow 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.admin-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  animation: admin-sheen 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
 img {
   -webkit-user-drag: none;
   user-select: none;
