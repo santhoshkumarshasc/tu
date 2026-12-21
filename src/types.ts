@@ -285,6 +285,7 @@ export interface SiteCustomization {
   festivalBannerText?: string;
   festivalConfig?: SeasonalFestivalConfig;
   disableDevTools?: boolean;
+  enableButtonShine?: boolean;
 
   // Brand & Media Assets
   logoUrl: string;
@@ -1415,6 +1416,7 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   festivalBannerText: '',
   festivalConfig: DEFAULT_FESTIVAL_CONFIG,
   disableDevTools: true,
+  enableButtonShine: true,
 
   logoUrl: '/assets/aistudio/image_de800389.png',
   mascotUrl: '/assets/aistudio/image_de800389.png',

@@ -502,6 +502,7 @@ export const siteCustomizationSchema = z.object({
     })
     .optional(),
   disableDevTools: z.boolean().optional(),
+  enableButtonShine: z.boolean().optional(),
 
   logoUrl: z
     .string()

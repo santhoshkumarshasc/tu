@@ -331,6 +331,12 @@ export function App() {
     }
   }, [darkMode]);
 
+  // Toggle button shine/sheen animation across the entire website
+  const enableButtonShine = config.siteCustomization.enableButtonShine !== false;
+  useEffect(() => {
+    document.documentElement.classList.toggle('admin-shine-disabled', !enableButtonShine);
+  }, [enableButtonShine]);
+
   // Block DevTools (F12, Ctrl+Shift+I/J/C, Ctrl+U/S) and right-click context menu
   const disableDevTools = config.siteCustomization.disableDevTools !== false;
   useEffect(() => {

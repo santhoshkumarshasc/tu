@@ -253,7 +253,7 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
 
               <span
                 className={`relative overflow-hidden px-2.5 py-1 text-[10px] font-extrabold uppercase text-white border border-black/30 shrink-0 ${
-                  animated ? 'admin-sheen' : ''
+                  animated && draft.enableButtonShine !== false ? 'admin-sheen' : ''
                 }`}
                 style={{ backgroundColor: accent, borderRadius: `${btnRadiusPx}px` }}
               >
@@ -372,7 +372,7 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                     >
                       <span
                         className={`relative overflow-hidden px-3 py-1.5 text-[10px] font-extrabold uppercase text-white border border-black/30 shadow-sm ${
-                          animated ? 'admin-sheen' : ''
+                          animated && draft.enableButtonShine !== false ? 'admin-sheen' : ''
                         }`}
                         style={{ backgroundColor: accent, borderRadius: `${btnRadiusPx}px` }}
                       >
