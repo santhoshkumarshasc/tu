@@ -361,17 +361,29 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                         </span>
                       )}
 
-                    <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-white/75">
-                      {interpolateChannel(draft.heroEyebrow, channelName)}
-                    </p>
-
-                    <h4
-                      className="text-3xl sm:text-4xl font-extrabold uppercase tracking-wide leading-[0.95]"
-                      style={{ fontFamily }}
-                    >
-                      <span>{leftHeadline} </span>
-                      <span style={{ color: heroStart }}>{rightHeadline}</span>
-                    </h4>
+                    {draft.heroEyebrow.trim() && (
+                      <div className="space-y-0.5">
+                        <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-white/75">
+                          {interpolateChannel(draft.heroEyebrow, channelName)}
+                        </p>
+                        <h4
+                          className="text-3xl sm:text-4xl font-extrabold uppercase tracking-wide leading-[0.95]"
+                          style={{ fontFamily }}
+                        >
+                          <span>{leftHeadline} </span>
+                          <span style={{ color: heroStart }}>{rightHeadline}</span>
+                        </h4>
+                      </div>
+                    )}
+                    {!draft.heroEyebrow.trim() && (
+                      <h4
+                        className="text-3xl sm:text-4xl font-extrabold uppercase tracking-wide leading-[0.95]"
+                        style={{ fontFamily }}
+                      >
+                        <span>{leftHeadline} </span>
+                        <span style={{ color: heroStart }}>{rightHeadline}</span>
+                      </h4>
+                    )}
 
                     <p className="text-xs text-white/80 line-clamp-2">{channelTagline}</p>
 

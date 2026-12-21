@@ -135,17 +135,16 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
             </p>
           )}
 
-          {heroEyebrowText && (
-            <p className="mt-3 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent">
-              {heroEyebrowText}
-            </p>
-          )}
-
           {/* Layered Giant Editable Headline + Borderless Grounded Logo */}
           {custom.showMascot ? (
-            <div className="relative mt-3 sm:mt-5 flex flex-col items-center justify-center min-h-[250px] sm:min-h-[320px] lg:min-h-[360px]">
-              {/* Back layer: Huge White Split/Centered Display Text */}
-              <div className="absolute inset-x-0 top-1 sm:top-4 z-10 flex items-center justify-center pointer-events-none select-none">
+            <div className="relative mt-5 sm:mt-7 flex flex-col items-center justify-center min-h-[260px] sm:min-h-[330px] lg:min-h-[370px]">
+              {/* Back layer: Eyebrow + Huge White Split/Centered Display Text */}
+              <div className="absolute inset-x-0 top-0 z-10 flex flex-col items-center justify-center pointer-events-none select-none">
+                {heroEyebrowText && (
+                  <p className="mb-1 sm:mb-1.5 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent">
+                    {heroEyebrowText}
+                  </p>
+                )}
                 <div className="w-full flex items-center justify-center gap-3 sm:gap-8 lg:gap-14 text-center px-2">
                   {leftHeadline && (
                     <motion.span
@@ -175,7 +174,7 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
                 initial={{ opacity: 0, y: 18, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ duration: 0.45 }}
-                className="relative z-20 flex flex-col items-center justify-end pt-10 sm:pt-12"
+                className="relative z-20 flex flex-col items-center justify-end pt-14 sm:pt-16"
               >
                 {!custom.mascotUrl && !custom.logoUrl ? (
                   <div className="admin-float-slow h-56 w-56 rounded-3xl site-accent-bg flex items-center justify-center text-white font-poster text-3xl uppercase">
@@ -193,6 +192,11 @@ export const HomePage: React.FC<HomePageProps> = ({ config, onNavigate }) => {
             </div>
           ) : (
             <div className="mt-6 sm:mt-8 flex flex-col items-center justify-center text-center min-h-[150px] sm:min-h-[200px] px-2">
+              {heroEyebrowText && (
+                <p className="mb-1.5 sm:mb-2 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent">
+                  {heroEyebrowText}
+                </p>
+              )}
               <div className="w-full flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:gap-x-7 text-center">
                 {leftHeadline && (
                   <motion.span
