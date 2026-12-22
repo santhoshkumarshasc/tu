@@ -157,38 +157,9 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isValidBotPresenceMap(bp) {
-      return bp is map &&
-        bp.keys().hasAll(['autoConnect', 'status', 'activityType', 'activityText', 'streamUrl']) &&
-        bp.keys().hasOnly(['autoConnect', 'status', 'activityType', 'activityText', 'streamUrl', 'updatedAt']) &&
-        bp.autoConnect is bool &&
-        bp.status in ['online', 'idle', 'dnd', 'invisible'] &&
-        bp.activityType in ['playing', 'streaming', 'listening', 'watching', 'competing', 'custom'] &&
-        bp.activityText is string && bp.activityText.size() <= 128 &&
-        bp.streamUrl is string && bp.streamUrl.size() <= 240 &&
-        (!bp.keys().hasAny(['updatedAt']) || (bp.updatedAt is string && bp.updatedAt.size() <= 40));
-    }
-
-    function isValidSavedBotStatusItem(item) {
-      return item is map &&
-        item.keys().hasAll(['status', 'activityType', 'activityText', 'streamUrl', 'savedAt']) &&
-        item.keys().hasOnly(['status', 'activityType', 'activityText', 'streamUrl', 'savedAt']) &&
-        item.status in ['online', 'idle', 'dnd', 'invisible'] &&
-        item.activityType in ['playing', 'streaming', 'listening', 'watching', 'competing', 'custom'] &&
-        item.activityText is string && item.activityText.size() <= 128 &&
-        item.streamUrl is string && item.streamUrl.size() <= 240 &&
-        item.savedAt is string && item.savedAt.size() <= 40;
-    }
-
-    function isValidPreviousBotStatusesList(arr) {
-      return arr is list &&
-        arr.size() <= 8 &&
-        (arr.size() == 0 || isValidSavedBotStatusItem(arr[0]));
-    }
-
     function isValidDiscordConfig(data) {
       return data.keys().hasAll(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'botPresence', 'previousBotStatuses', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt']) &&
         data.id == 'discord' &&
         data.enabled is bool &&
         data.webhookUrl is string && data.webhookUrl.size() <= 300 &&
@@ -203,8 +174,6 @@ service cloud.firestore {
         (!data.keys().hasAny(['dmRecipientUserIds']) || (data.dmRecipientUserIds is string && data.dmRecipientUserIds.size() <= 300)) &&
         (!data.keys().hasAny(['botToken']) || (data.botToken is string && data.botToken.size() <= 200)) &&
         (!data.keys().hasAny(['notifyApplicantStatusDm']) || data.notifyApplicantStatusDm is bool) &&
-        (!data.keys().hasAny(['botPresence']) || isValidBotPresenceMap(data.botPresence)) &&
-        (!data.keys().hasAny(['previousBotStatuses']) || isValidPreviousBotStatusesList(data.previousBotStatuses)) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         data.updatedAt is timestamp;
     }
@@ -218,31 +187,6 @@ service cloud.firestore {
         data.defaultRoleLabel is string && data.defaultRoleLabel.size() <= 60 &&
         data.requireExactEmailMatch is bool &&
         data.customWelcomeNote is string && data.customWelcomeNote.size() <= 400 &&
-        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidEnvConfig(data) {
-      return data.keys().hasAll(['id', 'values', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'values', 'updatedBy', 'updatedAt']) &&
-        data.id == 'env_config' &&
-        data.values is map &&
-        data.values.keys().hasOnly([
-          'DISCORD_BOT_TOKEN',
-          'DISCORD_CLIENT_ID',
-          'DISCORD_CLIENT_SECRET',
-          'DISCORD_GUILD_ID',
-          'DISCORD_WEBHOOK_URL',
-          'MINECRAFT_PLUGIN_SECRET',
-          'APP_URL'
-        ]) &&
-        (!data.values.keys().hasAny(['DISCORD_BOT_TOKEN']) || (data.values.DISCORD_BOT_TOKEN is string && data.values.DISCORD_BOT_TOKEN.size() <= 200)) &&
-        (!data.values.keys().hasAny(['DISCORD_CLIENT_ID']) || (data.values.DISCORD_CLIENT_ID is string && data.values.DISCORD_CLIENT_ID.size() <= 40)) &&
-        (!data.values.keys().hasAny(['DISCORD_CLIENT_SECRET']) || (data.values.DISCORD_CLIENT_SECRET is string && data.values.DISCORD_CLIENT_SECRET.size() <= 200)) &&
-        (!data.values.keys().hasAny(['DISCORD_GUILD_ID']) || (data.values.DISCORD_GUILD_ID is string && data.values.DISCORD_GUILD_ID.size() <= 32)) &&
-        (!data.values.keys().hasAny(['DISCORD_WEBHOOK_URL']) || (data.values.DISCORD_WEBHOOK_URL is string && data.values.DISCORD_WEBHOOK_URL.size() <= 300)) &&
-        (!data.values.keys().hasAny(['MINECRAFT_PLUGIN_SECRET']) || (data.values.MINECRAFT_PLUGIN_SECRET is string && data.values.MINECRAFT_PLUGIN_SECRET.size() <= 200)) &&
-        (!data.values.keys().hasAny(['APP_URL']) || (data.values.APP_URL is string && data.values.APP_URL.size() <= 240)) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         data.updatedAt is timestamp;
     }
@@ -275,8 +219,6 @@ service cloud.firestore {
         custom.pageBgColor is string && (custom.pageBgColor.size() == 0 || custom.pageBgColor.size() == 7) &&
         custom.surfaceTintColor is string && (custom.surfaceTintColor.size() == 0 || custom.surfaceTintColor.size() == 7) &&
         custom.inkColor is string && (custom.inkColor.size() == 0 || custom.inkColor.size() == 7) &&
-        (!custom.keys().hasAny(['headerBgColor']) || (custom.headerBgColor is string && (custom.headerBgColor.size() == 0 || custom.headerBgColor.size() == 7))) &&
-        (!custom.keys().hasAny(['footerBgColor']) || (custom.footerBgColor is string && (custom.footerBgColor.size() == 0 || custom.footerBgColor.size() == 7))) &&
         custom.displayFont in ['Barlow Condensed', 'Anton', 'Bebas Neue', 'Archivo Black'] &&
         custom.heroTitle is string && custom.heroTitle.size() <= 120 &&
         (!custom.keys().hasAny(['allowApplicantDm']) || custom.allowApplicantDm is bool);
@@ -433,109 +375,10 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isPollAdmin() {
-      return hasAdminPermission('customizeSite') || hasAdminPermission('managePrograms');
-    }
-
-    function isValidPollOption(opt) {
-      return opt is map &&
-        opt.keys().hasAll(['id', 'label', 'color']) &&
-        opt.keys().hasOnly(['id', 'label', 'subtitle', 'color', 'emoji', 'imageUrl']) &&
-        opt.id is string && opt.id.size() >= 1 && opt.id.size() <= 32 && opt.id.matches('^[a-zA-Z0-9_\\-]+$') &&
-        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 140 &&
-        (!opt.keys().hasAny(['subtitle']) || (opt.subtitle is string && opt.subtitle.size() <= 200)) &&
-        (!opt.keys().hasAny(['emoji']) || (opt.emoji is string && opt.emoji.size() <= 24)) &&
-        (!opt.keys().hasAny(['imageUrl']) || (opt.imageUrl is string && opt.imageUrl.size() <= 45000)) &&
-        opt.color is string && opt.color.size() == 7;
-    }
-
-    function isValidPollOptionsList(arr) {
-      return arr is list &&
-        arr.size() >= 2 &&
-        arr.size() <= 6 &&
-        isValidPollOption(arr[0]) &&
-        isValidPollOption(arr[1]) &&
-        (arr.size() <= 2 || isValidPollOption(arr[2])) &&
-        (arr.size() <= 3 || isValidPollOption(arr[3])) &&
-        (arr.size() <= 4 || isValidPollOption(arr[4])) &&
-        (arr.size() <= 5 || isValidPollOption(arr[5]));
-    }
-
-    function isValidPollDesign(d) {
-      return d is map &&
-        d.keys().hasAll(['cardStyle', 'optionRadius', 'backgroundType', 'bgColor1', 'bgColor2', 'bgPattern', 'bgImageUrl', 'bgOverlayOpacity', 'accentColor', 'textTone', 'buttonAnimation', 'animationSpeed']) &&
-        d.keys().hasOnly(['cardStyle', 'optionRadius', 'backgroundType', 'bgColor1', 'bgColor2', 'bgPattern', 'bgImageUrl', 'bannerImageUrl', 'bgOverlayOpacity', 'accentColor', 'textTone', 'buttonAnimation', 'animationSpeed']) &&
-        d.cardStyle in ['poster', 'glass', 'neon_frame', 'minimal'] &&
-        d.optionRadius in ['sharp', 'rounded', 'pill'] &&
-        d.backgroundType in ['solid', 'gradient', 'mesh', 'pattern', 'image'] &&
-        d.bgColor1 is string && d.bgColor1.size() == 7 &&
-        d.bgColor2 is string && d.bgColor2.size() == 7 &&
-        d.bgPattern in ['none', 'grid', 'diagonal', 'dots'] &&
-        d.bgImageUrl is string && d.bgImageUrl.size() <= 220000 &&
-        (!d.keys().hasAny(['bannerImageUrl']) || (d.bannerImageUrl is string && d.bannerImageUrl.size() <= 180000)) &&
-        d.bgOverlayOpacity is number && d.bgOverlayOpacity >= 20 && d.bgOverlayOpacity <= 90 &&
-        d.accentColor is string && d.accentColor.size() == 7 &&
-        d.textTone in ['auto', 'light', 'dark'] &&
-        d.buttonAnimation in ['sheen_sweep', 'pulse_glow', 'slide_fill', 'bounce_pop', 'lift_3d'] &&
-        d.animationSpeed in ['slow', 'normal', 'fast'];
-    }
-
-    function isValidPoll(data, pollId) {
-      return data.keys().hasAll(['id', 'category', 'question', 'description', 'options', 'optionCounts', 'totalVotes', 'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'customSlug', 'category', 'question', 'description', 'actionLinkLabel', 'actionLinkUrl', 'options', 'optionCounts', 'totalVotes', 'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'closesAt', 'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
-        isValidId(data.id) &&
-        data.id == pollId &&
-        (!data.keys().hasAny(['customSlug']) || (data.customSlug is string && data.customSlug.size() <= 48 && data.customSlug.matches('^[a-z0-9\\-]*$'))) &&
-        data.category is string && data.category.size() <= 40 &&
-        data.question is string && data.question.size() >= 3 && data.question.size() <= 240 &&
-        data.description is string && data.description.size() <= 600 &&
-        (!data.keys().hasAny(['actionLinkLabel']) || (data.actionLinkLabel is string && data.actionLinkLabel.size() <= 40)) &&
-        (!data.keys().hasAny(['actionLinkUrl']) || (data.actionLinkUrl is string && data.actionLinkUrl.size() <= 300 && (data.actionLinkUrl == '' || data.actionLinkUrl.matches('^(/$|/[^/].*|https?://.+)$')))) &&
-        isValidPollOptionsList(data.options) &&
-        data.optionCounts is map &&
-        data.optionCounts.size() >= 2 &&
-        data.optionCounts.size() <= 6 &&
-        data.totalVotes is number && data.totalVotes >= 0 &&
-        data.status in ['active', 'closed', 'draft'] &&
-        data.pinned is bool &&
-        data.allowChangeVote is bool &&
-        data.resultsVisibility in ['always', 'after_vote'] &&
-        (!data.keys().hasAny(['closesAt']) || data.closesAt == null || data.closesAt is timestamp) &&
-        isValidPollDesign(data.design) &&
-        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
-        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidPollVoteDoc(data, pollId, voterId) {
-      return data.keys().hasAll(['pollId', 'voterUid', 'optionId', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['pollId', 'voterUid', 'optionId', 'createdAt', 'updatedAt']) &&
-        isValidId(data.pollId) &&
-        data.pollId == pollId &&
-        data.voterUid is string &&
-        data.voterUid == voterId &&
-        data.optionId is string && data.optionId.size() >= 1 && data.optionId.size() <= 32 && data.optionId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidFirstPollVoteUpdate(newOpt) {
-      return newOpt in existing().optionCounts &&
-        incoming().optionCounts.diff(existing().optionCounts).affectedKeys().hasOnly([newOpt]) &&
-        incoming().optionCounts[newOpt] == existing().optionCounts[newOpt] + 1 &&
-        incoming().totalVotes == existing().totalVotes + 1;
-    }
-
-    function isValidChangePollVoteUpdate(oldOpt, newOpt) {
-      return oldOpt != newOpt &&
-        oldOpt in existing().optionCounts &&
-        newOpt in existing().optionCounts &&
-        incoming().optionCounts.diff(existing().optionCounts).affectedKeys().hasOnly([oldOpt, newOpt]) &&
-        existing().optionCounts[oldOpt] >= 1 &&
-        incoming().optionCounts[oldOpt] == existing().optionCounts[oldOpt] - 1 &&
-        incoming().optionCounts[newOpt] == existing().optionCounts[newOpt] + 1 &&
-        incoming().totalVotes == existing().totalVotes;
+    function isValidPoll(data) {
+      return data is map &&
+        data.keys().size() >= 1 &&
+        data.keys().size() <= 50;
     }
 
     // 1. Admins & Managing Team Registry (Permission-Scoped RBAC + Atomic Invite Redemption)
@@ -557,10 +400,8 @@ service cloud.firestore {
         (isBootstrappedAdmin() || emailId != request.auth.token.email.lower()) &&
         isValidCustomAdminRecord(incoming(), emailId) &&
         incoming().createdBy == existing().createdBy &&
-        incoming().createdByEmail == existing().createdByEmail &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'roleLabel', 'status', 'notes', 'permissions', 'updatedAt']);
+        incoming().updatedAt == request.time;
       allow delete: if isValidEmailDocId(emailId) &&
         hasAdminPermission('manageTeam') &&
         emailId != request.auth.token.email.lower();
@@ -690,7 +531,6 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/application_status_lookup/$(incoming().lookupHash));
       allow update: if hasAdminPermission('reviewApplications') &&
         isValidApplicationId(applicationId) &&
-        isValidApplication(incoming(), applicationId) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'privateAdminNotes', 'publicApplicantNotes', 'discordUserId', 'reviewedBy', 'updatedAt']) &&
         (!existing().keys().hasAny(['id']) || incoming().id == existing().id) &&
         (!existing().keys().hasAny(['lookupHash']) || incoming().lookupHash == existing().lookupHash) &&
@@ -773,7 +613,6 @@ service cloud.firestore {
         );
       allow update: if hasAdminPermission('reviewApplications') &&
         isValidSha256Hash(lookupHash) &&
-        isValidStatusLookup(incoming(), lookupHash) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publicApplicantNotes', 'updatedAt']) &&
         (!existing().keys().hasAny(['lookupHash']) || incoming().lookupHash == existing().lookupHash) &&
         (!existing().keys().hasAny(['applicationId']) || incoming().applicationId == existing().applicationId) &&
@@ -819,11 +658,10 @@ service cloud.firestore {
       allow delete: if isValidId(logId) && hasAdminPermission('manageTeam');
     }
 
-    // 7. Admin Integrations (Discord Config & Env Store -> manageDiscord; Invite Config -> manageTeam)
+    // 7. Admin Integrations (Discord Config -> manageDiscord; Invite Config -> manageTeam)
     match /admin_integrations/{integrationId} {
       allow get: if isValidId(integrationId) && (
         (integrationId == 'discord' && hasAdminPermission('manageDiscord')) ||
-        (integrationId == 'env_config' && hasAdminPermission('manageDiscord')) ||
         (integrationId == 'invite_config' && hasAdminPermission('manageTeam'))
       );
       allow list: if isBootstrappedAdmin();
@@ -832,7 +670,6 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           (integrationId == 'discord' && hasAdminPermission('manageDiscord') && isValidDiscordConfig(incoming())) ||
-          (integrationId == 'env_config' && hasAdminPermission('manageDiscord') && isValidEnvConfig(incoming())) ||
           (integrationId == 'invite_config' && hasAdminPermission('manageTeam') && isValidInviteConfig(incoming()))
         );
       allow update: if isValidId(integrationId) &&
@@ -845,13 +682,7 @@ service cloud.firestore {
             integrationId == 'discord' &&
             hasAdminPermission('manageDiscord') &&
             isValidDiscordConfig(incoming()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'botPresence', 'previousBotStatuses', 'updatedBy', 'updatedAt'])
-          ) ||
-          (
-            integrationId == 'env_config' &&
-            hasAdminPermission('manageDiscord') &&
-            isValidEnvConfig(incoming()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'values', 'updatedBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt'])
           ) ||
           (
             integrationId == 'invite_config' &&
@@ -917,100 +748,17 @@ service cloud.firestore {
       allow delete: if isValidInviteId(inviteId) && hasAdminPermission('manageTeam');
     }
 
-    // 9. Community Polls (Custom Design, Background & Button Animations; Atomic Verified Voting)
+    // 9. Community Polls (Shared Database Compatibility — Admin-Scoped Access)
     match /polls/{pollId} {
-      allow get: if isValidId(pollId) && (
-        isPollAdmin() ||
-        (resource != null && resource.data.status in ['active', 'closed'])
-      );
-      allow list: if isPollAdmin() || resource.data.status in ['active', 'closed'];
-      allow create: if isPollAdmin() &&
-        isValidId(pollId) &&
-        isValidPoll(incoming(), pollId) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().updatedBy == request.auth.uid &&
-        incoming().totalVotes == 0 &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+      allow get: if isValidId(pollId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(pollId) &&
+        isAdmin() &&
+        isValidPoll(incoming());
       allow update: if isValidId(pollId) &&
-        isValidPoll(incoming(), pollId) &&
-        incoming().id == existing().id &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().createdAt == existing().createdAt &&
-        (
-          (
-            isPollAdmin() &&
-            incoming().updatedBy == request.auth.uid &&
-            incoming().updatedAt == request.time
-          ) ||
-          (
-            isVerified() &&
-            existing().status == 'active' &&
-            (!existing().keys().hasAny(['closesAt']) || existing().closesAt == null || existing().closesAt > request.time) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['optionCounts', 'totalVotes']) &&
-            incoming().optionCounts.keys() == existing().optionCounts.keys() &&
-            existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
-            (
-              (
-                !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
-                isValidFirstPollVoteUpdate(
-                  getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId
-                )
-              ) ||
-              (
-                exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
-                existing().allowChangeVote == true &&
-                isValidChangePollVoteUpdate(
-                  get(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId,
-                  getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId
-                )
-              )
-            )
-          )
-        );
-      allow delete: if isValidId(pollId) && isPollAdmin();
-
-      match /votes/{voterId} {
-        allow get: if isValidId(pollId) && isValidId(voterId) && (
-          isPollAdmin() ||
-          (isVerified() && request.auth.uid == voterId)
-        );
-        allow list: if isValidId(pollId) && isPollAdmin();
-        allow create: if isVerified() &&
-          isValidId(pollId) &&
-          isValidId(voterId) &&
-          request.auth.uid == voterId &&
-          isValidPollVoteDoc(incoming(), pollId, voterId) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          exists(/databases/$(database)/documents/polls/$(pollId)) &&
-          get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'active' &&
-          (!get(/databases/$(database)/documents/polls/$(pollId)).data.keys().hasAny(['closesAt']) ||
-            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt == null ||
-            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt > request.time) &&
-          incoming().optionId in get(/databases/$(database)/documents/polls/$(pollId)).data.optionCounts &&
-          getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes ==
-            get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes + 1;
-        allow update: if isVerified() &&
-          isValidId(pollId) &&
-          isValidId(voterId) &&
-          request.auth.uid == voterId &&
-          isValidPollVoteDoc(incoming(), pollId, voterId) &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['optionId', 'updatedAt']) &&
-          exists(/databases/$(database)/documents/polls/$(pollId)) &&
-          get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'active' &&
-          (!get(/databases/$(database)/documents/polls/$(pollId)).data.keys().hasAny(['closesAt']) ||
-            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt == null ||
-            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt > request.time) &&
-          get(/databases/$(database)/documents/polls/$(pollId)).data.allowChangeVote == true &&
-          incoming().optionId != existing().optionId &&
-          incoming().optionId in get(/databases/$(database)/documents/polls/$(pollId)).data.optionCounts &&
-          getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes ==
-            get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes;
-        allow delete: if isValidId(pollId) && isValidId(voterId) && isPollAdmin();
-      }
+        isAdmin() &&
+        isValidPoll(incoming());
+      allow delete: if isValidId(pollId) && isAdmin();
     }
   }
 }

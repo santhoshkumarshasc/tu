@@ -26,6 +26,20 @@ export interface VerificationSettings {
   titleGradientEnd: string;
   titleHeadline: string;
   titleSubtitleTemplate: string;
+  // v3.0 User & Plugin behavior config
+  bedrockPrefix: string;
+  joinDelaySeconds: number;
+  pollIntervalSeconds: number;
+  respectRemoteConfig: boolean;
+  enableSounds: boolean;
+  allowRelink: boolean;
+  requireVerifyForChat: boolean;
+  blockCommandsWhileUnverified: boolean;
+  allowedCommandsWhileUnverified: string[];
+  verifiedRewardCommands: string[];
+  titleMethod: 'skript' | 'minimessage' | 'vanilla';
+  customVerifiedMessage: string;
+  customUnverifiedPrompt: string;
 }
 
 interface VerificationStoreData {
@@ -62,6 +76,19 @@ function createInitialSettings(): VerificationSettings {
     titleGradientEnd: '#FACC15',
     titleHeadline: 'VERIFY ACCOUNT',
     titleSubtitleTemplate: 'Code: {CODE} • {URL}',
+    bedrockPrefix: '.',
+    joinDelaySeconds: 2,
+    pollIntervalSeconds: 20,
+    respectRemoteConfig: true,
+    enableSounds: true,
+    allowRelink: true,
+    requireVerifyForChat: false,
+    blockCommandsWhileUnverified: false,
+    allowedCommandsWhileUnverified: ['login', 'register', 'l', 'reg', 'help', 'rules'],
+    verifiedRewardCommands: [],
+    titleMethod: 'skript',
+    customVerifiedMessage: 'Account linked to Discord @{DISCORD}!',
+    customUnverifiedPrompt: 'Run /verify or open {URL} to link your Discord account.',
   };
 }
 
@@ -157,6 +184,72 @@ function loadStoreFromDisk(): VerificationStoreData {
         parsed.settings.titleSubtitleTemplate.trim()
           ? parsed.settings.titleSubtitleTemplate.trim().slice(0, 96)
           : defaults.titleSubtitleTemplate,
+      bedrockPrefix:
+        typeof parsed.settings?.bedrockPrefix === 'string'
+          ? parsed.settings.bedrockPrefix.trim().slice(0, 4)
+          : defaults.bedrockPrefix,
+      joinDelaySeconds:
+        typeof parsed.settings?.joinDelaySeconds === 'number' &&
+        parsed.settings.joinDelaySeconds >= 0 &&
+        parsed.settings.joinDelaySeconds <= 30
+          ? Math.round(parsed.settings.joinDelaySeconds)
+          : defaults.joinDelaySeconds,
+      pollIntervalSeconds:
+        typeof parsed.settings?.pollIntervalSeconds === 'number' &&
+        parsed.settings.pollIntervalSeconds >= 0 &&
+        parsed.settings.pollIntervalSeconds <= 300
+          ? Math.round(parsed.settings.pollIntervalSeconds)
+          : defaults.pollIntervalSeconds,
+      respectRemoteConfig:
+        typeof parsed.settings?.respectRemoteConfig === 'boolean'
+          ? parsed.settings.respectRemoteConfig
+          : defaults.respectRemoteConfig,
+      enableSounds:
+        typeof parsed.settings?.enableSounds === 'boolean'
+          ? parsed.settings.enableSounds
+          : defaults.enableSounds,
+      allowRelink:
+        typeof parsed.settings?.allowRelink === 'boolean'
+          ? parsed.settings.allowRelink
+          : defaults.allowRelink,
+      requireVerifyForChat:
+        typeof parsed.settings?.requireVerifyForChat === 'boolean'
+          ? parsed.settings.requireVerifyForChat
+          : defaults.requireVerifyForChat,
+      blockCommandsWhileUnverified:
+        typeof parsed.settings?.blockCommandsWhileUnverified === 'boolean'
+          ? parsed.settings.blockCommandsWhileUnverified
+          : defaults.blockCommandsWhileUnverified,
+      allowedCommandsWhileUnverified: Array.isArray(parsed.settings?.allowedCommandsWhileUnverified)
+        ? parsed.settings.allowedCommandsWhileUnverified
+            .filter((c): c is string => typeof c === 'string')
+            .map((c) => c.trim().replace(/^\//, '').toLowerCase().slice(0, 32))
+            .filter((c) => /^[a-z0-9_-]+$/.test(c))
+            .slice(0, 25)
+        : defaults.allowedCommandsWhileUnverified,
+      verifiedRewardCommands: Array.isArray(parsed.settings?.verifiedRewardCommands)
+        ? parsed.settings.verifiedRewardCommands
+            .filter((c): c is string => typeof c === 'string')
+            .map((c) => c.trim().replace(/^\//, '').slice(0, 180))
+            .filter(Boolean)
+            .slice(0, 10)
+        : defaults.verifiedRewardCommands,
+      titleMethod:
+        parsed.settings?.titleMethod === 'minimessage' ||
+        parsed.settings?.titleMethod === 'vanilla' ||
+        parsed.settings?.titleMethod === 'skript'
+          ? parsed.settings.titleMethod
+          : defaults.titleMethod,
+      customVerifiedMessage:
+        typeof parsed.settings?.customVerifiedMessage === 'string' &&
+        parsed.settings.customVerifiedMessage.trim()
+          ? parsed.settings.customVerifiedMessage.trim().slice(0, 180)
+          : defaults.customVerifiedMessage,
+      customUnverifiedPrompt:
+        typeof parsed.settings?.customUnverifiedPrompt === 'string' &&
+        parsed.settings.customUnverifiedPrompt.trim()
+          ? parsed.settings.customUnverifiedPrompt.trim().slice(0, 180)
+          : defaults.customUnverifiedPrompt,
     };
 
     const nowMs = Date.now();
@@ -243,6 +336,19 @@ export function updateVerificationSettings(patch: {
   titleGradientEnd?: string;
   titleHeadline?: string;
   titleSubtitleTemplate?: string;
+  bedrockPrefix?: string;
+  joinDelaySeconds?: number;
+  pollIntervalSeconds?: number;
+  respectRemoteConfig?: boolean;
+  enableSounds?: boolean;
+  allowRelink?: boolean;
+  requireVerifyForChat?: boolean;
+  blockCommandsWhileUnverified?: boolean;
+  allowedCommandsWhileUnverified?: string[];
+  verifiedRewardCommands?: string[];
+  titleMethod?: 'skript' | 'minimessage' | 'vanilla';
+  customVerifiedMessage?: string;
+  customUnverifiedPrompt?: string;
   rotateSecret?: boolean;
 }): VerificationSettings & { secretFromEnv: boolean } {
   const store = getStore();
@@ -295,6 +401,58 @@ export function updateVerificationSettings(patch: {
   if (typeof patch.titleSubtitleTemplate === 'string') {
     store.settings.titleSubtitleTemplate =
       patch.titleSubtitleTemplate.trim().slice(0, 96) || 'Code: {CODE} • {URL}';
+  }
+  if (typeof patch.bedrockPrefix === 'string') {
+    store.settings.bedrockPrefix = patch.bedrockPrefix.trim().slice(0, 4);
+  }
+  if (typeof patch.joinDelaySeconds === 'number' && Number.isFinite(patch.joinDelaySeconds)) {
+    store.settings.joinDelaySeconds = Math.min(30, Math.max(0, Math.round(patch.joinDelaySeconds)));
+  }
+  if (typeof patch.pollIntervalSeconds === 'number' && Number.isFinite(patch.pollIntervalSeconds)) {
+    store.settings.pollIntervalSeconds = Math.min(300, Math.max(0, Math.round(patch.pollIntervalSeconds)));
+  }
+  if (typeof patch.respectRemoteConfig === 'boolean') {
+    store.settings.respectRemoteConfig = patch.respectRemoteConfig;
+  }
+  if (typeof patch.enableSounds === 'boolean') {
+    store.settings.enableSounds = patch.enableSounds;
+  }
+  if (typeof patch.allowRelink === 'boolean') {
+    store.settings.allowRelink = patch.allowRelink;
+  }
+  if (typeof patch.requireVerifyForChat === 'boolean') {
+    store.settings.requireVerifyForChat = patch.requireVerifyForChat;
+  }
+  if (typeof patch.blockCommandsWhileUnverified === 'boolean') {
+    store.settings.blockCommandsWhileUnverified = patch.blockCommandsWhileUnverified;
+  }
+  if (Array.isArray(patch.allowedCommandsWhileUnverified)) {
+    store.settings.allowedCommandsWhileUnverified = patch.allowedCommandsWhileUnverified
+      .map((c) => String(c || '').trim().replace(/^\//, '').toLowerCase().slice(0, 32))
+      .filter((c) => /^[a-z0-9_-]+$/.test(c))
+      .slice(0, 25);
+  }
+  if (Array.isArray(patch.verifiedRewardCommands)) {
+    store.settings.verifiedRewardCommands = patch.verifiedRewardCommands
+      .map((c) => String(c || '').trim().replace(/^\//, '').slice(0, 180))
+      .filter(Boolean)
+      .slice(0, 10);
+  }
+  if (
+    patch.titleMethod === 'skript' ||
+    patch.titleMethod === 'minimessage' ||
+    patch.titleMethod === 'vanilla'
+  ) {
+    store.settings.titleMethod = patch.titleMethod;
+  }
+  if (typeof patch.customVerifiedMessage === 'string') {
+    store.settings.customVerifiedMessage =
+      patch.customVerifiedMessage.trim().slice(0, 180) || 'Account linked to Discord @{DISCORD}!';
+  }
+  if (typeof patch.customUnverifiedPrompt === 'string') {
+    store.settings.customUnverifiedPrompt =
+      patch.customUnverifiedPrompt.trim().slice(0, 180) ||
+      'Run /verify or open {URL} to link your Discord account.';
   }
   if (patch.rotateSecret) {
     store.settings.pluginSecret = crypto.randomBytes(24).toString('hex');

@@ -16,7 +16,15 @@ import {
   updateProfileDiscordSync,
   updateVerificationSettings,
   type DiscordOAuthUser,
+  type VerificationSettings,
 } from './verificationStore.js';
+import {
+  buildPluginBundleZipBytes,
+  getSingleArtifact,
+  PLUGIN_VERSION,
+  type PluginArtifactId,
+  type PluginBundleConfig,
+} from '../utils/mcPluginBuilder.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -414,6 +422,19 @@ const adminUpdateVerificationConfigSchema = z.object({
     .refine((v) => !v || HEX_COLOR_RE.test(v), 'Invalid end hex color.'),
   titleHeadline: z.string().trim().min(1).max(48).optional(),
   titleSubtitleTemplate: z.string().trim().min(1).max(96).optional(),
+  bedrockPrefix: z.string().max(4, 'Bedrock prefix must be 4 characters or fewer.').optional(),
+  joinDelaySeconds: z.number().int().min(0).max(30).optional(),
+  pollIntervalSeconds: z.number().int().min(0).max(300).optional(),
+  respectRemoteConfig: z.boolean().optional(),
+  enableSounds: z.boolean().optional(),
+  allowRelink: z.boolean().optional(),
+  requireVerifyForChat: z.boolean().optional(),
+  blockCommandsWhileUnverified: z.boolean().optional(),
+  allowedCommandsWhileUnverified: z.array(z.string().trim().max(32)).max(25).optional(),
+  verifiedRewardCommands: z.array(z.string().trim().max(180)).max(10).optional(),
+  titleMethod: z.enum(['skript', 'minimessage', 'vanilla']).optional(),
+  customVerifiedMessage: z.string().trim().max(180).optional(),
+  customUnverifiedPrompt: z.string().trim().max(180).optional(),
   rotateSecret: z.boolean().optional(),
   discordClientId: z
     .string()
@@ -498,6 +519,87 @@ export function registerVerificationAndOAuthRoutes(
     const { secret } = getEffectivePluginSecret();
     if (!secret) return false;
     return safeEqualStrings(provided, secret);
+  }
+
+  const ALLOWED_ARTIFACT_IDS = new Set<PluginArtifactId>([
+    'skript',
+    'paper',
+    'config_yml',
+    'plugin_yml',
+    'pom_xml',
+    'build_gradle',
+    'settings_gradle',
+    'user_config_json',
+    'github_workflow',
+    'readme_md',
+  ]);
+
+  function buildBundleConfigFromSettings(
+    settings: VerificationSettings,
+    req: express.Request
+  ): PluginBundleConfig {
+    const appUrl = getConfiguredAppUrl(req);
+    const siteUrl = appUrl || `https://${req.get('host') || 'tamilulagam.in'}`;
+    const { secret } = getEffectivePluginSecret();
+    return {
+      siteUrl,
+      apiSecret: secret,
+      serverCommandHint: settings.serverCommandHint,
+      codeTtlMinutes: settings.codeTtlMinutes,
+      verifiedWebhookEnabled: settings.verifiedWebhookEnabled,
+      discordGuildId: settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim(),
+      discordAutoNickname: settings.discordAutoNickname,
+      discordNicknamePrefix: settings.discordNicknamePrefix,
+      discordVerifiedRoleId: settings.discordVerifiedRoleId,
+      showTitleOnJoin: settings.showTitleOnJoin,
+      titleGradientStart: settings.titleGradientStart,
+      titleGradientEnd: settings.titleGradientEnd,
+      titleHeadline: settings.titleHeadline,
+      titleSubtitleTemplate: settings.titleSubtitleTemplate,
+      bedrockPrefix: settings.bedrockPrefix,
+      joinDelaySeconds: settings.joinDelaySeconds,
+      pollIntervalSeconds: settings.pollIntervalSeconds,
+      respectRemoteConfig: settings.respectRemoteConfig,
+      enableSounds: settings.enableSounds,
+      allowRelink: settings.allowRelink,
+      requireVerifyForChat: settings.requireVerifyForChat,
+      blockCommandsWhileUnverified: settings.blockCommandsWhileUnverified,
+      allowedCommandsWhileUnverified: settings.allowedCommandsWhileUnverified,
+      verifiedRewardCommands: settings.verifiedRewardCommands,
+      titleMethod: settings.titleMethod,
+      customVerifiedMessage: settings.customVerifiedMessage,
+      customUnverifiedPrompt: settings.customUnverifiedPrompt,
+    };
+  }
+
+  function formatSettingsResponse(settings: VerificationSettings) {
+    return {
+      codeTtlMinutes: settings.codeTtlMinutes,
+      verifiedWebhookEnabled: settings.verifiedWebhookEnabled,
+      serverCommandHint: settings.serverCommandHint,
+      discordGuildId: settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim(),
+      discordAutoNickname: settings.discordAutoNickname,
+      discordNicknamePrefix: settings.discordNicknamePrefix,
+      discordVerifiedRoleId: settings.discordVerifiedRoleId,
+      showTitleOnJoin: settings.showTitleOnJoin,
+      titleGradientStart: settings.titleGradientStart,
+      titleGradientEnd: settings.titleGradientEnd,
+      titleHeadline: settings.titleHeadline,
+      titleSubtitleTemplate: settings.titleSubtitleTemplate,
+      bedrockPrefix: settings.bedrockPrefix,
+      joinDelaySeconds: settings.joinDelaySeconds,
+      pollIntervalSeconds: settings.pollIntervalSeconds,
+      respectRemoteConfig: settings.respectRemoteConfig,
+      enableSounds: settings.enableSounds,
+      allowRelink: settings.allowRelink,
+      requireVerifyForChat: settings.requireVerifyForChat,
+      blockCommandsWhileUnverified: settings.blockCommandsWhileUnverified,
+      allowedCommandsWhileUnverified: settings.allowedCommandsWhileUnverified,
+      verifiedRewardCommands: settings.verifiedRewardCommands,
+      titleMethod: settings.titleMethod,
+      customVerifiedMessage: settings.customVerifiedMessage,
+      customUnverifiedPrompt: settings.customUnverifiedPrompt,
+    };
   }
 
   async function resolveActiveBotToken(adminIdToken?: string): Promise<string> {
@@ -867,6 +969,10 @@ export function registerVerificationAndOAuthRoutes(
       serverCommandHint: settings.serverCommandHint,
       nicknamePrefix: settings.discordNicknamePrefix,
       autoNicknameEnabled: settings.discordAutoNickname && Boolean(effectiveGuildId),
+      codeTtlMinutes: settings.codeTtlMinutes,
+      allowRelink: settings.allowRelink,
+      customVerifiedMessage: settings.customVerifiedMessage,
+      customUnverifiedPrompt: settings.customUnverifiedPrompt,
       user: session ? session.user : null,
       linkedProfile,
     });
@@ -1040,7 +1146,20 @@ export function registerVerificationAndOAuthRoutes(
       titleGradientEnd: settings.titleGradientEnd,
       titleHeadline: settings.titleHeadline,
       titleSubtitleTemplate: settings.titleSubtitleTemplate,
-      bedrockPrefix: '.',
+      bedrockPrefix: settings.bedrockPrefix,
+      joinDelaySeconds: settings.joinDelaySeconds,
+      pollIntervalSeconds: settings.pollIntervalSeconds,
+      respectRemoteConfig: settings.respectRemoteConfig,
+      enableSounds: settings.enableSounds,
+      allowRelink: settings.allowRelink,
+      requireVerifyForChat: settings.requireVerifyForChat,
+      blockCommandsWhileUnverified: settings.blockCommandsWhileUnverified,
+      allowedCommandsWhileUnverified: settings.allowedCommandsWhileUnverified,
+      verifiedRewardCommands: settings.verifiedRewardCommands,
+      titleMethod: settings.titleMethod,
+      customVerifiedMessage: settings.customVerifiedMessage,
+      customUnverifiedPrompt: settings.customUnverifiedPrompt,
+      pluginVersion: PLUGIN_VERSION,
       verifyUrl,
     });
   });
@@ -1188,20 +1307,7 @@ export function registerVerificationAndOAuthRoutes(
       pluginSecret: secret,
       secretFromEnv: fromEnv,
       verifyUrl,
-      settings: {
-        codeTtlMinutes: settings.codeTtlMinutes,
-        verifiedWebhookEnabled: settings.verifiedWebhookEnabled,
-        serverCommandHint: settings.serverCommandHint,
-        discordGuildId: settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim(),
-        discordAutoNickname: settings.discordAutoNickname,
-        discordNicknamePrefix: settings.discordNicknamePrefix,
-        discordVerifiedRoleId: settings.discordVerifiedRoleId,
-        showTitleOnJoin: settings.showTitleOnJoin,
-        titleGradientStart: settings.titleGradientStart,
-        titleGradientEnd: settings.titleGradientEnd,
-        titleHeadline: settings.titleHeadline,
-        titleSubtitleTemplate: settings.titleSubtitleTemplate,
-      },
+      settings: formatSettingsResponse(settings),
       pendingCodes,
       profiles,
     });
@@ -1347,21 +1453,71 @@ export function registerVerificationAndOAuthRoutes(
       discordClientSecretConfigured: Boolean(oauthState.clientSecret),
       pluginSecret: secret,
       secretFromEnv: fromEnv,
-      settings: {
-        codeTtlMinutes: updated.codeTtlMinutes,
-        verifiedWebhookEnabled: updated.verifiedWebhookEnabled,
-        serverCommandHint: updated.serverCommandHint,
-        discordGuildId: updated.discordGuildId,
-        discordAutoNickname: updated.discordAutoNickname,
-        discordNicknamePrefix: updated.discordNicknamePrefix,
-        discordVerifiedRoleId: updated.discordVerifiedRoleId,
-        showTitleOnJoin: updated.showTitleOnJoin,
-        titleGradientStart: updated.titleGradientStart,
-        titleGradientEnd: updated.titleGradientEnd,
-        titleHeadline: updated.titleHeadline,
-        titleSubtitleTemplate: updated.titleSubtitleTemplate,
-      },
+      settings: formatSettingsResponse(updated),
     });
+  });
+
+  app.get('/api/admin/verification/download-bundle', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    if (deps.hydrateAdminConfig && authResult.caller.idToken) {
+      await deps.hydrateAdminConfig(authResult.caller.idToken);
+    }
+
+    const includeSecretParam = String(req.query.includeSecret ?? 'true').toLowerCase();
+    const includeSecret = includeSecretParam !== 'false' && includeSecretParam !== '0';
+    const settings = getVerificationSettings();
+    const cfg = buildBundleConfigFromSettings(settings, req);
+    const zipBytes = buildPluginBundleZipBytes(cfg, { includeSecret });
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="TamilUlagamVerify-v${PLUGIN_VERSION}-bundle.zip"`
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(Buffer.from(zipBytes));
+  });
+
+  app.get('/api/admin/verification/download/:artifact', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const artifactRaw = String(req.params.artifact || '').trim() as PluginArtifactId;
+    if (!ALLOWED_ARTIFACT_IDS.has(artifactRaw)) {
+      res.status(400).json({ ok: false, error: 'Unknown plugin artifact requested.' });
+      return;
+    }
+
+    if (deps.hydrateAdminConfig && authResult.caller.idToken) {
+      await deps.hydrateAdminConfig(authResult.caller.idToken);
+    }
+
+    const includeSecretParam = String(req.query.includeSecret ?? 'true').toLowerCase();
+    const includeSecret = includeSecretParam !== 'false' && includeSecretParam !== '0';
+    const settings = getVerificationSettings();
+    const cfg = buildBundleConfigFromSettings(settings, req);
+    const file = getSingleArtifact(cfg, artifactRaw, { includeSecret });
+
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(file.content);
   });
 
   app.post('/api/admin/verification/resync-nickname/:id', async (req, res) => {

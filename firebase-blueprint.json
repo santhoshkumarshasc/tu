@@ -34,8 +34,6 @@
         "dmRecipientUserIds": { "type": "string", "maxLength": 300 },
         "botToken": { "type": "string", "maxLength": 200 },
         "notifyApplicantStatusDm": { "type": "boolean" },
-        "botPresence": { "type": "object" },
-        "previousBotStatuses": { "type": "array" },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -233,12 +231,12 @@
       },
       "required": ["id", "applicationId", "senderUid", "senderRole", "senderName", "senderEmail", "body", "createdAt"]
     },
-    "CustomAdminAccount": {
-      "title": "CustomAdminAccount",
-      "description": "Email-keyed custom admin account pre-approved for Google Sign-In with granular RBAC permissions.",
+    "CustomAdminRecord": {
+      "title": "CustomAdminRecord",
+      "description": "Email-based custom admin account entry granting scoped dashboard permissions upon verified Google sign-in.",
       "type": "object",
       "properties": {
-        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 200 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
         "displayName": { "type": "string", "maxLength": 80 },
         "roleLabel": { "type": "string", "maxLength": 60 },
         "status": { "type": "string", "enum": ["active", "disabled"] },
@@ -251,68 +249,19 @@
       },
       "required": ["email", "displayName", "roleLabel", "status", "notes", "permissions", "createdBy", "createdByEmail", "createdAt", "updatedAt"]
     },
-    "EnvIntegrationConfig": {
-      "title": "EnvIntegrationConfig",
-      "description": "Admin-only persistent runtime configuration for Discord bot, OAuth, guild, webhook, Minecraft plugin secret, and public app URL.",
+    "PollRecord": {
+      "title": "PollRecord",
+      "description": "Admin-managed community poll document stored in the shared Firestore database.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^env_config$" },
-        "values": { "type": "object" },
-        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["id", "values", "updatedBy", "updatedAt"]
-    },
-    "CommunityPoll": {
-      "title": "CommunityPoll",
-      "description": "Custom-designed community poll supporting multi-line text, option emojis, custom banner/option images, background styling, and button animation settings.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "customSlug": { "type": "string", "maxLength": 48, "pattern": "^[a-z0-9\\-]*$" },
-        "category": { "type": "string", "maxLength": 40 },
-        "question": { "type": "string", "minLength": 3, "maxLength": 240 },
-        "description": { "type": "string", "maxLength": 600 },
-        "actionLinkLabel": { "type": "string", "maxLength": 40 },
-        "actionLinkUrl": { "type": "string", "maxLength": 300 },
-        "options": { "type": "array" },
-        "optionCounts": { "type": "object" },
-        "totalVotes": { "type": "number" },
-        "status": { "type": "string", "enum": ["active", "closed", "draft"] },
-        "pinned": { "type": "boolean" },
-        "allowChangeVote": { "type": "boolean" },
-        "resultsVisibility": { "type": "string", "enum": ["always", "after_vote"] },
-        "closesAt": { "type": "string", "format": "date-time" },
-        "design": { "type": "object" },
-        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["id", "category", "question", "description", "options", "optionCounts", "totalVotes", "status", "pinned", "allowChangeVote", "resultsVisibility", "design", "createdBy", "updatedBy", "createdAt", "updatedAt"]
-    },
-    "PollVote": {
-      "title": "PollVote",
-      "description": "Verified single voter receipt keyed by voterUid under /polls/{pollId}/votes/{voterId}.",
-      "type": "object",
-      "properties": {
-        "pollId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "voterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "optionId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["pollId", "voterUid", "optionId", "createdAt", "updatedAt"]
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      }
     }
   },
   "firestore": {
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Delegated admin registry for channel owner review permissions."
-    },
-    "/custom_admins/{emailId}": {
-      "schema": { "$ref": "#/entities/CustomAdminAccount" },
-      "description": "Email-keyed custom admin accounts with granular permission scopes."
     },
     "/recruitment_config/{configId}": {
       "schema": { "$ref": "#/entities/RecruitmentConfig" },
@@ -340,19 +289,19 @@
     },
     "/admin_integrations/{integrationId}": {
       "schema": { "$ref": "#/entities/DiscordIntegrationConfig" },
-      "description": "Admin-only secret Discord webhook, persistent env_config overrides, and admin invite configuration."
+      "description": "Admin-only secret Discord webhook and admin invite configuration."
     },
     "/admin_invites/{inviteId}": {
       "schema": { "$ref": "#/entities/AdminInviteRecord" },
       "description": "Email-bound reviewer invitation tokens redeemable atomically into /admins."
     },
-    "/polls/{pollId}": {
-      "schema": { "$ref": "#/entities/CommunityPoll" },
-      "description": "Publicly readable active/closed polls (drafts admin-only) with custom design, background, and button animation settings."
+    "/custom_admins/{emailId}": {
+      "schema": { "$ref": "#/entities/CustomAdminRecord" },
+      "description": "Pre-approved email-based custom admin records granting scoped dashboard permissions."
     },
-    "/polls/{pollId}/votes/{voterId}": {
-      "schema": { "$ref": "#/entities/PollVote" },
-      "description": "Per-user verified vote receipt preventing duplicate voting while keeping voter UIDs private from the public."
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/PollRecord" },
+      "description": "Admin-managed community poll documents in the shared Firestore database."
     }
   }
 }
