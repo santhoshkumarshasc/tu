@@ -7,7 +7,7 @@ import { FestivalDecorations } from './FestivalDecorations';
 import { WeatherAnimationOverlay } from './WeatherAnimationOverlay';
 import { resolveFestivalConfig, shouldRenderWeatherOverlay } from '../utils/festivalUtils';
 
-export type PublicPage = 'home' | 'smp' | 'leaderboard' | 'team' | 'about' | 'requirements';
+export type PublicPage = 'home' | 'smp' | 'leaderboard' | 'team' | 'about' | 'requirements' | 'verify';
 
 interface SiteLayoutProps {
   activePage: PublicPage;
@@ -71,6 +71,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
   const showTeamNav = custom.showTeamNav !== false;
   const showAboutNav = custom.showAboutNav !== false;
   const showRulesNav = custom.showRulesNav !== false;
+  const showVerifyNav = custom.showVerifyNav === true;
   const showSignInButton = custom.showSignInButton !== false;
   const showHeaderCta = custom.showHeaderCta !== false;
   const showFooterExploreLinks = custom.showFooterExploreLinks !== false;
@@ -159,6 +160,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 className={navLinkClass('requirements')}
               >
                 {custom.navRequirementsLabel || 'RULES'}
+              </button>
+            )}
+            {showVerifyNav && (
+              <button
+                type="button"
+                onClick={() => handleNav('verify')}
+                className={navLinkClass('verify')}
+              >
+                {custom.navVerifyLabel || 'VERIFY'}
               </button>
             )}
             {isAdmin && onOpenAdmin && (
@@ -255,6 +265,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                   className="text-left py-1.5 uppercase hover:opacity-80"
                 >
                   {custom.navRequirementsLabel || 'RULES'}
+                </button>
+              )}
+              {showVerifyNav && (
+                <button
+                  type="button"
+                  onClick={() => handleNav('verify')}
+                  className="text-left py-1.5 uppercase hover:opacity-80"
+                >
+                  {custom.navVerifyLabel || 'VERIFY'}
                 </button>
               )}
               {isAdmin && onOpenAdmin && (
@@ -420,6 +439,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       className="cursor-pointer uppercase hover:text-white"
                     >
                       {custom.navRequirementsLabel || 'RULES'}
+                    </button>
+                  )}
+                  {showVerifyNav && (
+                    <button
+                      type="button"
+                      onClick={() => handleNav('verify')}
+                      className="cursor-pointer uppercase hover:text-white"
+                    >
+                      {custom.navVerifyLabel || 'VERIFY'}
                     </button>
                   )}
                 </div>

@@ -17,6 +17,7 @@ import {
   Menu,
   Moon,
   Paintbrush,
+  QrCode,
   ShieldAlert,
   ShieldCheck,
   Sun,
@@ -46,9 +47,11 @@ import { SiteCustomizerPanel } from './dashboard/SiteCustomizerPanel';
 import { DiscordNotificationsPanel } from './dashboard/DiscordNotificationsPanel';
 import { ActivityAndTeamPanel } from './dashboard/ActivityAndTeamPanel';
 import { AdvancedConfigPanel } from './dashboard/AdvancedConfigPanel';
+import { QrAndVerifyPanel } from './dashboard/QrAndVerifyPanel';
 
 export type AdminTab =
   | 'customizer'
+  | 'qr_verify'
   | 'advanced'
   | 'discord'
   | 'activity';
@@ -86,6 +89,12 @@ const TAB_META: Record<
     title: 'PUBLIC SITE CUSTOMIZER',
     subtitle:
       'Customize light green theme colors, hero poster layout, Season 1 launch countdown, Leaderboard entries, Team members, and SMP details in real time.',
+  },
+  qr_verify: {
+    eyebrow: 'QR Poster Studio & Minecraft Account Sync',
+    title: 'QR GENERATOR & PLAYER VERIFY',
+    subtitle:
+      'Generate downloadable QR codes for social links or portal pages, toggle /verify navigation visibility, and manage Minecraft-Discord player links.',
   },
   advanced: {
     eyebrow: 'Schemas, Programs, Bulk Data & Backups',
@@ -188,6 +197,15 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       label: 'Site & SMP',
       icon: <Paintbrush className="w-4 h-4 shrink-0" />,
       allowed: permissions.customizeSite,
+    },
+    {
+      id: 'qr_verify',
+      label: 'QR & Verify',
+      icon: <QrCode className="w-4 h-4 shrink-0" />,
+      allowed:
+        permissions.customizeSite ||
+        permissions.manageDiscord ||
+        permissions.manageTeam,
     },
     {
       id: 'advanced',
@@ -701,6 +719,9 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             <div key={activeTab} className="admin-panel-enter">
               {activeTab === 'customizer' && permissions.customizeSite && (
                 <SiteCustomizerPanel config={config} />
+              )}
+              {activeTab === 'qr_verify' && (
+                <QrAndVerifyPanel config={config} />
               )}
               {activeTab === 'advanced' && (
                 <AdvancedConfigPanel

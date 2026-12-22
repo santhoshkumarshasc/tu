@@ -1,0 +1,401 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import type { PlayerProfile } from '../types';
+
+export interface PendingVerificationCode {
+  code: string;
+  minecraftName: string;
+  minecraftUuid: string;
+  edition: 'java' | 'bedrock';
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface VerificationSettings {
+  pluginSecret: string;
+  codeTtlMinutes: number;
+  verifiedWebhookEnabled: boolean;
+  serverCommandHint: string;
+}
+
+interface VerificationStoreData {
+  settings: VerificationSettings;
+  pendingCodes: PendingVerificationCode[];
+  profiles: PlayerProfile[];
+}
+
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const STORE_FILE = path.join(DATA_DIR, 'verification-store.json');
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MAX_PENDING_CODES = 500;
+const MAX_PROFILES = 5000;
+
+declare global {
+  var __tuVerificationStore: VerificationStoreData | undefined;
+}
+
+function createInitialSettings(): VerificationSettings {
+  return {
+    pluginSecret: crypto.randomBytes(24).toString('hex'),
+    codeTtlMinutes: 10,
+    verifiedWebhookEnabled: true,
+    serverCommandHint: '/verify',
+  };
+}
+
+function loadStoreFromDisk(): VerificationStoreData {
+  const fallback: VerificationStoreData = {
+    settings: createInitialSettings(),
+    pendingCodes: [],
+    profiles: [],
+  };
+
+  try {
+    if (!fs.existsSync(STORE_FILE)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(STORE_FILE, JSON.stringify(fallback, null, 2), 'utf-8');
+      return fallback;
+    }
+    const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<VerificationStoreData>;
+    const defaults = createInitialSettings();
+    const settings: VerificationSettings = {
+      pluginSecret:
+        typeof parsed.settings?.pluginSecret === 'string' && parsed.settings.pluginSecret.length >= 16
+          ? parsed.settings.pluginSecret
+          : defaults.pluginSecret,
+      codeTtlMinutes:
+        typeof parsed.settings?.codeTtlMinutes === 'number' &&
+        parsed.settings.codeTtlMinutes >= 2 &&
+        parsed.settings.codeTtlMinutes <= 60
+          ? parsed.settings.codeTtlMinutes
+          : defaults.codeTtlMinutes,
+      verifiedWebhookEnabled:
+        typeof parsed.settings?.verifiedWebhookEnabled === 'boolean'
+          ? parsed.settings.verifiedWebhookEnabled
+          : defaults.verifiedWebhookEnabled,
+      serverCommandHint:
+        typeof parsed.settings?.serverCommandHint === 'string' && parsed.settings.serverCommandHint.trim()
+          ? parsed.settings.serverCommandHint.trim().slice(0, 64)
+          : defaults.serverCommandHint,
+    };
+
+    const nowMs = Date.now();
+    const pendingCodes = Array.isArray(parsed.pendingCodes)
+      ? parsed.pendingCodes
+          .filter((item) => {
+            if (!item || typeof item.code !== 'string' || typeof item.minecraftName !== 'string') return false;
+            const expMs = Date.parse(item.expiresAt);
+            return Number.isFinite(expMs) && expMs > nowMs;
+          })
+          .slice(0, MAX_PENDING_CODES)
+      : [];
+
+    const profiles = Array.isArray(parsed.profiles)
+      ? parsed.profiles
+          .filter((p) => p && typeof p.id === 'string' && typeof p.minecraftName === 'string' && typeof p.discordId === 'string')
+          .slice(0, MAX_PROFILES)
+      : [];
+
+    return { settings, pendingCodes, profiles };
+  } catch {
+    return fallback;
+  }
+}
+
+function getStore(): VerificationStoreData {
+  if (!globalThis.__tuVerificationStore) {
+    globalThis.__tuVerificationStore = loadStoreFromDisk();
+  }
+  return globalThis.__tuVerificationStore;
+}
+
+function persistStore(store: VerificationStoreData): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = `${STORE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, STORE_FILE);
+  } catch {
+    // Non-fatal in read-only or ephemeral filesystem environments; in-memory store stays active
+  }
+}
+
+function pruneExpiredCodes(store: VerificationStoreData): void {
+  const nowMs = Date.now();
+  const next = store.pendingCodes.filter((entry) => {
+    const exp = Date.parse(entry.expiresAt);
+    return Number.isFinite(exp) && exp > nowMs;
+  });
+  if (next.length !== store.pendingCodes.length) {
+    store.pendingCodes = next;
+    persistStore(store);
+  }
+}
+
+export function getEffectivePluginSecret(): { secret: string; fromEnv: boolean } {
+  const envSecret = (process.env.MINECRAFT_PLUGIN_SECRET || '').trim();
+  if (envSecret) {
+    return { secret: envSecret, fromEnv: true };
+  }
+  const store = getStore();
+  return { secret: store.settings.pluginSecret, fromEnv: false };
+}
+
+export function getVerificationSettings(): VerificationSettings & { secretFromEnv: boolean } {
+  const store = getStore();
+  const { fromEnv } = getEffectivePluginSecret();
+  return {
+    ...store.settings,
+    secretFromEnv: fromEnv,
+  };
+}
+
+export function updateVerificationSettings(patch: {
+  codeTtlMinutes?: number;
+  verifiedWebhookEnabled?: boolean;
+  serverCommandHint?: string;
+  rotateSecret?: boolean;
+}): VerificationSettings & { secretFromEnv: boolean } {
+  const store = getStore();
+  if (typeof patch.codeTtlMinutes === 'number' && Number.isFinite(patch.codeTtlMinutes)) {
+    store.settings.codeTtlMinutes = Math.min(60, Math.max(2, Math.round(patch.codeTtlMinutes)));
+  }
+  if (typeof patch.verifiedWebhookEnabled === 'boolean') {
+    store.settings.verifiedWebhookEnabled = patch.verifiedWebhookEnabled;
+  }
+  if (typeof patch.serverCommandHint === 'string') {
+    store.settings.serverCommandHint = patch.serverCommandHint.trim().slice(0, 64) || '/verify';
+  }
+  if (patch.rotateSecret) {
+    store.settings.pluginSecret = crypto.randomBytes(24).toString('hex');
+  }
+  persistStore(store);
+  return getVerificationSettings();
+}
+
+function generateUniqueCode(existingCodes: Set<string>): string {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const bytes = crypto.randomBytes(6);
+    let candidate = '';
+    for (let i = 0; i < 6; i += 1) {
+      candidate += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+    }
+    if (!existingCodes.has(candidate)) {
+      return candidate;
+    }
+  }
+  return crypto.randomBytes(4).toString('hex').toUpperCase();
+}
+
+export function issueMinecraftVerificationCode(input: {
+  minecraftName: string;
+  minecraftUuid?: string;
+  edition?: 'java' | 'bedrock';
+}): PendingVerificationCode {
+  const store = getStore();
+  pruneExpiredCodes(store);
+
+  const cleanName = input.minecraftName.trim().slice(0, 32);
+  const cleanUuid = (input.minecraftUuid || '').trim().slice(0, 64);
+  const inferredEdition: 'java' | 'bedrock' =
+    input.edition === 'bedrock' || cleanName.startsWith('.') ? 'bedrock' : 'java';
+
+  const existingCodes = new Set(store.pendingCodes.map((c) => c.code));
+  const code = generateUniqueCode(existingCodes);
+  const nowMs = Date.now();
+  const ttlMs = store.settings.codeTtlMinutes * 60_000;
+
+  const normalizedName = cleanName.toLowerCase();
+  store.pendingCodes = store.pendingCodes.filter(
+    (entry) => entry.minecraftName.toLowerCase() !== normalizedName
+  );
+
+  const record: PendingVerificationCode = {
+    code,
+    minecraftName: cleanName,
+    minecraftUuid: cleanUuid,
+    edition: inferredEdition,
+    createdAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + ttlMs).toISOString(),
+  };
+
+  store.pendingCodes.unshift(record);
+  if (store.pendingCodes.length > MAX_PENDING_CODES) {
+    store.pendingCodes = store.pendingCodes.slice(0, MAX_PENDING_CODES);
+  }
+  persistStore(store);
+  return record;
+}
+
+export function listPendingCodes(): PendingVerificationCode[] {
+  const store = getStore();
+  pruneExpiredCodes(store);
+  return [...store.pendingCodes];
+}
+
+export interface DiscordOAuthUser {
+  id: string;
+  username: string;
+  globalName: string;
+  avatarUrl: string;
+}
+
+export function redeemVerificationCodeForDiscordUser(params: {
+  code: string;
+  discordUser: DiscordOAuthUser;
+  bio?: string;
+  favoriteMode?: string;
+  clan?: string;
+  playstyleTag?: string;
+}): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+  const store = getStore();
+  pruneExpiredCodes(store);
+
+  const cleanCode = params.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanCode || cleanCode.length < 4) {
+    return { ok: false, error: 'Enter the verification code shown inside Minecraft.' };
+  }
+
+  const idx = store.pendingCodes.findIndex((entry) => entry.code === cleanCode);
+  if (idx === -1) {
+    return {
+      ok: false,
+      error:
+        'Verification code not found or expired. Run /verify inside Minecraft again for a fresh code.',
+    };
+  }
+
+  const pending = store.pendingCodes[idx];
+  if (Date.parse(pending.expiresAt) <= Date.now()) {
+    store.pendingCodes.splice(idx, 1);
+    persistStore(store);
+    return {
+      ok: false,
+      error: 'This verification code has expired. Run /verify inside Minecraft to get a new code.',
+    };
+  }
+
+  // Single-use: consume the pending code atomically
+  store.pendingCodes.splice(idx, 1);
+
+  const existingByDiscord = store.profiles.find((p) => p.discordId === params.discordUser.id);
+  const existingByIgn = store.profiles.find(
+    (p) => p.minecraftName.toLowerCase() === pending.minecraftName.toLowerCase()
+  );
+
+  // Remove stale profile links for this Discord user or Minecraft IGN so the link remains 1-to-1
+  store.profiles = store.profiles.filter(
+    (p) =>
+      p.discordId !== params.discordUser.id &&
+      p.minecraftName.toLowerCase() !== pending.minecraftName.toLowerCase()
+  );
+
+  const nowIso = new Date().toISOString();
+  const baseExisting = existingByDiscord || existingByIgn;
+  const profile: PlayerProfile = {
+    id: `plr_${params.discordUser.id}`,
+    minecraftName: pending.minecraftName,
+    minecraftUuid: pending.minecraftUuid,
+    edition: pending.edition,
+    discordId: params.discordUser.id,
+    discordUsername: params.discordUser.username,
+    discordGlobalName: params.discordUser.globalName || params.discordUser.username,
+    discordAvatarUrl: params.discordUser.avatarUrl,
+    verifiedAt: baseExisting?.verifiedAt || nowIso,
+    updatedAt: nowIso,
+    bio: (params.bio ?? baseExisting?.bio ?? '').trim().slice(0, 220),
+    favoriteMode: (params.favoriteMode ?? baseExisting?.favoriteMode ?? 'Survival SMP').trim().slice(0, 60),
+    clan: (params.clan ?? baseExisting?.clan ?? '').trim().slice(0, 48),
+    playstyleTag: (params.playstyleTag ?? baseExisting?.playstyleTag ?? 'Verified Member').trim().slice(0, 40),
+  };
+
+  store.profiles.unshift(profile);
+  if (store.profiles.length > MAX_PROFILES) {
+    store.profiles = store.profiles.slice(0, MAX_PROFILES);
+  }
+  persistStore(store);
+
+  return { ok: true, profile };
+}
+
+export function updatePlayerProfileByDiscordId(
+  discordId: string,
+  patch: {
+    bio?: string;
+    favoriteMode?: string;
+    clan?: string;
+    playstyleTag?: string;
+  }
+): PlayerProfile | null {
+  const store = getStore();
+  const idx = store.profiles.findIndex((p) => p.discordId === discordId);
+  if (idx === -1) return null;
+  const current = store.profiles[idx];
+  const updated: PlayerProfile = {
+    ...current,
+    bio: patch.bio !== undefined ? patch.bio.trim().slice(0, 220) : current.bio,
+    favoriteMode:
+      patch.favoriteMode !== undefined
+        ? patch.favoriteMode.trim().slice(0, 60)
+        : current.favoriteMode,
+    clan: patch.clan !== undefined ? patch.clan.trim().slice(0, 48) : current.clan,
+    playstyleTag:
+      patch.playstyleTag !== undefined
+        ? patch.playstyleTag.trim().slice(0, 40)
+        : current.playstyleTag,
+    updatedAt: new Date().toISOString(),
+  };
+  store.profiles[idx] = updated;
+  persistStore(store);
+  return updated;
+}
+
+export function findProfileByDiscordId(discordId: string): PlayerProfile | null {
+  const store = getStore();
+  return store.profiles.find((p) => p.discordId === discordId) || null;
+}
+
+export function findProfileByIdentifier(identifier: string): PlayerProfile | null {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return null;
+  const store = getStore();
+  return (
+    store.profiles.find(
+      (p) =>
+        p.id.toLowerCase() === clean ||
+        p.discordId.toLowerCase() === clean ||
+        p.minecraftName.toLowerCase() === clean ||
+        p.minecraftUuid.toLowerCase() === clean ||
+        p.discordUsername.toLowerCase() === clean
+    ) || null
+  );
+}
+
+export function listPublicProfiles(search = '', maxCount = 60): PlayerProfile[] {
+  const store = getStore();
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? store.profiles.filter(
+        (p) =>
+          p.minecraftName.toLowerCase().includes(q) ||
+          p.discordUsername.toLowerCase().includes(q) ||
+          p.discordGlobalName.toLowerCase().includes(q) ||
+          p.clan.toLowerCase().includes(q) ||
+          p.favoriteMode.toLowerCase().includes(q)
+      )
+    : store.profiles;
+  return filtered.slice(0, Math.min(200, Math.max(1, maxCount)));
+}
+
+export function deleteProfileById(id: string): boolean {
+  const store = getStore();
+  const before = store.profiles.length;
+  store.profiles = store.profiles.filter((p) => p.id !== id && p.discordId !== id);
+  if (store.profiles.length !== before) {
+    persistStore(store);
+    return true;
+  }
+  return false;
+}

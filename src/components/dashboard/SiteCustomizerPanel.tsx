@@ -1184,6 +1184,7 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                     ['navTeamLabel', 'Nav: Team', 'Team'],
                     ['navAboutLabel', 'Nav: About', 'About'],
                     ['navRequirementsLabel', 'Nav: Rules', 'Rules'],
+                    ['navVerifyLabel', 'Nav: Verify', 'Verify'],
                     ['navTrackLabel', 'Nav: Track', 'Track'],
                     ['headerCtaLabel', 'Header CTA Button', 'Join SMP'],
                   ] as const
@@ -1231,6 +1232,15 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                     {label}
                   </label>
                 ))}
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.showVerifyNav === true}
+                    onChange={(e) => updateField('showVerifyNav', e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  Show /verify in Nav (always reachable via URL)
+                </label>
               </div>
             </div>
           </div>

@@ -46,6 +46,7 @@ import { LeaderboardPage } from './components/pages/LeaderboardPage';
 import { TeamPage } from './components/pages/TeamPage';
 import { AboutPage } from './components/pages/AboutPage';
 import { RequirementsPage } from './components/pages/RequirementsPage';
+import { VerifyPage } from './components/pages/VerifyPage';
 import { DashboardWorkspace } from './components/DashboardWorkspace';
 import { LegalAndNotFoundViews } from './components/LegalAndNotFoundViews';
 import { installDevToolsGuard } from './utils/devToolsGuard';
@@ -60,6 +61,7 @@ function getInitialViewFromPath(pathname: string): ViewMode {
   if (clean === '/team' || clean === '/staff') return 'team';
   if (clean === '/about') return 'about';
   if (clean === '/requirements' || clean === '/rules') return 'requirements';
+  if (clean === '/verify' || clean.startsWith('/verify/')) return 'verify';
   if (clean === '/admin' || clean === '/dashboard') return 'admin';
   if (clean === '/privacy') return 'privacy';
   if (clean === '/terms') return 'terms';
@@ -80,6 +82,8 @@ function getPathForView(view: ViewMode): string {
       return '/about';
     case 'requirements':
       return '/requirements';
+    case 'verify':
+      return '/verify';
     case 'admin':
       return '/admin';
     case 'privacy':
@@ -176,6 +180,13 @@ function buildViewSeoMetadata(
       return {
         title: `Server Rules & Joining Guide — ${channelName}`,
         description: `Review ${channelName} SMP rules, punishment matrix, and the 4-step joining guide for Season 1.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'verify':
+      return {
+        title: `Player Verification & Profiles — ${channelName} SMP`,
+        description: `Connect your Discord account with your in-game Minecraft verification code to link accounts and publish your ${channelName} SMP profile.`,
         canonicalUrl,
         robots: 'index, follow',
       };
@@ -717,6 +728,7 @@ export function App() {
           {view === 'requirements' && (
             <RequirementsPage config={config} onNavigate={navigateTo} />
           )}
+          {view === 'verify' && <VerifyPage config={config} />}
         </SiteLayout>
       )}
     </ErrorBoundary>

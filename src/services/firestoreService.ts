@@ -2463,14 +2463,42 @@ export async function acceptAdminInvite(invite: AdminInviteRecord): Promise<void
   }
 }
 
+function stripLegacyPojavText(value: string): string {
+  if (!/pojav/i.test(value)) return value;
+  return value
+    .replace(/\bpojav\s*launcher\b/gi, 'Minecraft')
+    .replace(/\bpojavlauncher\b/gi, 'Minecraft')
+    .replace(/\bpojav\b/gi, 'Java')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function sanitizeConfigStrings<T>(input: T): T {
+  if (typeof input === 'string') {
+    return stripLegacyPojavText(input) as unknown as T;
+  }
+  if (Array.isArray(input)) {
+    return input.map((item) => sanitizeConfigStrings(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      out[k] = sanitizeConfigStrings(v);
+    }
+    return out as T;
+  }
+  return input;
+}
+
 function mergeSiteCustomization(raw: unknown): SiteCustomization {
   if (!raw || typeof raw !== 'object') return DEFAULT_SITE_CUSTOMIZATION;
-  const obj = raw as Record<string, unknown>;
+  const obj = sanitizeConfigStrings(raw as Record<string, unknown>);
   const resolvedFestival = resolveFestivalConfig(obj as Partial<SiteCustomization>);
   return {
     ...DEFAULT_SITE_CUSTOMIZATION,
     ...(obj as Partial<SiteCustomization>),
     showBackgroundGrid: Boolean(obj.showBackgroundGrid),
+    showVerifyNav: Boolean(obj.showVerifyNav),
     enableButtonShine:
       typeof obj.enableButtonShine === 'boolean'
         ? obj.enableButtonShine
@@ -2534,7 +2562,8 @@ function mergeSiteCustomization(raw: unknown): SiteCustomization {
   };
 }
 
-export function mapRecruitmentConfigDoc(data: Record<string, unknown>): RecruitmentConfig {
+export function mapRecruitmentConfigDoc(rawData: Record<string, unknown>): RecruitmentConfig {
+  const data = sanitizeConfigStrings(rawData);
   const hasChannelName = typeof data.channelName === 'string';
   const rawName = hasChannelName ? String(data.channelName).trim() : '';
   const isLegacyDefault =

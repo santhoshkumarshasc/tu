@@ -264,6 +264,23 @@ export interface TeamMember {
   imageAlign?: TeamImageAlign;
 }
 
+export interface PlayerProfile {
+  id: string;
+  minecraftName: string;
+  minecraftUuid: string;
+  edition: 'java' | 'bedrock';
+  discordId: string;
+  discordUsername: string;
+  discordGlobalName: string;
+  discordAvatarUrl: string;
+  verifiedAt: string;
+  updatedAt: string;
+  bio: string;
+  favoriteMode: string;
+  clan: string;
+  playstyleTag: string;
+}
+
 export interface SiteCustomization {
   // Visual Theme & Colors
   primaryAccentColor: string;
@@ -303,13 +320,17 @@ export interface SiteCustomization {
   navAboutLabel: string;
   navRequirementsLabel: string;
   navTrackLabel: string;
+  navVerifyLabel?: string;
   showSmpNav?: boolean;
   showLeaderboardNav?: boolean;
   showTeamNav?: boolean;
   showAboutNav?: boolean;
   showRulesNav?: boolean;
+  showVerifyNav?: boolean;
   showSignInButton?: boolean;
   showHeaderCta?: boolean;
+  verifyPageTitle?: string;
+  verifyPageSubtitle?: string;
 
   // Announcement Bar (Site-wide top strip)
   announcementEnabled?: boolean;
@@ -1433,13 +1454,18 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   navAboutLabel: 'About',
   navRequirementsLabel: 'Rules',
   navTrackLabel: 'Track Status',
+  navVerifyLabel: 'Verify',
   showSmpNav: true,
   showLeaderboardNav: true,
   showTeamNav: true,
   showAboutNav: true,
   showRulesNav: true,
+  showVerifyNav: false,
   showSignInButton: true,
   showHeaderCta: true,
+  verifyPageTitle: 'PLAYER VERIFICATION',
+  verifyPageSubtitle:
+    'Log in with Discord and enter the code shown in-game on the Minecraft server to link your accounts and publish your player profile.',
 
   announcementEnabled: false,
   announcementText: '',

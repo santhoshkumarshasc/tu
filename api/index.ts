@@ -1,8 +1,10 @@
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
+import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes';
 
 type ApplicationStatus =
   | 'Submitted'
@@ -1413,6 +1415,7 @@ export function createApiApp(): express.Express {
   });
 
   app.use(express.json({ limit: '4mb' }));
+  app.use(cookieParser());
 
   const generalApiLimiter = createRateLimiter(120, 60_000);
   const publicEmailLimiter = createRateLimiter(10, 15 * 60_000);
@@ -2523,6 +2526,39 @@ export function createApiApp(): express.Express {
         error: 'Could not reach the Minecraft status lookup service right now.',
       });
     }
+  });
+
+  registerVerificationAndOAuthRoutes(app, {
+    verifyAdminWithPermission,
+    onPlayerVerifiedWebhook: async ({
+      minecraftName,
+      edition,
+      discordUsername,
+      discordGlobalName,
+      discordId,
+      profileUrl,
+    }) => {
+      const envWebhook = process.env.DISCORD_WEBHOOK_URL?.trim() || '';
+      const activeRelay = cachedDiscordRelay?.enabled ? cachedDiscordRelay : null;
+      const webhookUrl = activeRelay?.webhookUrl || envWebhook;
+      if (!webhookUrl) return;
+      await dispatchDiscordWebhook({
+        webhookUrl,
+        botUsername: activeRelay?.botUsername,
+        avatarUrl: activeRelay?.avatarUrl,
+        embedColor: activeRelay?.embedColor || '#047857',
+        title: `✅ Player Verified — ${minecraftName}`,
+        description: `**${minecraftName}** linked their Minecraft (${
+          edition === 'bedrock' ? 'Bedrock' : 'Java'
+        }) account with Discord **@${discordUsername}** and published a website profile.`,
+        fields: [
+          { name: 'Minecraft IGN', value: minecraftName, inline: true },
+          { name: 'Discord User', value: `${discordGlobalName} (<@${discordId}>)`, inline: true },
+          { name: 'Profile Link', value: profileUrl, inline: false },
+        ],
+        footerText: 'Tamil Ulagam SMP · Player Verification',
+      });
+    },
   });
 
   app.use('/api/*', (_req, res) => {
