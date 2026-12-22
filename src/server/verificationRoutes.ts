@@ -16,7 +16,7 @@ import {
   updateProfileDiscordSync,
   updateVerificationSettings,
   type DiscordOAuthUser,
-} from './verificationStore';
+} from './verificationStore.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;

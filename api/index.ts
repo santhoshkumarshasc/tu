@@ -4,11 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
-import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes';
+import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes.js';
 import {
   discordBotPresence,
   isValidDiscordStreamUrl,
-} from '../src/server/discordBotPresence';
+} from '../src/server/discordBotPresence.js';
 import {
   applyRuntimeEnvUpdates,
   clearRuntimeEnvKey,
@@ -16,7 +16,7 @@ import {
   isAllowedEnvKey,
   listEnvVarStatuses,
   type AllowedEnvKey,
-} from '../src/server/runtimeEnvConfig';
+} from '../src/server/runtimeEnvConfig.js';
 
 type ApplicationStatus =
   | 'Submitted'
@@ -853,7 +853,7 @@ export function createApiApp(): express.Express {
   }
 
   const startupEnvBotToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
-  if (startupEnvBotToken) {
+  if (startupEnvBotToken && !process.env.VERCEL) {
     discordBotPresence.maybeAutoConnect(startupEnvBotToken);
   }
 

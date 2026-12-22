@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { PlayerProfile } from '../types';
+import type { PlayerProfile } from '../types.js';
 
 export interface PendingVerificationCode {
   code: string;
@@ -34,7 +34,9 @@ interface VerificationStoreData {
   profiles: PlayerProfile[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = process.env.VERCEL
+  ? path.resolve('/tmp', '.data')
+  : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'verification-store.json');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PENDING_CODES = 500;

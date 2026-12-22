@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import WebSocket from 'ws';
+import type WebSocket from 'ws';
+
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
 
 export type DiscordBotPresenceStatus = 'online' | 'idle' | 'dnd' | 'invisible';
 
@@ -41,7 +44,9 @@ export interface DiscordBotGatewayState {
   presence: DiscordBotPresenceConfig;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = process.env.VERCEL
+  ? path.resolve('/tmp', '.data')
+  : path.resolve(process.cwd(), '.data');
 const PRESENCE_FILE = path.join(DATA_DIR, 'discord-bot-presence.json');
 const GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 
@@ -308,7 +313,7 @@ class DiscordBotPresenceManager {
   }
 
   private sendJson(payload: GatewayPayload): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return false;
     try {
       this.ws.send(JSON.stringify(payload));
       return true;
@@ -318,7 +323,7 @@ class DiscordBotPresenceManager {
   }
 
   private sendHeartbeat(): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== WS_OPEN) return;
     if (!this.heartbeatAcked) {
       // Zombie connection detected — force reconnect.
       try {
@@ -364,7 +369,7 @@ class DiscordBotPresenceManager {
   }
 
   public sendPresenceUpdate(): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.connectionState !== 'online') {
+    if (!this.ws || this.ws.readyState !== WS_OPEN || this.connectionState !== 'online') {
       return false;
     }
     return this.sendJson({
@@ -460,15 +465,30 @@ class DiscordBotPresenceManager {
     this.lastError = null;
     this.connectedSince = null;
 
+    void this.openSocketAsync();
+  }
+
+  private async openSocketAsync(): Promise<void> {
     let socket: WebSocket;
     try {
-      socket = new WebSocket(GATEWAY_URL);
+      const wsModule = (await import('ws')) as unknown as {
+        default?: typeof WebSocket;
+        WebSocket?: typeof WebSocket;
+      };
+      const WebSocketCtor = wsModule.default || wsModule.WebSocket;
+      if (!WebSocketCtor) {
+        throw new Error('WebSocket client is unavailable in this server runtime.');
+      }
+      if (this.manualDisconnect) return;
+      socket = new WebSocketCtor(GATEWAY_URL);
     } catch (err) {
       this.connectionState = 'error';
       this.lastError =
         err instanceof Error ? err.message : 'Unable to open Discord Gateway connection.';
       this.resolveReadyWaiters();
-      this.scheduleReconnect();
+      if (!process.env.VERCEL) {
+        this.scheduleReconnect();
+      }
       return;
     }
 
@@ -530,7 +550,7 @@ class DiscordBotPresenceManager {
           // Invalid session
           this.seq = null;
           setTimeout(() => {
-            if (this.ws === socket && socket.readyState === WebSocket.OPEN) {
+            if (this.ws === socket && socket.readyState === WS_OPEN) {
               this.sendIdentify();
             }
           }, 1_500 + Math.floor(Math.random() * 2_000));
@@ -598,7 +618,7 @@ class DiscordBotPresenceManager {
     const tokenChanged = this.activeToken !== cleanToken;
     const alreadyActive =
       this.ws &&
-      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) &&
+      (this.ws.readyState === WS_OPEN || this.ws.readyState === WS_CONNECTING) &&
       this.connectionState !== 'error';
 
     if (alreadyActive && !tokenChanged && !options?.forceReconnect) {
@@ -688,7 +708,7 @@ class DiscordBotPresenceManager {
     if (this.fatalError) return;
     if (
       this.ws &&
-      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+      (this.ws.readyState === WS_OPEN || this.ws.readyState === WS_CONNECTING)
     ) {
       return;
     }
