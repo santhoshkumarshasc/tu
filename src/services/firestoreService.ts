@@ -2041,10 +2041,10 @@ export async function syncDiscordBotInfo(botToken?: string): Promise<SyncedDisco
   let savedName = 'Discord Bot';
   let savedAvatar = '';
   try {
-    const publicSnap = await getDoc(doc(db, 'portal_settings', 'discord'));
-    if (publicSnap.exists()) {
-      savedName = String(publicSnap.data().botUsername || '').trim() || savedName;
-      savedAvatar = String(publicSnap.data().avatarUrl || '').trim();
+    const discordSnap = await getDoc(doc(db, 'admin_integrations', 'discord'));
+    if (discordSnap.exists()) {
+      savedName = String(discordSnap.data().botUsername || '').trim() || savedName;
+      savedAvatar = String(discordSnap.data().avatarUrl || '').trim();
     }
   } catch {
     // Ignore read error

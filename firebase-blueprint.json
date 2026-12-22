@@ -230,12 +230,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "applicationId", "senderUid", "senderRole", "senderName", "senderEmail", "body", "createdAt"]
+    },
+    "CustomAdminAccount": {
+      "title": "CustomAdminAccount",
+      "description": "Email-keyed custom admin account pre-approved for Google Sign-In with granular RBAC permissions.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "roleLabel": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "permissions": { "type": "object" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "roleLabel", "status", "notes", "permissions", "createdBy", "createdByEmail", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Delegated admin registry for channel owner review permissions."
+    },
+    "/custom_admins/{emailId}": {
+      "schema": { "$ref": "#/entities/CustomAdminAccount" },
+      "description": "Email-keyed custom admin accounts with granular permission scopes."
     },
     "/recruitment_config/{configId}": {
       "schema": { "$ref": "#/entities/RecruitmentConfig" },

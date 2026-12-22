@@ -219,6 +219,8 @@ service cloud.firestore {
         custom.pageBgColor is string && (custom.pageBgColor.size() == 0 || custom.pageBgColor.size() == 7) &&
         custom.surfaceTintColor is string && (custom.surfaceTintColor.size() == 0 || custom.surfaceTintColor.size() == 7) &&
         custom.inkColor is string && (custom.inkColor.size() == 0 || custom.inkColor.size() == 7) &&
+        (!custom.keys().hasAny(['headerBgColor']) || (custom.headerBgColor is string && (custom.headerBgColor.size() == 0 || custom.headerBgColor.size() == 7))) &&
+        (!custom.keys().hasAny(['footerBgColor']) || (custom.footerBgColor is string && (custom.footerBgColor.size() == 0 || custom.footerBgColor.size() == 7))) &&
         custom.displayFont in ['Barlow Condensed', 'Anton', 'Bebas Neue', 'Archivo Black'] &&
         custom.heroTitle is string && custom.heroTitle.size() <= 120 &&
         (!custom.keys().hasAny(['allowApplicantDm']) || custom.allowApplicantDm is bool);
@@ -394,8 +396,10 @@ service cloud.firestore {
         (isBootstrappedAdmin() || emailId != request.auth.token.email.lower()) &&
         isValidCustomAdminRecord(incoming(), emailId) &&
         incoming().createdBy == existing().createdBy &&
+        incoming().createdByEmail == existing().createdByEmail &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'roleLabel', 'status', 'notes', 'permissions', 'updatedAt']);
       allow delete: if isValidEmailDocId(emailId) &&
         hasAdminPermission('manageTeam') &&
         emailId != request.auth.token.email.lower();
@@ -525,6 +529,7 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/application_status_lookup/$(incoming().lookupHash));
       allow update: if hasAdminPermission('reviewApplications') &&
         isValidApplicationId(applicationId) &&
+        isValidApplication(incoming(), applicationId) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'privateAdminNotes', 'publicApplicantNotes', 'discordUserId', 'reviewedBy', 'updatedAt']) &&
         (!existing().keys().hasAny(['id']) || incoming().id == existing().id) &&
         (!existing().keys().hasAny(['lookupHash']) || incoming().lookupHash == existing().lookupHash) &&
@@ -607,6 +612,7 @@ service cloud.firestore {
         );
       allow update: if hasAdminPermission('reviewApplications') &&
         isValidSha256Hash(lookupHash) &&
+        isValidStatusLookup(incoming(), lookupHash) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publicApplicantNotes', 'updatedAt']) &&
         (!existing().keys().hasAny(['lookupHash']) || incoming().lookupHash == existing().lookupHash) &&
         (!existing().keys().hasAny(['applicationId']) || incoming().applicationId == existing().applicationId) &&

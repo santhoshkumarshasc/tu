@@ -918,19 +918,45 @@ export function createApiApp(): express.Express {
     }
     try {
       const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      const adminUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
         firebaseConfig.projectId
       )}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(caller.uid)}`;
-      const resp = await fetch(url, {
+      const resp = await fetch(adminUrl, {
         headers: { Authorization: `Bearer ${caller.idToken}` },
       });
-      if (!resp.ok) {
-        return { ok: false, status: 401, error: 'Verified administrator authentication required.' };
+
+      let rawPerms: Partial<AdminPermissions> | null = null;
+      if (resp.ok) {
+        const docJson = (await resp.json()) as {
+          fields?: Record<string, Record<string, unknown>>;
+        };
+        rawPerms = parseFirestorePermissions(docJson.fields?.permissions);
+      } else {
+        const normalizedEmail = caller.email.trim().toLowerCase();
+        if (!normalizedEmail) {
+          return { ok: false, status: 401, error: 'Verified administrator authentication required.' };
+        }
+        const customUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          firebaseConfig.projectId
+        )}/databases/${encodeURIComponent(dbId)}/documents/custom_admins/${encodeURIComponent(
+          normalizedEmail
+        )}`;
+        const customResp = await fetch(customUrl, {
+          headers: { Authorization: `Bearer ${caller.idToken}` },
+        });
+        if (!customResp.ok) {
+          return { ok: false, status: 401, error: 'Verified administrator authentication required.' };
+        }
+        const customJson = (await customResp.json()) as {
+          fields?: Record<string, Record<string, unknown>>;
+        };
+        const status = String(parseFirestoreField(customJson.fields?.status) || '');
+        if (status !== 'active') {
+          return { ok: false, status: 403, error: 'Your custom admin account is currently disabled.' };
+        }
+        rawPerms = parseFirestorePermissions(customJson.fields?.permissions);
       }
-      const docJson = (await resp.json()) as {
-        fields?: Record<string, Record<string, unknown>>;
-      };
-      const rawPerms = parseFirestorePermissions(docJson.fields?.permissions);
+
       const permissions = resolveAdminPermissions(rawPerms, true);
       if (
         requiredAnyPermissions &&
