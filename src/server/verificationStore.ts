@@ -781,13 +781,34 @@ export function listPublicProfiles(search = '', maxCount = 60): PlayerProfile[] 
   return filtered.slice(0, Math.min(200, Math.max(1, maxCount)));
 }
 
-export function deleteProfileById(id: string): boolean {
+export function unverifyProfileByIdentifier(identifier: string): PlayerProfile | null {
+  const clean = identifier.trim().replace(/^@/, '').toLowerCase();
+  if (!clean) return null;
+  const cleanHex = clean.replace(/-/g, '');
+  const isUuidLike = /^[0-9a-f]{32}$/.test(cleanHex);
   const store = getStore();
-  const before = store.profiles.length;
-  store.profiles = store.profiles.filter((p) => p.id !== id && p.discordId !== id);
-  if (store.profiles.length !== before) {
-    persistStore(store);
-    return true;
-  }
-  return false;
+  const idx = store.profiles.findIndex(
+    (p) =>
+      p.id.toLowerCase() === clean ||
+      p.discordId.toLowerCase() === clean ||
+      p.minecraftName.toLowerCase() === clean ||
+      p.minecraftUuid.toLowerCase() === clean ||
+      (isUuidLike && p.minecraftUuid.toLowerCase().replace(/-/g, '') === cleanHex) ||
+      p.discordUsername.toLowerCase() === clean
+  );
+  if (idx === -1) return null;
+  const [removed] = store.profiles.splice(idx, 1);
+  const removedIgn = removed.minecraftName.toLowerCase();
+  const removedUuid = removed.minecraftUuid.toLowerCase();
+  store.pendingCodes = store.pendingCodes.filter(
+    (entry) =>
+      entry.minecraftName.toLowerCase() !== removedIgn &&
+      (!removedUuid || entry.minecraftUuid.toLowerCase() !== removedUuid)
+  );
+  persistStore(store);
+  return removed;
+}
+
+export function deleteProfileById(id: string): boolean {
+  return Boolean(unverifyProfileByIdentifier(id));
 }

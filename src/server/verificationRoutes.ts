@@ -15,6 +15,7 @@ import {
   updatePlayerProfileByDiscordId,
   updateProfileDiscordSync,
   updateVerificationSettings,
+  unverifyProfileByIdentifier,
   upsertVerifiedProfileFromPending,
   type DiscordOAuthUser,
   type VerificationSettings,
@@ -530,6 +531,16 @@ const adminSimulateCodeSchema = z.object({
   edition: z.enum(['java', 'bedrock']).optional().default('java'),
 });
 
+const adminUnverifySchema = z.object({
+  identifier: z
+    .string()
+    .trim()
+    .min(2, 'Enter a Minecraft IGN, Discord ID, or username to unverify.')
+    .max(64, 'Identifier is too long.'),
+  removeDiscordRole: z.boolean().optional().default(true),
+  resetDiscordNickname: z.boolean().optional().default(false),
+});
+
 export interface VerificationRoutesDeps {
   verifyAdminWithPermission: (
     req: express.Request,
@@ -788,6 +799,105 @@ export function registerVerificationAndOAuthRoutes(
       note: nickNote || (roleAssigned ? 'Verified Discord role assigned.' : ''),
       roleAssigned,
     };
+  }
+
+  async function revokeDiscordVerificationOnUnlink(params: {
+    discordId: string;
+    removeDiscordRole: boolean;
+    resetDiscordNickname: boolean;
+    adminIdToken?: string;
+  }): Promise<{
+    roleRemoved: boolean;
+    nicknameReset: boolean;
+    note: string;
+  }> {
+    const settings = getVerificationSettings();
+    const effectiveGuildId =
+      settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
+    if (!params.removeDiscordRole && !params.resetDiscordNickname) {
+      return { roleRemoved: false, nicknameReset: false, note: '' };
+    }
+    if (!effectiveGuildId || !/^\d{15,24}$/.test(effectiveGuildId)) {
+      return {
+        roleRemoved: false,
+        nicknameReset: false,
+        note: 'Discord Guild ID not set; skipped Discord role/nickname cleanup.',
+      };
+    }
+    const botToken = await resolveActiveBotToken(params.adminIdToken);
+    if (!botToken) {
+      return {
+        roleRemoved: false,
+        nicknameReset: false,
+        note: 'Discord Bot Token not configured; skipped Discord role/nickname cleanup.',
+      };
+    }
+
+    let roleRemoved = false;
+    let nicknameReset = false;
+    const notes: string[] = [];
+
+    if (
+      params.removeDiscordRole &&
+      settings.discordVerifiedRoleId &&
+      /^\d{15,24}$/.test(settings.discordVerifiedRoleId)
+    ) {
+      try {
+        const roleResp = await fetch(
+          `https://discord.com/api/v10/guilds/${encodeURIComponent(
+            effectiveGuildId
+          )}/members/${encodeURIComponent(params.discordId)}/roles/${encodeURIComponent(
+            settings.discordVerifiedRoleId
+          )}`,
+          {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Bot ${botToken}`,
+              'X-Audit-Log-Reason': 'Tamil Ulagam SMP Admin Unverify (Role Removed)',
+            },
+          }
+        );
+        if (roleResp.ok || roleResp.status === 204) {
+          roleRemoved = true;
+          notes.push('Verified Discord role removed.');
+        } else if (roleResp.status === 404) {
+          notes.push('Member or verified role not found on Discord.');
+        } else if (roleResp.status === 403) {
+          notes.push('Bot lacks permission to remove the verified Discord role.');
+        }
+      } catch {
+        notes.push('Network error removing Discord role.');
+      }
+    }
+
+    if (params.resetDiscordNickname) {
+      try {
+        const nickResp = await fetch(
+          `https://discord.com/api/v10/guilds/${encodeURIComponent(
+            effectiveGuildId
+          )}/members/${encodeURIComponent(params.discordId)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bot ${botToken}`,
+              'Content-Type': 'application/json',
+              'X-Audit-Log-Reason': 'Tamil Ulagam SMP Admin Unverify (Nickname Reset)',
+            },
+            body: JSON.stringify({ nick: null }),
+          }
+        );
+        if (nickResp.ok) {
+          nicknameReset = true;
+          notes.push('Discord nickname reset.');
+        } else if (nickResp.status === 403) {
+          notes.push('Bot lacks permission to reset Discord nickname.');
+        }
+      } catch {
+        notes.push('Network error resetting Discord nickname.');
+      }
+    }
+
+    return { roleRemoved, nicknameReset, note: notes.join(' ') };
   }
 
   // 1. Discord OAuth 2.0 URL Generator
@@ -1790,6 +1900,49 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
+  app.post('/api/admin/verification/unverify', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const parsed = adminUnverifySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Enter a valid player identifier.',
+      });
+      return;
+    }
+
+    const removed = unverifyProfileByIdentifier(parsed.data.identifier);
+    if (!removed) {
+      res.status(404).json({
+        ok: false,
+        error: 'No verified player found matching that IGN, Discord ID, or username.',
+      });
+      return;
+    }
+
+    const discordCleanup = await revokeDiscordVerificationOnUnlink({
+      discordId: removed.discordId,
+      removeDiscordRole: parsed.data.removeDiscordRole,
+      resetDiscordNickname: parsed.data.resetDiscordNickname,
+      adminIdToken: authResult.caller.idToken,
+    });
+
+    res.json({
+      ok: true,
+      profile: removed,
+      discordCleanup,
+    });
+  });
+
   app.delete('/api/admin/verification/profiles/:id', async (req, res) => {
     const authResult = await deps.verifyAdminWithPermission(req, [
       'customizeSite',
@@ -1801,11 +1954,22 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const deleted = deleteProfileById(req.params.id || '');
-    if (!deleted) {
+    const removeDiscordRole = String(req.query.removeRole ?? 'true').toLowerCase() !== 'false';
+    const resetDiscordNickname = String(req.query.resetNickname ?? 'false').toLowerCase() === 'true';
+
+    const removed = unverifyProfileByIdentifier(req.params.id || '');
+    if (!removed) {
       res.status(404).json({ ok: false, error: 'Player profile not found.' });
       return;
     }
-    res.json({ ok: true });
+
+    const discordCleanup = await revokeDiscordVerificationOnUnlink({
+      discordId: removed.discordId,
+      removeDiscordRole,
+      resetDiscordNickname,
+      adminIdToken: authResult.caller.idToken,
+    });
+
+    res.json({ ok: true, profile: removed, discordCleanup });
   });
 }
