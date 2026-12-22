@@ -45,8 +45,6 @@ import {
   type AdminPermissions,
   type DiscordBotGatewayState,
   type DiscordBotPresenceConfig,
-  type RuntimeEnvKey,
-  type RuntimeEnvVarStatus,
   type AdminRecord,
   type CustomAdminAccount,
   type ApplicationDirectMessage,
@@ -1608,90 +1606,6 @@ export async function updateDiscordBotPresence(
     throw new Error(data.error || 'Could not update Discord bot status.');
   }
   return { botGateway: data.botGateway, liveUpdated: Boolean(data.liveUpdated) };
-}
-
-export async function fetchAdminEnvConfig(): Promise<{
-  vars: RuntimeEnvVarStatus[];
-  botGateway?: DiscordBotGatewayState;
-}> {
-  const caller = auth.currentUser;
-  if (!caller) throw new Error('Administrator authentication required.');
-  const token = await caller.getIdToken();
-  const resp = await fetch('/api/admin/env-config', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await safeParseApiJson<{
-    ok?: boolean;
-    error?: string;
-    vars?: RuntimeEnvVarStatus[];
-    botGateway?: DiscordBotGatewayState;
-  }>(resp, 'Failed to load bot secret environment status');
-  if (!resp.ok || !data.ok || !Array.isArray(data.vars)) {
-    throw new Error(data.error || 'Unable to load bot secret environment config.');
-  }
-  return { vars: data.vars, botGateway: data.botGateway };
-}
-
-export async function updateAdminEnvConfig(
-  updates: Partial<Record<RuntimeEnvKey, string>>,
-  autoConnectBot = true
-): Promise<{
-  updatedKeys: RuntimeEnvKey[];
-  vars: RuntimeEnvVarStatus[];
-  botGateway?: DiscordBotGatewayState;
-  botConnectError?: string;
-}> {
-  const caller = auth.currentUser;
-  if (!caller) throw new Error('Administrator authentication required.');
-  const token = await caller.getIdToken();
-  const resp = await fetch('/api/admin/env-config', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ updates, autoConnectBot }),
-  });
-  const data = await safeParseApiJson<{
-    ok?: boolean;
-    error?: string;
-    updatedKeys?: RuntimeEnvKey[];
-    vars?: RuntimeEnvVarStatus[];
-    botGateway?: DiscordBotGatewayState;
-    botConnectError?: string;
-  }>(resp, 'Failed to apply bot secret environment config');
-  if (!resp.ok || !data.ok || !Array.isArray(data.vars)) {
-    throw new Error(data.error || 'Could not apply environment settings.');
-  }
-  return {
-    updatedKeys: data.updatedKeys || [],
-    vars: data.vars,
-    botGateway: data.botGateway,
-    botConnectError: data.botConnectError,
-  };
-}
-
-export async function resetAdminEnvConfigKey(key: RuntimeEnvKey): Promise<{
-  vars: RuntimeEnvVarStatus[];
-  botGateway?: DiscordBotGatewayState;
-}> {
-  const caller = auth.currentUser;
-  if (!caller) throw new Error('Administrator authentication required.');
-  const token = await caller.getIdToken();
-  const resp = await fetch(`/api/admin/env-config/${encodeURIComponent(key)}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await safeParseApiJson<{
-    ok?: boolean;
-    error?: string;
-    vars?: RuntimeEnvVarStatus[];
-    botGateway?: DiscordBotGatewayState;
-  }>(resp, 'Failed to clear runtime environment override');
-  if (!resp.ok || !data.ok || !Array.isArray(data.vars)) {
-    throw new Error(data.error || 'Could not reset environment variable.');
-  }
-  return { vars: data.vars, botGateway: data.botGateway };
 }
 
 export async function saveDiscordConfig(params: {

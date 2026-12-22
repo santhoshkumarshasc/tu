@@ -24,7 +24,6 @@ import {
   type DiscordBotGatewayState,
   type DiscordBotPresenceStatus,
   type DiscordNotificationConfig,
-  type RuntimeEnvKey,
 } from '../../types';
 import {
   bringDiscordBotOnline,
@@ -43,7 +42,6 @@ import {
 import { normalizeDiscordBotToken } from '../../validation/schemas';
 import { loadCustomPortalMedia, saveCustomPortalMedia } from '../../utils/imageUpload';
 import { ImageUploadField } from '../ImageUploadField';
-import { BotSecretEnvPanel } from './BotSecretEnvPanel';
 
 interface DiscordNotificationsPanelProps {
   channelName: string;
@@ -283,28 +281,6 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
       }
     },
     []
-  );
-
-  const handleEnvUpdated = useCallback(
-    (state?: DiscordBotGatewayState, updatedKeys?: RuntimeEnvKey[]) => {
-      if (state) {
-        setGatewayState(state);
-      }
-      void warmDiscordServerRelay().then((info) => {
-        if (info) {
-          setRelayInfo(info);
-          if (info.botGateway) setGatewayState(info.botGateway);
-        }
-      });
-      if (updatedKeys?.includes('DISCORD_BOT_TOKEN')) {
-        void performBotInfoSync({
-          applyIdentity: false,
-          showSuccessBanner: false,
-          silentError: true,
-        });
-      }
-    },
-    [performBotInfoSync]
   );
 
   // Warm relay on mount / config update and sync saved or server-env bot info silently
@@ -842,8 +818,6 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
           </div>
         </div>
       </section>
-
-      <BotSecretEnvPanel onEnvUpdated={handleEnvUpdated} />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Configuration Form */}
@@ -1408,17 +1382,13 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               <p className="flex items-center justify-between gap-2">
                 <span>Active `DISCORD_WEBHOOK_URL`:</span>
                 <strong className="font-mono flex items-center gap-1">
-                  {relayInfo?.webhookSource === 'admin_runtime' ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Admin Live Env
-                    </>
-                  ) : relayInfo?.webhookSource === 'firestore' ? (
+                  {relayInfo?.webhookSource === 'firestore' ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
                     </>
                   ) : relayInfo?.webhookSource === 'host_env' ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Configured
                     </>
                   ) : enabled && webhookUrl ? (
                     'Ready'
@@ -1432,17 +1402,13 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               <p className="flex items-center justify-between gap-2">
                 <span>Active `DISCORD_BOT_TOKEN`:</span>
                 <strong className="font-mono flex items-center gap-1">
-                  {relayInfo?.botTokenSource === 'admin_runtime' ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Admin Live Env
-                    </>
-                  ) : relayInfo?.botTokenSource === 'firestore' || botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
+                  {relayInfo?.botTokenSource === 'firestore' || botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
                     </>
                   ) : relayInfo?.botTokenSource === 'host_env' ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Configured
                     </>
                   ) : (
                     'Unset'
