@@ -248,6 +248,7 @@ export function App() {
   const [adminSource, setAdminSource] = useState<'owner' | 'admins' | 'custom_admins' | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const adminViewedPublicRef = useRef(false);
+  const lastDiscordWarmRef = useRef<number>(0);
 
   const [config, setConfig] = useState<RecruitmentConfig>(() => {
     const cached = loadCachedRecruitmentConfig();
@@ -385,7 +386,7 @@ export function App() {
         if (snap.exists()) {
           const data = snap.data();
           setConfig(mapRecruitmentConfigDoc(data));
-          if (!snap.metadata.fromCache) {
+          if (!snap.metadata.fromCache || snap.metadata.hasPendingWrites) {
             saveCachedRecruitmentConfig(data);
           }
         } else if (!snap.metadata.fromCache) {
@@ -555,7 +556,14 @@ export function App() {
           (snap) => {
             setDiscordConfig(snap.exists() ? mapDiscordConfigDoc(snap.data()) : null);
             if (snap.exists()) {
-              void warmDiscordServerRelay();
+              const now = Date.now();
+              if (
+                !snap.metadata.fromCache &&
+                now - lastDiscordWarmRef.current > 3000
+              ) {
+                lastDiscordWarmRef.current = now;
+                void warmDiscordServerRelay();
+              }
             }
           },
           (err) => handleFirestoreError(err, OperationType.GET, 'admin_integrations/discord')

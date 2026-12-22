@@ -110,8 +110,38 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const buildConfigFingerprint = (
+    name: string,
+    tagline: string,
+    custom: SiteCustomization
+  ) => JSON.stringify({ channelName: name, channelTagline: tagline, siteCustomization: custom });
+
+  const lastSyncedFingerprintRef = useRef<string>(
+    buildConfigFingerprint(config.channelName, config.channelTagline, config.siteCustomization)
+  );
+  const draftFingerprintRef = useRef<string>(
+    buildConfigFingerprint(channelName, channelTagline, draft)
+  );
+  draftFingerprintRef.current = buildConfigFingerprint(channelName, channelTagline, draft);
 
   useEffect(() => {
+    const nextFingerprint = buildConfigFingerprint(
+      config.channelName,
+      config.channelTagline,
+      config.siteCustomization
+    );
+    if (nextFingerprint === lastSyncedFingerprintRef.current) return;
+
+    const currentDraftFingerprint = draftFingerprintRef.current;
+    if (currentDraftFingerprint !== lastSyncedFingerprintRef.current) {
+      // Echo of our own save or a concurrent edit while user has unsaved changes.
+      if (nextFingerprint === currentDraftFingerprint) {
+        lastSyncedFingerprintRef.current = nextFingerprint;
+      }
+      return;
+    }
+
+    lastSyncedFingerprintRef.current = nextFingerprint;
     setChannelName(config.channelName);
     setChannelTagline(config.channelTagline);
     setDraft(config.siteCustomization);
@@ -351,6 +381,11 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
         programs: config.programs,
         scope: 'customization',
       });
+      lastSyncedFingerprintRef.current = buildConfigFingerprint(
+        channelName,
+        channelTagline,
+        draft
+      );
       setStatusMessage('Site customization published and applied across all public pages.');
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to save site customization.');

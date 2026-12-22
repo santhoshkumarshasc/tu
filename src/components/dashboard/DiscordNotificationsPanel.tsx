@@ -120,13 +120,92 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
     }
   }, []);
 
+  const buildDiscordFingerprint = (cfg: {
+    enabled: boolean;
+    webhookUrl: string;
+    botUsername: string;
+    avatarUrl: string;
+    mentionRoleId: string;
+    embedColor: string;
+    notifyOnSubmitted: boolean;
+    notifyOnStatusChange: boolean;
+    notifyOnAdminInvite: boolean;
+    dmEnabled: boolean;
+    dmRecipientUserIds: string;
+    botToken: string;
+    notifyApplicantStatusDm: boolean;
+  }) => JSON.stringify(cfg);
+
+  const lastSyncedDiscordFpRef = useRef<string>(
+    buildDiscordFingerprint({
+      enabled: active.enabled,
+      webhookUrl: active.webhookUrl,
+      botUsername: active.botUsername,
+      avatarUrl: active.avatarUrl || initialCustomMedia.discordAvatarUrl || '',
+      mentionRoleId: active.mentionRoleId,
+      embedColor: active.embedColor,
+      notifyOnSubmitted: active.notifyOnSubmitted,
+      notifyOnStatusChange: active.notifyOnStatusChange,
+      notifyOnAdminInvite: active.notifyOnAdminInvite,
+      dmEnabled: Boolean(active.dmEnabled),
+      dmRecipientUserIds: active.dmRecipientUserIds || '',
+      botToken: active.botToken || '',
+      notifyApplicantStatusDm: Boolean(active.notifyApplicantStatusDm ?? true),
+    })
+  );
+  const discordDraftFpRef = useRef<string>(lastSyncedDiscordFpRef.current);
+  discordDraftFpRef.current = buildDiscordFingerprint({
+    enabled,
+    webhookUrl,
+    botUsername,
+    avatarUrl,
+    mentionRoleId,
+    embedColor,
+    notifyOnSubmitted,
+    notifyOnStatusChange,
+    notifyOnAdminInvite,
+    dmEnabled,
+    dmRecipientUserIds,
+    botToken,
+    notifyApplicantStatusDm,
+  });
+
   useEffect(() => {
     if (!discordConfig) return;
     const savedMedia = loadCustomPortalMedia();
+    const resolvedAvatar = discordConfig.avatarUrl || savedMedia.discordAvatarUrl || '';
+    const nextFp = buildDiscordFingerprint({
+      enabled: discordConfig.enabled,
+      webhookUrl: discordConfig.webhookUrl,
+      botUsername: discordConfig.botUsername,
+      avatarUrl: resolvedAvatar,
+      mentionRoleId: discordConfig.mentionRoleId,
+      embedColor: discordConfig.embedColor,
+      notifyOnSubmitted: discordConfig.notifyOnSubmitted,
+      notifyOnStatusChange: discordConfig.notifyOnStatusChange,
+      notifyOnAdminInvite: discordConfig.notifyOnAdminInvite,
+      dmEnabled: Boolean(discordConfig.dmEnabled),
+      dmRecipientUserIds: discordConfig.dmRecipientUserIds || '',
+      botToken: discordConfig.botToken || '',
+      notifyApplicantStatusDm: Boolean(discordConfig.notifyApplicantStatusDm ?? true),
+    });
+
+    if (nextFp === lastSyncedDiscordFpRef.current) return;
+
+    const currentDraftFp = discordDraftFpRef.current;
+    if (currentDraftFp !== lastSyncedDiscordFpRef.current) {
+      if (nextFp === currentDraftFp) {
+        lastSyncedDiscordFpRef.current = nextFp;
+        userEditedTokenRef.current = false;
+      }
+      return;
+    }
+
+    lastSyncedDiscordFpRef.current = nextFp;
     setEnabled(discordConfig.enabled);
     setWebhookUrl(discordConfig.webhookUrl);
     setBotUsername(discordConfig.botUsername);
-    setAvatarUrl(discordConfig.avatarUrl || savedMedia.discordAvatarUrl || '');
+    setAvatarUrl(resolvedAvatar);
     setMentionRoleId(discordConfig.mentionRoleId);
     setEmbedColor(discordConfig.embedColor);
     setNotifyOnSubmitted(discordConfig.notifyOnSubmitted);
@@ -334,11 +413,32 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         botToken,
         notifyApplicantStatusDm,
       });
-      const status = await warmDiscordServerRelay();
-      if (status) {
-        setRelayInfo(status);
-        if (status.botGateway) setGatewayState(status.botGateway);
-      }
+      lastSyncedDiscordFpRef.current = buildDiscordFingerprint({
+        enabled,
+        webhookUrl,
+        botUsername,
+        avatarUrl,
+        mentionRoleId,
+        embedColor,
+        notifyOnSubmitted,
+        notifyOnStatusChange,
+        notifyOnAdminInvite,
+        dmEnabled,
+        dmRecipientUserIds,
+        botToken,
+        notifyApplicantStatusDm,
+      });
+      userEditedTokenRef.current = false;
+      setBanner({
+        type: 'success',
+        text: 'Discord webhook, custom embed images & DM notification settings saved securely.',
+      });
+      void warmDiscordServerRelay().then((status) => {
+        if (status) {
+          setRelayInfo(status);
+          if (status.botGateway) setGatewayState(status.botGateway);
+        }
+      });
       if (normalizeDiscordBotToken(botToken)) {
         void performBotInfoSync({
           tokenOverride: normalizeDiscordBotToken(botToken),
@@ -347,10 +447,6 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
           silentError: true,
         });
       }
-      setBanner({
-        type: 'success',
-        text: 'Discord webhook, custom embed images & DM notification settings saved securely.',
-      });
     } catch (err) {
       setBanner({
         type: 'error',

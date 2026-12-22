@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Check,
@@ -198,8 +198,52 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
     };
   }, [discordConfig]);
 
+  const buildPolicyFingerprint = (cfg: {
+    invitesEnabled: boolean;
+    defaultRoleLabel: string;
+    defaultExpiryHours: number;
+    requireExactEmailMatch: boolean;
+    customWelcomeNote: string;
+  }) => JSON.stringify(cfg);
+
+  const lastSyncedPolicyFpRef = useRef<string>(
+    buildPolicyFingerprint({
+      invitesEnabled: activePolicy.invitesEnabled,
+      defaultRoleLabel: activePolicy.defaultRoleLabel,
+      defaultExpiryHours: activePolicy.defaultExpiryHours,
+      requireExactEmailMatch: activePolicy.requireExactEmailMatch,
+      customWelcomeNote: activePolicy.customWelcomeNote,
+    })
+  );
+  const policyDraftFpRef = useRef<string>(lastSyncedPolicyFpRef.current);
+  policyDraftFpRef.current = buildPolicyFingerprint({
+    invitesEnabled,
+    defaultRoleLabel,
+    defaultExpiryHours,
+    requireExactEmailMatch,
+    customWelcomeNote,
+  });
+
   useEffect(() => {
     if (!inviteConfig) return;
+    const nextFp = buildPolicyFingerprint({
+      invitesEnabled: inviteConfig.invitesEnabled,
+      defaultRoleLabel: inviteConfig.defaultRoleLabel,
+      defaultExpiryHours: inviteConfig.defaultExpiryHours,
+      requireExactEmailMatch: inviteConfig.requireExactEmailMatch,
+      customWelcomeNote: inviteConfig.customWelcomeNote,
+    });
+    if (nextFp === lastSyncedPolicyFpRef.current) return;
+
+    const currentDraftFp = policyDraftFpRef.current;
+    if (currentDraftFp !== lastSyncedPolicyFpRef.current) {
+      if (nextFp === currentDraftFp) {
+        lastSyncedPolicyFpRef.current = nextFp;
+      }
+      return;
+    }
+
+    lastSyncedPolicyFpRef.current = nextFp;
     setInvitesEnabled(inviteConfig.invitesEnabled);
     setDefaultRoleLabel(inviteConfig.defaultRoleLabel);
     setDefaultExpiryHours(inviteConfig.defaultExpiryHours);
@@ -219,6 +263,13 @@ export const ActivityAndTeamPanel: React.FC<ActivityAndTeamPanelProps> = ({
         invitesEnabled,
         defaultExpiryHours: Number(defaultExpiryHours) || 72,
         defaultRoleLabel,
+        requireExactEmailMatch,
+        customWelcomeNote,
+      });
+      lastSyncedPolicyFpRef.current = buildPolicyFingerprint({
+        invitesEnabled,
+        defaultRoleLabel,
+        defaultExpiryHours: Number(defaultExpiryHours) || 72,
         requireExactEmailMatch,
         customWelcomeNote,
       });

@@ -316,62 +316,77 @@ export async function saveRecruitmentConfig(params: {
 
   const path = 'recruitment_config/global';
   const scope = params.scope || 'all';
+  const isNotFound = (err: unknown) => {
+    const code = (err as { code?: string })?.code;
+    return code === 'not-found';
+  };
+  const fullPayload = {
+    id: 'global',
+    channelName: parsed.data.channelName,
+    channelTagline: parsed.data.channelTagline,
+    availability: parsed.data.availability,
+    availabilityBanner: parsed.data.availabilityBanner,
+    requirements: parsed.data.requirements,
+    questions: cleanQuestions,
+    siteCustomization: parsed.data.siteCustomization,
+    programs: cleanPrograms,
+    updatedBy: user.uid,
+    updatedAt: serverTimestamp(),
+  };
+
   try {
     const configRef = doc(db, 'recruitment_config', 'global');
-    const existingSnap = scope !== 'all' ? await getDoc(configRef) : null;
 
-    if (scope === 'customization' && existingSnap?.exists()) {
-      await updateDoc(configRef, {
-        id: 'global',
-        channelName: parsed.data.channelName,
-        channelTagline: parsed.data.channelTagline,
-        siteCustomization: parsed.data.siteCustomization,
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      });
-      await writeActivityLog({
+    if (scope === 'customization') {
+      try {
+        await updateDoc(configRef, {
+          id: 'global',
+          channelName: parsed.data.channelName,
+          channelTagline: parsed.data.channelTagline,
+          siteCustomization: parsed.data.siteCustomization,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+        await setDoc(configRef, fullPayload);
+      }
+      void writeActivityLog({
         category: 'config',
         action: 'Site Customizer Updated',
         targetId: 'global',
         summary: `Updated portal branding, theme, and copy for ${parsed.data.channelName}.`,
-      });
-    } else if (scope === 'programs' && existingSnap?.exists()) {
-      await updateDoc(configRef, {
-        id: 'global',
-        availability: parsed.data.availability,
-        availabilityBanner: parsed.data.availabilityBanner,
-        requirements: parsed.data.requirements,
-        questions: cleanQuestions,
-        programs: cleanPrograms,
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      });
-      await writeActivityLog({
+      }).catch(() => {});
+    } else if (scope === 'programs') {
+      try {
+        await updateDoc(configRef, {
+          id: 'global',
+          availability: parsed.data.availability,
+          availabilityBanner: parsed.data.availabilityBanner,
+          requirements: parsed.data.requirements,
+          questions: cleanQuestions,
+          programs: cleanPrograms,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        if (!isNotFound(err)) throw err;
+        await setDoc(configRef, fullPayload);
+      }
+      void writeActivityLog({
         category: 'config',
         action: 'Programs & Questions Updated',
         targetId: 'global',
         summary: `Updated ${cleanPrograms.length} application program(s), availability "${parsed.data.availability}", and ${cleanQuestions.length} default questions.`,
-      });
+      }).catch(() => {});
     } else {
-      await setDoc(configRef, {
-        id: 'global',
-        channelName: parsed.data.channelName,
-        channelTagline: parsed.data.channelTagline,
-        availability: parsed.data.availability,
-        availabilityBanner: parsed.data.availabilityBanner,
-        requirements: parsed.data.requirements,
-        questions: cleanQuestions,
-        siteCustomization: parsed.data.siteCustomization,
-        programs: cleanPrograms,
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      });
-      await writeActivityLog({
+      await setDoc(configRef, fullPayload);
+      void writeActivityLog({
         category: 'config',
         action: 'Website & Recruitment Updated',
         targetId: 'global',
         summary: `Updated site customization, ${cleanPrograms.length} application program(s), availability "${parsed.data.availability}", and ${cleanQuestions.length} default questions.`,
-      });
+      }).catch(() => {});
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -1746,21 +1761,24 @@ export async function saveDiscordConfig(params: {
       updatedAt: serverTimestamp(),
     });
 
-    await writeActivityLog({
+    void writeActivityLog({
       category: 'config',
       action: 'Discord Notification Settings Updated',
       targetId: 'discord',
       summary: `Discord webhook ${parsed.data.enabled ? 'enabled' : 'disabled'} · Discord DM ${
         parsed.data.dmEnabled ? 'enabled' : 'disabled'
       } · Bot token ${normalizedBotToken ? 'configured' : 'unset'} (${parsed.data.botUsername}).`,
-    });
+    }).catch(() => {});
 
-    await syncCustomDiscordMediaToServer({
+    void syncCustomDiscordMediaToServer({
       avatarUrl: rawAvatar,
       embedImageUrl: params.embedImageUrl,
       embedThumbnailUrl: params.embedThumbnailUrl,
-    });
-    await warmDiscordServerRelay();
+    })
+      .catch(() => {})
+      .finally(() => {
+        void warmDiscordServerRelay().catch(() => {});
+      });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -2402,12 +2420,12 @@ export async function saveAdminInviteConfig(params: {
       updatedAt: serverTimestamp(),
     });
 
-    await writeActivityLog({
+    void writeActivityLog({
       category: 'admin',
       action: 'Admin Invite Settings Updated',
       targetId: 'invite_config',
       summary: `Admin invite links ${parsed.data.invitesEnabled ? 'enabled' : 'paused'} · Default role: ${parsed.data.defaultRoleLabel} (${parsed.data.defaultExpiryHours}h).`,
-    });
+    }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

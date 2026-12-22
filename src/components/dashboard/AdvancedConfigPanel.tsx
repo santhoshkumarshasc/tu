@@ -392,7 +392,60 @@ export const AdvancedConfigPanel: React.FC<AdvancedConfigPanelProps> = ({
   const [selectedProgramIdx, setSelectedProgramIdx] = useState(0);
   const [savingPrograms, setSavingPrograms] = useState(false);
 
+  const buildProgramsFingerprint = (
+    avail: AvailabilityMode,
+    bannerText: string,
+    reqs: string[],
+    qs: ApplicationQuestion[],
+    progs: ApplicationProgram[]
+  ) =>
+    JSON.stringify({
+      availability: avail,
+      availabilityBanner: bannerText,
+      requirements: reqs,
+      questions: qs,
+      programs: progs,
+    });
+
+  const lastSyncedProgramsFpRef = useRef<string>(
+    buildProgramsFingerprint(
+      config.availability,
+      config.availabilityBanner,
+      config.requirements,
+      config.questions,
+      config.programs
+    )
+  );
+  const programsDraftFpRef = useRef<string>(
+    buildProgramsFingerprint(availability, availabilityBanner, globalReqs, globalQuestions, programs)
+  );
+  programsDraftFpRef.current = buildProgramsFingerprint(
+    availability,
+    availabilityBanner,
+    globalReqs,
+    globalQuestions,
+    programs
+  );
+
   useEffect(() => {
+    const nextFp = buildProgramsFingerprint(
+      config.availability,
+      config.availabilityBanner,
+      config.requirements,
+      config.questions,
+      config.programs
+    );
+    if (nextFp === lastSyncedProgramsFpRef.current) return;
+
+    const currentDraftFp = programsDraftFpRef.current;
+    if (currentDraftFp !== lastSyncedProgramsFpRef.current) {
+      if (nextFp === currentDraftFp) {
+        lastSyncedProgramsFpRef.current = nextFp;
+      }
+      return;
+    }
+
+    lastSyncedProgramsFpRef.current = nextFp;
     setAvailability(config.availability);
     setAvailabilityBanner(config.availabilityBanner);
     setGlobalReqs(config.requirements);
@@ -421,6 +474,13 @@ export const AdvancedConfigPanel: React.FC<AdvancedConfigPanelProps> = ({
         programs,
         scope: 'programs',
       });
+      lastSyncedProgramsFpRef.current = buildProgramsFingerprint(
+        availability,
+        availabilityBanner.trim(),
+        globalReqs.map((r) => r.trim()).filter(Boolean),
+        globalQuestions,
+        programs
+      );
       setBanner({
         type: 'success',
         text: `Published availability (${availability}), ${programs.length} program(s), ${globalReqs.filter((r) => r.trim()).length} requirement(s), and ${globalQuestions.length} global question(s).`,
@@ -611,8 +671,34 @@ export const AdvancedConfigPanel: React.FC<AdvancedConfigPanelProps> = ({
     }
   };
 
+  const lastJsonTargetRef = useRef<JsonTargetKey | null>(null);
+  const lastSyncedJsonRef = useRef<string>('');
+  const jsonDraftRef = useRef<string>(jsonText);
+  jsonDraftRef.current = jsonText;
+
   useEffect(() => {
-    setJsonText(JSON.stringify(getSliceData(jsonTarget), null, 2));
+    const nextJson = JSON.stringify(getSliceData(jsonTarget), null, 2);
+    const targetChanged = lastJsonTargetRef.current !== jsonTarget;
+
+    if (targetChanged) {
+      lastJsonTargetRef.current = jsonTarget;
+      lastSyncedJsonRef.current = nextJson;
+      setJsonText(nextJson);
+      return;
+    }
+
+    if (nextJson === lastSyncedJsonRef.current) return;
+
+    const currentDraft = jsonDraftRef.current;
+    if (currentDraft !== lastSyncedJsonRef.current) {
+      if (nextJson === currentDraft) {
+        lastSyncedJsonRef.current = nextJson;
+      }
+      return;
+    }
+
+    lastSyncedJsonRef.current = nextJson;
+    setJsonText(nextJson);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jsonTarget, config, inviteConfig]);
 
@@ -760,6 +846,7 @@ export const AdvancedConfigPanel: React.FC<AdvancedConfigPanelProps> = ({
         });
       }
 
+      lastSyncedJsonRef.current = jsonText;
       setBanner({
         type: 'success',
         text: `Saved ${activeJsonMeta.label} directly to Firestore (${activeJsonMeta.collectionPath}).`,
