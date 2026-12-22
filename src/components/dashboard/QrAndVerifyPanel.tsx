@@ -63,6 +63,8 @@ interface AdminVerificationSummary {
   oauthConfigured: boolean;
   discordClientId?: string;
   discordClientSecretConfigured?: boolean;
+  discordClientIdSource?: 'host_env' | 'saved_firestore' | 'unset';
+  discordClientSecretSource?: 'host_env' | 'saved_firestore' | 'unset';
   botTokenConfigured: boolean;
   missingEnv: string[];
   pluginSecret: string;
@@ -165,6 +167,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [customUnverifiedPrompt, setCustomUnverifiedPrompt] = useState('Run /verify or open {URL} to link your Discord account.');
   const [includeSecretInDownload, setIncludeSecretInDownload] = useState(true);
   const [showPluginSecret, setShowPluginSecret] = useState(false);
+  const [pluginSecretInput, setPluginSecretInput] = useState('');
   const [oauthClientId, setOauthClientId] = useState('');
   const [oauthClientSecret, setOauthClientSecret] = useState('');
   const [showOAuthSecret, setShowOAuthSecret] = useState(false);
@@ -501,9 +504,14 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
     }
   };
 
-  const handleSaveVerificationSettings = async (rotateSecret = false) => {
+  const handleSaveVerificationSettings = async () => {
     const user = auth.currentUser;
     if (!user) return;
+    const trimmedPluginSecret = pluginSecretInput.trim();
+    if (trimmedPluginSecret && (trimmedPluginSecret.length < 12 || /\s/.test(trimmedPluginSecret))) {
+      setSummaryError('Plugin secret must be at least 12 characters with no spaces.');
+      return;
+    }
     setSavingSettings(true);
     setSummaryError(null);
     setActionNotice(null);
@@ -547,16 +555,19 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
           titleMethod,
           customVerifiedMessage: customVerifiedMessage.trim(),
           customUnverifiedPrompt: customUnverifiedPrompt.trim(),
-          rotateSecret,
+          ...(trimmedPluginSecret ? { pluginSecret: trimmedPluginSecret } : {}),
         }),
       });
       const data = (await resp.json()) as { ok?: boolean; error?: string };
       if (!resp.ok || !data.ok) {
         throw new Error(data.error || 'Could not save verification settings.');
       }
+      if (trimmedPluginSecret) {
+        setPluginSecretInput('');
+      }
       setActionNotice(
-        rotateSecret
-          ? 'Minecraft Server Plugin API secret rotated. Update your server script/config.'
+        trimmedPluginSecret
+          ? 'Verification settings and your custom Minecraft Plugin Secret were saved.'
           : 'Verification, Discord Prefix, and Title Gradient settings saved.'
       );
       await loadSummary();
@@ -750,11 +761,13 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const labelClass =
     'block text-xs font-extrabold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 mb-1.5';
 
-  const secretPreview = summary?.pluginSecret
+  const secretPreview = loadingSummary
+    ? 'Loading...'
+    : summary?.pluginSecret
     ? showPluginSecret
       ? summary.pluginSecret
       : `${summary.pluginSecret.slice(0, 8)}••••••••••••••••${summary.pluginSecret.slice(-4)}`
-    : 'Loading...';
+    : 'Not configured yet (enter your own secret below)';
 
   const pluginSecretForSnippet = summary?.pluginSecret || 'YOUR_MINECRAFT_PLUGIN_SECRET';
   const sampleNicknamePreview = `${discordNicknamePrefix}${simIgn.trim() || 'KarthikMC'}`.slice(0, 32);
@@ -1405,7 +1418,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
               <button
                 type="button"
                 disabled={savingSettings}
-                onClick={() => void handleSaveVerificationSettings(false)}
+                onClick={() => void handleSaveVerificationSettings()}
                 className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)]"
               >
                 {savingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
@@ -1450,43 +1463,72 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div>
-                <label className={labelClass}>Discord Client ID</label>
+                <label className={labelClass}>
+                  Discord Client ID
+                  {summary?.discordClientIdSource === 'host_env' && (
+                    <span className="ml-1.5 text-[10px] text-emerald-700 dark:text-emerald-400 lowercase">
+                      (fixed · env)
+                    </span>
+                  )}
+                  {summary?.discordClientIdSource === 'saved_firestore' && (
+                    <span className="ml-1.5 text-[10px] text-sky-700 dark:text-sky-400 lowercase">
+                      (saved)
+                    </span>
+                  )}
+                </label>
                 <input
                   type="text"
                   value={oauthClientId}
+                  readOnly={summary?.discordClientIdSource === 'host_env'}
                   onChange={(e) => setOauthClientId(e.target.value)}
                   placeholder="1234567890123456789"
                   autoComplete="off"
-                  className={`${inputClass} font-mono`}
+                  className={`${inputClass} font-mono ${
+                    summary?.discordClientIdSource === 'host_env' ? 'opacity-80 cursor-not-allowed' : ''
+                  }`}
                 />
               </div>
               <div>
                 <label className={labelClass}>
                   Discord Client Secret
-                  {summary?.discordClientSecretConfigured && (
+                  {summary?.discordClientSecretSource === 'host_env' && (
                     <span className="ml-1.5 text-[10px] text-emerald-700 dark:text-emerald-400 lowercase">
-                      (saved)
+                      (fixed · env)
                     </span>
                   )}
+                  {summary?.discordClientSecretSource === 'saved_firestore' &&
+                    summary?.discordClientSecretConfigured && (
+                      <span className="ml-1.5 text-[10px] text-sky-700 dark:text-sky-400 lowercase">
+                        (saved)
+                      </span>
+                    )}
                 </label>
                 <div className="relative">
                   <input
                     type={showOAuthSecret ? 'text' : 'password'}
                     value={oauthClientSecret}
+                    readOnly={summary?.discordClientSecretSource === 'host_env'}
                     onChange={(e) => setOauthClientSecret(e.target.value)}
                     placeholder={
-                      summary?.discordClientSecretConfigured
+                      summary?.discordClientSecretSource === 'host_env'
+                        ? 'Fixed in Server Secrets'
+                        : summary?.discordClientSecretConfigured
                         ? 'Leave blank to keep saved secret'
                         : 'Paste OAuth2 client secret'
                     }
                     autoComplete="off"
-                    className={`${inputClass} font-mono pr-9`}
+                    className={`${inputClass} font-mono pr-9 ${
+                      summary?.discordClientSecretSource === 'host_env'
+                        ? 'opacity-80 cursor-not-allowed'
+                        : ''
+                    }`}
                   />
                   <button
                     type="button"
+                    disabled={summary?.discordClientSecretSource === 'host_env'}
                     onClick={() => setShowOAuthSecret((s) => !s)}
                     aria-label={showOAuthSecret ? 'Hide client secret' : 'Show client secret'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40"
                   >
                     {showOAuthSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -1494,19 +1536,30 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
               </div>
             </div>
 
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={savingOAuth}
-                className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white"
-              >
-                {savingOAuth ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Save className="w-3.5 h-3.5" />
-                )}
-                Save OAuth Settings
-              </button>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                {summary?.discordClientIdSource === 'host_env' &&
+                summary?.discordClientSecretSource === 'host_env'
+                  ? 'Locked to fixed Server Secrets (Settings > Secrets).'
+                  : 'For permanent cold-start persistence, set DISCORD_CLIENT_ID & DISCORD_CLIENT_SECRET in Settings > Secrets.'}
+              </span>
+              {!(
+                summary?.discordClientIdSource === 'host_env' &&
+                summary?.discordClientSecretSource === 'host_env'
+              ) && (
+                <button
+                  type="submit"
+                  disabled={savingOAuth}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white shrink-0"
+                >
+                  {savingOAuth ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  Save OAuth Settings
+                </button>
+              )}
             </div>
           </form>
 
@@ -1531,11 +1584,30 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
                 type="button"
                 disabled={!summary?.pluginSecret}
                 onClick={() => summary?.pluginSecret && void copyText('mc_secret', summary.pluginSecret)}
-                className="cursor-pointer inline-flex items-center gap-1 text-xs font-extrabold site-accent-text shrink-0"
+                className="cursor-pointer inline-flex items-center gap-1 text-xs font-extrabold site-accent-text shrink-0 disabled:opacity-40"
               >
                 {copiedKey === 'mc_secret' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedKey === 'mc_secret' ? 'Copied' : 'Copy'}
               </button>
+            </div>
+
+            <div>
+              <label className={labelClass}>
+                Set Custom Plugin Secret (Manual — Not Auto-Generated)
+              </label>
+              <input
+                type={showPluginSecret ? 'text' : 'password'}
+                value={pluginSecretInput}
+                onChange={(e) => setPluginSecretInput(e.target.value)}
+                placeholder={
+                  summary?.pluginSecret
+                    ? 'Leave blank to keep current secret, or enter a new one (min 12 chars)'
+                    : 'Enter your own secret (min 12 characters, no spaces)'
+                }
+                maxLength={200}
+                autoComplete="new-password"
+                className={inputClass}
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -1577,16 +1649,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
                 <button
                   type="button"
                   disabled={savingSettings}
-                  onClick={() => void handleSaveVerificationSettings(true)}
-                  className="cursor-pointer inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius bg-white dark:bg-[#1B1317] border-2 site-ink-border text-[11px] font-extrabold uppercase"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Rotate Key
-                </button>
-                <button
-                  type="button"
-                  disabled={savingSettings}
-                  onClick={() => void handleSaveVerificationSettings(false)}
+                  onClick={() => void handleSaveVerificationSettings()}
                   className="cursor-pointer inline-flex items-center gap-1 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white"
                 >
                   Save Settings
@@ -1611,7 +1674,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
             <button
               type="button"
               disabled={savingSettings}
-              onClick={() => void handleSaveVerificationSettings(false)}
+              onClick={() => void handleSaveVerificationSettings()}
               className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)]"
             >
               {savingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}

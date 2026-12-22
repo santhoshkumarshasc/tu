@@ -302,6 +302,12 @@ export function hydrateRuntimeEnvFromStore(
     if (!options?.overwriteLocal && existingLocal && existingLocal !== validated.value) {
       continue;
     }
+    if (
+      (def.key === 'DISCORD_CLIENT_ID' || def.key === 'DISCORD_CLIENT_SECRET') &&
+      state.hostSnapshot.has(def.key)
+    ) {
+      continue;
+    }
     process.env[def.key] = validated.value;
     state.adminOverrides.set(def.key, validated.value);
     state.persistedKeys.add(def.key);
@@ -336,6 +342,11 @@ export function markRuntimeEnvPersisted(keys: AllowedEnvKey[], persisted: boolea
 export function hasAdminRuntimeOverride(key: AllowedEnvKey): boolean {
   const state = getRuntimeEnvState();
   return state.adminOverrides.has(key);
+}
+
+export function isHostEnvSet(key: AllowedEnvKey): boolean {
+  const state = getRuntimeEnvState();
+  return state.hostSnapshot.has(key);
 }
 
 export function clearRuntimeEnvKey(key: AllowedEnvKey): EnvVarStatus[] {

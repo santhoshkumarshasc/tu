@@ -20,6 +20,7 @@ import {
   hasAdminRuntimeOverride,
   hydrateRuntimeEnvFromStore,
   isAllowedEnvKey,
+  isHostEnvSet,
   markRuntimeEnvPersisted,
   type AllowedEnvKey,
 } from '../src/server/runtimeEnvConfig.js';
@@ -3202,15 +3203,34 @@ export function createApiApp(): express.Express {
       if (patch.discordClientId !== undefined) {
         const cleanId = patch.discordClientId.trim();
         if (cleanId) {
-          runtimeUpdates.DISCORD_CLIENT_ID = cleanId;
-          nextValues.DISCORD_CLIENT_ID = cleanId;
+          if (isHostEnvSet('DISCORD_CLIENT_ID') && cleanId !== (process.env.DISCORD_CLIENT_ID || '').trim()) {
+            return {
+              ok: false,
+              error: 'DISCORD_CLIENT_ID is fixed in Server Secrets. Update it in Settings > Secrets instead.',
+            };
+          }
+          if (!isHostEnvSet('DISCORD_CLIENT_ID')) {
+            runtimeUpdates.DISCORD_CLIENT_ID = cleanId;
+            nextValues.DISCORD_CLIENT_ID = cleanId;
+          }
         }
       }
       if (patch.discordClientSecret !== undefined) {
         const cleanSecret = patch.discordClientSecret.trim();
         if (cleanSecret) {
-          runtimeUpdates.DISCORD_CLIENT_SECRET = cleanSecret;
-          nextValues.DISCORD_CLIENT_SECRET = cleanSecret;
+          if (
+            isHostEnvSet('DISCORD_CLIENT_SECRET') &&
+            cleanSecret !== (process.env.DISCORD_CLIENT_SECRET || '').trim()
+          ) {
+            return {
+              ok: false,
+              error: 'DISCORD_CLIENT_SECRET is fixed in Server Secrets. Update it in Settings > Secrets instead.',
+            };
+          }
+          if (!isHostEnvSet('DISCORD_CLIENT_SECRET')) {
+            runtimeUpdates.DISCORD_CLIENT_SECRET = cleanSecret;
+            nextValues.DISCORD_CLIENT_SECRET = cleanSecret;
+          }
         }
       }
       let clearedGuildId = false;
@@ -3224,6 +3244,17 @@ export function createApiApp(): express.Express {
           clearedGuildId = true;
         }
       }
+      let clearedPluginSecret = false;
+      if (patch.minecraftPluginSecret !== undefined) {
+        const cleanPluginSecret = patch.minecraftPluginSecret.trim();
+        if (cleanPluginSecret) {
+          runtimeUpdates.MINECRAFT_PLUGIN_SECRET = cleanPluginSecret;
+          nextValues.MINECRAFT_PLUGIN_SECRET = cleanPluginSecret;
+        } else {
+          delete nextValues.MINECRAFT_PLUGIN_SECRET;
+          clearedPluginSecret = true;
+        }
+      }
 
       const applied = applyRuntimeEnvUpdates(runtimeUpdates);
       if (!applied.ok) {
@@ -3231,6 +3262,9 @@ export function createApiApp(): express.Express {
       }
       if (clearedGuildId) {
         clearRuntimeEnvKey('DISCORD_GUILD_ID');
+      }
+      if (clearedPluginSecret) {
+        clearRuntimeEnvKey('MINECRAFT_PLUGIN_SECRET');
       }
 
       const writeRes = await writeEnvConfigToFirestore(adminIdToken, adminUid, nextValues);

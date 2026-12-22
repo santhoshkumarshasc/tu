@@ -35,6 +35,7 @@ import {
   verifyOAuthState,
   verifySessionToken,
 } from './oauthSessionCrypto.js';
+import { hasAdminRuntimeOverride, isHostEnvSet } from './runtimeEnvConfig.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -155,17 +156,29 @@ function getConfiguredAppUrl(req?: express.Request): string {
 function getDiscordOAuthCredentials(req?: express.Request): {
   clientId: string;
   clientSecret: string;
+  clientIdSource: 'host_env' | 'saved_firestore' | 'unset';
+  clientSecretSource: 'host_env' | 'saved_firestore' | 'unset';
   appUrl: string;
   missingEnv: string[];
 } {
   const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
   const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
   const appUrl = getConfiguredAppUrl(req);
+  const clientIdSource: 'host_env' | 'saved_firestore' | 'unset' = !clientId
+    ? 'unset'
+    : isHostEnvSet('DISCORD_CLIENT_ID') && !hasAdminRuntimeOverride('DISCORD_CLIENT_ID')
+    ? 'host_env'
+    : 'saved_firestore';
+  const clientSecretSource: 'host_env' | 'saved_firestore' | 'unset' = !clientSecret
+    ? 'unset'
+    : isHostEnvSet('DISCORD_CLIENT_SECRET') && !hasAdminRuntimeOverride('DISCORD_CLIENT_SECRET')
+    ? 'host_env'
+    : 'saved_firestore';
   const missingEnv: string[] = [];
   if (!clientId) missingEnv.push('DISCORD_CLIENT_ID');
   if (!clientSecret) missingEnv.push('DISCORD_CLIENT_SECRET');
   if (!appUrl) missingEnv.push('APP_URL');
-  return { clientId, clientSecret, appUrl, missingEnv };
+  return { clientId, clientSecret, clientIdSource, clientSecretSource, appUrl, missingEnv };
 }
 
 function isAllowedMutationOrigin(req: express.Request): boolean {
@@ -467,7 +480,15 @@ const adminUpdateVerificationConfigSchema = z.object({
   titleMethod: z.enum(['skript', 'minimessage', 'vanilla']).optional(),
   customVerifiedMessage: z.string().trim().max(180).optional(),
   customUnverifiedPrompt: z.string().trim().max(180).optional(),
-  rotateSecret: z.boolean().optional(),
+  pluginSecret: z
+    .string()
+    .trim()
+    .max(200, 'Plugin secret must be 200 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || (!/\s/.test(v) && v.length >= 12),
+      'Plugin secret must be at least 12 characters with no spaces.'
+    ),
   discordClientId: z
     .string()
     .trim()
@@ -522,6 +543,7 @@ export interface VerificationRoutesDeps {
       discordClientId?: string;
       discordClientSecret?: string;
       discordGuildId?: string;
+      minecraftPluginSecret?: string;
     }
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onPlayerVerifiedWebhook?: (params: {
@@ -1326,7 +1348,8 @@ export function registerVerificationAndOAuthRoutes(
       await deps.hydrateAdminConfig(authResult.caller.idToken);
     }
 
-    const { missingEnv, appUrl, clientId, clientSecret } = getDiscordOAuthCredentials(req);
+    const { missingEnv, appUrl, clientId, clientSecret, clientIdSource, clientSecretSource } =
+      getDiscordOAuthCredentials(req);
     const { secret, fromEnv } = getEffectivePluginSecret();
     const settings = getVerificationSettings();
     const botToken = await resolveActiveBotToken(authResult.caller.idToken);
@@ -1339,9 +1362,12 @@ export function registerVerificationAndOAuthRoutes(
       oauthConfigured: missingEnv.length === 0,
       discordClientId: clientId,
       discordClientSecretConfigured: Boolean(clientSecret),
+      discordClientIdSource: clientIdSource,
+      discordClientSecretSource: clientSecretSource,
       botTokenConfigured: Boolean(botToken),
       missingEnv,
       pluginSecret: secret,
+      pluginSecretConfigured: Boolean(secret),
       secretFromEnv: fromEnv,
       verifyUrl,
       settings: formatSettingsResponse(settings),
@@ -1464,15 +1490,19 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const { discordClientId, discordClientSecret, ...storePatch } = parsed.data;
-    const updated = updateVerificationSettings(storePatch);
+    const { discordClientId, discordClientSecret, pluginSecret, ...storePatch } = parsed.data;
+    const updated = updateVerificationSettings({
+      ...storePatch,
+      ...(pluginSecret !== undefined ? { pluginSecret } : {}),
+    });
     let persistedIntegrations = true;
     if (
       deps.saveAdminIntegrationsConfig &&
       authResult.caller.idToken &&
       (discordClientId !== undefined ||
         discordClientSecret !== undefined ||
-        parsed.data.discordGuildId !== undefined)
+        parsed.data.discordGuildId !== undefined ||
+        pluginSecret !== undefined)
     ) {
       const saveResult = await deps.saveAdminIntegrationsConfig(
         authResult.caller.idToken,
@@ -1483,6 +1513,7 @@ export function registerVerificationAndOAuthRoutes(
           ...(parsed.data.discordGuildId !== undefined
             ? { discordGuildId: parsed.data.discordGuildId }
             : {}),
+          ...(pluginSecret !== undefined ? { minecraftPluginSecret: pluginSecret } : {}),
         }
       );
       if (!saveResult.ok) {
@@ -1490,7 +1521,7 @@ export function registerVerificationAndOAuthRoutes(
         res.status(502).json({
           ok: false,
           persisted: false,
-          error: `Could not persist Discord OAuth settings to Firestore: ${saveResult.error}`,
+          error: `Could not persist integration settings to Firestore: ${saveResult.error}`,
         });
         return;
       }
@@ -1503,7 +1534,10 @@ export function registerVerificationAndOAuthRoutes(
       oauthConfigured: oauthState.missingEnv.length === 0,
       discordClientId: oauthState.clientId,
       discordClientSecretConfigured: Boolean(oauthState.clientSecret),
+      discordClientIdSource: oauthState.clientIdSource,
+      discordClientSecretSource: oauthState.clientSecretSource,
       pluginSecret: secret,
+      pluginSecretConfigured: Boolean(secret),
       secretFromEnv: fromEnv,
       settings: formatSettingsResponse(updated),
     });

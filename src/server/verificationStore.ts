@@ -64,7 +64,7 @@ declare global {
 
 function createInitialSettings(): VerificationSettings {
   return {
-    pluginSecret: crypto.randomBytes(24).toString('hex'),
+    pluginSecret: '',
     codeTtlMinutes: 10,
     verifiedWebhookEnabled: true,
     serverCommandHint: '/verify',
@@ -140,9 +140,10 @@ function loadStoreFromDisk(): VerificationStoreData {
 
     const settings: VerificationSettings = {
       pluginSecret:
-        typeof parsed.settings?.pluginSecret === 'string' && parsed.settings.pluginSecret.length >= 16
-          ? parsed.settings.pluginSecret
-          : defaults.pluginSecret,
+        typeof parsed.settings?.pluginSecret === 'string' &&
+        parsed.settings.pluginSecret.trim().length >= 12
+          ? parsed.settings.pluginSecret.trim().slice(0, 200)
+          : '',
       codeTtlMinutes:
         typeof parsed.settings?.codeTtlMinutes === 'number' &&
         parsed.settings.codeTtlMinutes >= 2 &&
@@ -372,7 +373,7 @@ export function updateVerificationSettings(patch: {
   titleMethod?: 'skript' | 'minimessage' | 'vanilla';
   customVerifiedMessage?: string;
   customUnverifiedPrompt?: string;
-  rotateSecret?: boolean;
+  pluginSecret?: string;
 }): VerificationSettings & { secretFromEnv: boolean } {
   const store = getStore();
   if (typeof patch.codeTtlMinutes === 'number' && Number.isFinite(patch.codeTtlMinutes)) {
@@ -477,8 +478,13 @@ export function updateVerificationSettings(patch: {
       patch.customUnverifiedPrompt.trim().slice(0, 180) ||
       'Run /verify or open {URL} to link your Discord account.';
   }
-  if (patch.rotateSecret) {
-    store.settings.pluginSecret = crypto.randomBytes(24).toString('hex');
+  if (typeof patch.pluginSecret === 'string') {
+    const cleanSecret = patch.pluginSecret.trim().slice(0, 200);
+    if (!cleanSecret) {
+      store.settings.pluginSecret = '';
+    } else if (cleanSecret.length >= 12 && !/\s/.test(cleanSecret)) {
+      store.settings.pluginSecret = cleanSecret;
+    }
   }
   persistStore(store);
   return getVerificationSettings();
