@@ -3384,6 +3384,18 @@ export async function resetCommunityPollVotes(pollId: string): Promise<void> {
       updatedAt: serverTimestamp(),
     });
 
+    try {
+      const token = await caller.getIdToken();
+      await fetch(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    } catch {
+      // Best-effort server tally reset
+    }
+
     void writeActivityLog({
       category: 'config',
       action: 'Community Poll Votes Reset',
@@ -3411,6 +3423,17 @@ export async function deleteCommunityPoll(pollId: string): Promise<void> {
       await batch.commit();
     }
     await deleteDoc(doc(db, 'polls', pollId));
+    try {
+      const token = await caller.getIdToken();
+      await fetch(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    } catch {
+      // Best-effort server tally cleanup
+    }
     void writeActivityLog({
       category: 'config',
       action: 'Community Poll Deleted',
@@ -3422,113 +3445,99 @@ export async function deleteCommunityPoll(pollId: string): Promise<void> {
   }
 }
 
-export async function castCommunityPollVote(pollId: string, optionId: string): Promise<void> {
-  const voter = auth.currentUser;
-  if (!voter) {
-    throw new Error('Please sign in with Google to vote in this poll.');
-  }
-  if (!voter.emailVerified) {
-    throw new Error('Your Google account email must be verified before voting.');
-  }
+export interface PollServerTally {
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+}
 
-  const pollRef = doc(db, 'polls', pollId);
-  const voteRef = doc(db, 'polls', pollId, 'votes', voter.uid);
+export function mergePollWithTallies(
+  poll: CommunityPoll,
+  serverTally?: PollServerTally | null
+): CommunityPoll {
+  if (!serverTally) return poll;
+  const mergedCounts: Record<string, number> = {};
+  let mergedTotal = 0;
+  for (const opt of poll.options) {
+    const baseCount = Math.max(0, Math.floor(Number(poll.optionCounts[opt.id] ?? 0) || 0));
+    const ipCount = Math.max(0, Math.floor(Number(serverTally.optionCounts[opt.id] ?? 0) || 0));
+    const sum = baseCount + ipCount;
+    mergedCounts[opt.id] = sum;
+    mergedTotal += sum;
+  }
+  return {
+    ...poll,
+    optionCounts: mergedCounts,
+    totalVotes: mergedTotal,
+  };
+}
 
+export async function fetchPublicPollState(): Promise<{
+  tallies: Record<string, PollServerTally>;
+  myVotes: Record<string, string>;
+}> {
   try {
-    await runTransaction(db, async (tx) => {
-      const [pollSnap, voteSnap] = await Promise.all([tx.get(pollRef), tx.get(voteRef)]);
-      if (!pollSnap.exists()) {
-        throw new Error('This poll is no longer available.');
-      }
-      const data = pollSnap.data() as Record<string, unknown>;
-      if (data.status !== 'active') {
-        throw new Error('Voting on this poll has closed.');
-      }
-      const closesAtDate = toDate(data.closesAt);
-      if (closesAtDate && closesAtDate.getTime() <= Date.now()) {
-        throw new Error('This poll has reached its closing time.');
-      }
-
-      const existingCounts =
-        data.optionCounts && typeof data.optionCounts === 'object'
-          ? (data.optionCounts as Record<string, unknown>)
-          : {};
-      if (!(optionId in existingCounts)) {
-        throw new Error('Selected option is no longer valid.');
-      }
-
-      const nextCounts: Record<string, number> = {};
-      for (const [key, val] of Object.entries(existingCounts)) {
-        const parsedCount = Number(val);
-        nextCounts[key] = Number.isFinite(parsedCount) && parsedCount >= 0 ? Math.floor(parsedCount) : 0;
-      }
-
-      const currentTotal = Math.max(0, Math.floor(Number(data.totalVotes) || 0));
-
-      if (!voteSnap.exists()) {
-        nextCounts[optionId] = (nextCounts[optionId] ?? 0) + 1;
-        tx.set(voteRef, {
-          pollId,
-          voterUid: voter.uid,
-          optionId,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        tx.update(pollRef, {
-          optionCounts: nextCounts,
-          totalVotes: currentTotal + 1,
-        });
-      } else {
-        const prevOptionId = String(voteSnap.data()?.optionId || '');
-        if (prevOptionId === optionId) {
-          throw new Error('You already voted for this option.');
-        }
-        if (data.allowChangeVote === false) {
-          throw new Error('Vote changes are locked for this poll.');
-        }
-        if (!(prevOptionId in nextCounts)) {
-          throw new Error('Your previous vote option is no longer present in this poll.');
-        }
-        nextCounts[prevOptionId] = Math.max(0, (nextCounts[prevOptionId] ?? 0) - 1);
-        nextCounts[optionId] = (nextCounts[optionId] ?? 0) + 1;
-        tx.update(voteRef, {
-          optionId,
-          updatedAt: serverTimestamp(),
-        });
-        tx.update(pollRef, {
-          optionCounts: nextCounts,
-          totalVotes: currentTotal,
-        });
-      }
+    const resp = await fetch('/api/polls/state', {
+      cache: 'no-store',
     });
-  } catch (error) {
-    if (error instanceof Error && !isFirestorePermissionDenied(error)) {
-      throw error;
+    if (!resp.ok) {
+      return { tallies: {}, myVotes: {} };
     }
-    handleFirestoreError(error, OperationType.WRITE, `polls/${pollId}/votes/${voter.uid}`);
+    const json = (await resp.json()) as {
+      ok?: boolean;
+      tallies?: Record<string, PollServerTally>;
+      myVotes?: Record<string, string>;
+    };
+    return {
+      tallies: json.tallies && typeof json.tallies === 'object' ? json.tallies : {},
+      myVotes: json.myVotes && typeof json.myVotes === 'object' ? json.myVotes : {},
+    };
+  } catch {
+    return { tallies: {}, myVotes: {} };
   }
 }
 
-export async function fetchUserPollVotesMap(
-  pollIds: string[],
-  voterUid: string
-): Promise<Record<string, string>> {
-  if (!voterUid || pollIds.length === 0) return {};
-  const uniqueIds = Array.from(new Set(pollIds.filter(Boolean))).slice(0, 30);
-  const results = await Promise.allSettled(
-    uniqueIds.map(async (pollId) => {
-      const snap = await getDoc(doc(db, 'polls', pollId, 'votes', voterUid));
-      if (!snap.exists()) return null;
-      const optionId = snap.data()?.optionId;
-      return typeof optionId === 'string' && optionId ? ([pollId, optionId] as const) : null;
-    })
-  );
-  const map: Record<string, string> = {};
-  for (const res of results) {
-    if (res.status === 'fulfilled' && res.value) {
-      map[res.value[0]] = res.value[1];
-    }
+export async function castIpCommunityPollVote(
+  pollId: string,
+  optionId: string
+): Promise<{
+  pollId: string;
+  myVoteOptionId: string;
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+}> {
+  const resp = await fetch(`/api/polls/${encodeURIComponent(pollId)}/vote`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ optionId }),
+  });
+
+  let data: {
+    ok?: boolean;
+    error?: string;
+    pollId?: string;
+    myVoteOptionId?: string;
+    optionCounts?: Record<string, number>;
+    totalVotes?: number;
+  } = {};
+  try {
+    data = (await resp.json()) as typeof data;
+  } catch {
+    // fallback if response body is not JSON
   }
-  return map;
+
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Unable to record vote right now. Please try again.');
+  }
+
+  return {
+    pollId: data.pollId || pollId,
+    myVoteOptionId: data.myVoteOptionId || optionId,
+    optionCounts:
+      data.optionCounts && typeof data.optionCounts === 'object' ? data.optionCounts : {},
+    totalVotes:
+      typeof data.totalVotes === 'number' && Number.isFinite(data.totalVotes)
+        ? data.totalVotes
+        : 0,
+  };
 }
 

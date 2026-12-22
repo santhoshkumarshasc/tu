@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { BarChart3, LogIn, Search, Sparkles } from 'lucide-react';
+import { BarChart3, Search } from 'lucide-react';
 import type { CommunityPoll, RecruitmentConfig } from '../../types';
 import { PollCard } from '../PollCard';
 import type { PublicPage } from '../SiteLayout';
@@ -9,12 +9,8 @@ interface PollsPageProps {
   config: RecruitmentConfig;
   polls: CommunityPoll[];
   userVotes: Record<string, string>;
-  isSignedIn: boolean;
-  isAdmin?: boolean;
   onVote: (pollId: string, optionId: string) => Promise<void>;
-  onRequireSignIn: () => void;
   onNavigate: (page: PublicPage) => void;
-  onOpenAdmin?: () => void;
 }
 
 type PollFilterTab = 'all' | 'active' | 'closed';
@@ -23,12 +19,8 @@ export const PollsPage: React.FC<PollsPageProps> = ({
   config,
   polls,
   userVotes,
-  isSignedIn,
-  isAdmin = false,
   onVote,
-  onRequireSignIn,
   onNavigate,
-  onOpenAdmin,
 }) => {
   const [filterTab, setFilterTab] = useState<PollFilterTab>('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -133,28 +125,6 @@ export const PollsPage: React.FC<PollsPageProps> = ({
                 className="w-full rounded-full border site-ink-soft-border site-page-bg pl-9 pr-4 py-2 text-xs font-semibold site-ink-text focus:outline-none focus:ring-2 site-ink-ring"
               />
             </div>
-
-            {!isSignedIn && (
-              <button
-                type="button"
-                onClick={onRequireSignIn}
-                className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-full site-deep-btn text-xs font-extrabold uppercase tracking-wider whitespace-nowrap"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                Sign In to Vote
-              </button>
-            )}
-
-            {isAdmin && onOpenAdmin && (
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-full site-accent-bg text-white text-xs font-extrabold uppercase tracking-wider whitespace-nowrap"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Manage Polls
-              </button>
-            )}
           </div>
         </div>
 
@@ -212,9 +182,7 @@ export const PollsPage: React.FC<PollsPageProps> = ({
                 <PollCard
                   poll={poll}
                   userVoteOptionId={userVotes[poll.id] || null}
-                  isSignedIn={isSignedIn}
                   onVote={onVote}
-                  onRequireSignIn={onRequireSignIn}
                 />
               </motion.div>
             ))}

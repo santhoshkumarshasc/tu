@@ -25,9 +25,7 @@ interface HomePageProps {
   config: RecruitmentConfig;
   polls?: CommunityPoll[];
   userVotes?: Record<string, string>;
-  isSignedIn?: boolean;
   onVotePoll?: (pollId: string, optionId: string) => Promise<void>;
-  onRequireSignIn?: () => void;
   onNavigate: (page: PublicPage, programId?: string) => void;
 }
 
@@ -37,9 +35,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   config,
   polls = [],
   userVotes = {},
-  isSignedIn = false,
   onVotePoll,
-  onRequireSignIn,
   onNavigate,
 }) => {
   const custom = config.siteCustomization;
@@ -498,9 +494,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <PollCard
                   poll={poll}
                   userVoteOptionId={userVotes[poll.id] || null}
-                  isSignedIn={isSignedIn}
                   onVote={onVotePoll}
-                  onRequireSignIn={onRequireSignIn}
                 />
               </motion.div>
             ))}

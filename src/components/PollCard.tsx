@@ -1,15 +1,13 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Check, Clock, Lock, LogIn, Loader2, Pin, Sparkles } from 'lucide-react';
+import { Check, Clock, Lock, Loader2, Pin, Sparkles } from 'lucide-react';
 import type { CommunityPoll } from '../types';
 
 interface PollCardProps {
   poll: CommunityPoll;
   userVoteOptionId?: string | null;
-  isSignedIn?: boolean;
   previewMode?: boolean;
   onVote?: (pollId: string, optionId: string) => Promise<void>;
-  onRequireSignIn?: () => void;
 }
 
 function getRelativeLuminance(hex: string): number {
@@ -50,10 +48,8 @@ function getAnimationTiming(speed: CommunityPoll['design']['animationSpeed']): {
 export const PollCard: React.FC<PollCardProps> = ({
   poll,
   userVoteOptionId = null,
-  isSignedIn = false,
   previewMode = false,
   onVote,
-  onRequireSignIn,
 }) => {
   const [previewVoteId, setPreviewVoteId] = useState<string | null>(null);
   const [submittingOptionId, setSubmittingOptionId] = useState<string | null>(null);
@@ -106,10 +102,6 @@ export const PollCard: React.FC<PollCardProps> = ({
     if (previewMode) {
       if (!canClickOption(optId)) return;
       setPreviewVoteId((prev) => (prev === optId ? null : optId));
-      return;
-    }
-    if (!isSignedIn) {
-      onRequireSignIn?.();
       return;
     }
     if (!canClickOption(optId) || !onVote) return;
@@ -332,7 +324,7 @@ export const PollCard: React.FC<PollCardProps> = ({
               <motion.button
                 key={opt.id}
                 type="button"
-                disabled={!clickable && (isSignedIn || previewMode || isClosed)}
+                disabled={!clickable}
                 onClick={() => void handleOptionClick(opt.id)}
                 whileHover={
                   clickable
@@ -371,9 +363,7 @@ export const PollCard: React.FC<PollCardProps> = ({
                     : undefined,
                 }}
                 className={`group relative w-full overflow-hidden ${optionRadiusClass} border-2 px-4 py-3 text-left transition-colors ${
-                  clickable || (!isSignedIn && !isClosed && !previewMode)
-                    ? 'cursor-pointer'
-                    : 'cursor-default'
+                  clickable ? 'cursor-pointer' : 'cursor-default'
                 }`}
               >
                 {/* Animated Compositor Fill Bar (scaleX) */}
@@ -502,26 +492,16 @@ export const PollCard: React.FC<PollCardProps> = ({
                       : 'Preview locked · Vote change disabled'
                     : 'Click an option above to test button animation'}
                 </span>
-              ) : !isSignedIn ? (
-                <button
-                  type="button"
-                  onClick={() => onRequireSignIn?.()}
-                  className="cursor-pointer inline-flex items-center gap-1.5 underline underline-offset-2 font-extrabold hover:opacity-100"
-                  style={{ color: design.accentColor }}
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  Sign in with Google to vote
-                </button>
               ) : activeVoteId ? (
                 <span>
                   {poll.allowChangeVote
-                    ? 'Vote recorded · Click any option to switch'
-                    : 'Vote locked in'}
+                    ? '1 vote per IP · Click any option to switch'
+                    : '1 vote per IP · Vote locked in'}
                 </span>
               ) : poll.resultsVisibility === 'after_vote' ? (
-                <span>Vote to unlock live results</span>
+                <span>1 vote per IP · Vote to unlock live results</span>
               ) : (
-                <span>Tap an option to cast your vote</span>
+                <span>1 vote per IP · Tap an option to vote</span>
               )}
             </div>
 

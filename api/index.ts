@@ -20,6 +20,11 @@ import {
   isAllowedEnvKey,
   type AllowedEnvKey,
 } from '../src/server/runtimeEnvConfig.js';
+import {
+  castIpPollVote,
+  getPublicPollStateForIp,
+  resetPollVotesInStore,
+} from '../src/server/pollVoteStore.js';
 
 type ApplicationStatus =
   | 'Submitted'
@@ -692,12 +697,7 @@ function loadFirebaseConfig(): FirebaseAppletConfig {
 function createRateLimiter(maxRequests: number, windowMs: number) {
   const hits = new Map<string, number[]>();
   return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const forwarded = req.headers['x-forwarded-for'];
-    const clientIp = Array.isArray(forwarded)
-      ? forwarded[0]
-      : typeof forwarded === 'string'
-      ? forwarded.split(',')[0]?.trim()
-      : req.ip;
+    const clientIp = (req.ip || req.socket?.remoteAddress || 'unknown').trim();
     const key = clientIp || 'unknown';
     const now = Date.now();
     const windowStart = now - windowMs;
@@ -3244,6 +3244,209 @@ export function createApiApp(): express.Express {
         footerText: 'Tamil Ulagam SMP · Player Verification',
       });
     },
+  });
+
+  const pollVoteLimiter = createRateLimiter(30, 60_000);
+  const pollVoteBodySchema = z.object({
+    optionId: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9_-]{1,32}$/, 'Invalid poll option identifier.'),
+  });
+
+  function extractTrustedClientIp(req: express.Request): string {
+    return (req.ip || req.socket?.remoteAddress || 'unknown').trim();
+  }
+
+  function isAllowedSameOriginRequest(req: express.Request): boolean {
+    const rawOrigin =
+      (typeof req.headers.origin === 'string' && req.headers.origin) ||
+      (typeof req.headers.referer === 'string' && req.headers.referer) ||
+      '';
+    if (!rawOrigin) return false;
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(rawOrigin);
+    } catch {
+      return false;
+    }
+    const rawHost =
+      (typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host']
+        : req.headers.host) || '';
+    const host = rawHost.split(',')[0]?.trim() || '';
+    if (host && parsedOrigin.host === host) {
+      return true;
+    }
+    const configuredOrigin = resolveAppOrigin(req);
+    return Boolean(configuredOrigin && parsedOrigin.origin === configuredOrigin);
+  }
+
+  async function readPublicPollFromFirestore(pollId: string): Promise<{
+    exists: boolean;
+    status: string;
+    allowChangeVote: boolean;
+    closesAtMs: number | null;
+    optionIds: string[];
+  } | null> {
+    if (!firebaseConfig.projectId || !/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      return null;
+    }
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/polls/${encodeURIComponent(pollId)}`;
+      const resp = await fetch(url);
+      if (resp.status === 404) {
+        return {
+          exists: false,
+          status: '',
+          allowChangeVote: false,
+          closesAtMs: null,
+          optionIds: [],
+        };
+      }
+      if (resp.status === 403) {
+        return {
+          exists: true,
+          status: 'draft',
+          allowChangeVote: false,
+          closesAtMs: null,
+          optionIds: [],
+        };
+      }
+      if (!resp.ok) return null;
+      const docJson = (await resp.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const f = docJson.fields;
+      if (!f) return null;
+
+      const status = String(parseFirestoreField(f.status) || '');
+      const allowChangeVote = Boolean(parseFirestoreField(f.allowChangeVote) ?? true);
+      const closesAtRaw = parseFirestoreField(f.closesAt);
+      const closesAtMs =
+        typeof closesAtRaw === 'string' && closesAtRaw ? Date.parse(closesAtRaw) : null;
+
+      const optionIds: string[] = [];
+      const rawOptions = (
+        f.options?.arrayValue as { values?: Array<Record<string, unknown>> } | undefined
+      )?.values;
+      if (Array.isArray(rawOptions)) {
+        for (const item of rawOptions) {
+          const itemFields = (
+            item.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined
+          )?.fields;
+          const idVal = parseFirestoreField(itemFields?.id);
+          if (typeof idVal === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(idVal)) {
+            optionIds.push(idVal);
+          }
+        }
+      }
+
+      if (optionIds.length === 0) {
+        const countsMap = (
+          f.optionCounts?.mapValue as { fields?: Record<string, unknown> } | undefined
+        )?.fields;
+        if (countsMap && typeof countsMap === 'object') {
+          for (const key of Object.keys(countsMap)) {
+            if (/^[a-zA-Z0-9_-]{1,32}$/.test(key)) {
+              optionIds.push(key);
+            }
+          }
+        }
+      }
+
+      return {
+        exists: true,
+        status,
+        allowChangeVote,
+        closesAtMs: closesAtMs !== null && Number.isFinite(closesAtMs) ? closesAtMs : null,
+        optionIds,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  app.get('/api/polls/state', (req, res) => {
+    const clientIp = extractTrustedClientIp(req);
+    const state = getPublicPollStateForIp(clientIp);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      tallies: state.tallies,
+      myVotes: state.myVotes,
+    });
+  });
+
+  app.post('/api/polls/:pollId/vote', pollVoteLimiter, async (req, res) => {
+    if (!isAllowedSameOriginRequest(req)) {
+      res.status(403).json({ error: 'Cross-origin poll voting is not permitted.' });
+      return;
+    }
+
+    const pollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+
+    const parsedBody = pollVoteBodySchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      res.status(400).json({ error: getFirstZodError(parsedBody) });
+      return;
+    }
+
+    const pollMeta = await readPublicPollFromFirestore(pollId);
+    if (!pollMeta) {
+      res.status(503).json({ error: 'Unable to verify poll status right now. Please try again.' });
+      return;
+    }
+    if (!pollMeta.exists) {
+      res.status(404).json({ error: 'This poll is no longer available.' });
+      return;
+    }
+    if (pollMeta.status !== 'active') {
+      res.status(400).json({ error: 'Voting on this poll has closed.' });
+      return;
+    }
+    if (pollMeta.closesAtMs !== null && pollMeta.closesAtMs <= Date.now()) {
+      res.status(400).json({ error: 'This poll has reached its closing time.' });
+      return;
+    }
+
+    const clientIp = extractTrustedClientIp(req);
+    const result = castIpPollVote({
+      pollId,
+      optionId: parsedBody.data.optionId,
+      rawClientIp: clientIp,
+      validOptionIds: pollMeta.optionIds,
+      allowChangeVote: pollMeta.allowChangeVote,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.json(result);
+  });
+
+  app.post('/api/polls/:pollId/reset', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const pollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+    resetPollVotesInStore(pollId);
+    res.json({ ok: true, pollId });
   });
 
   app.use('/api/*', (_req, res) => {

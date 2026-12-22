@@ -27,8 +27,8 @@ import {
   type RecruitmentConfig,
 } from './types';
 import {
-  castCommunityPollVote,
-  fetchUserPollVotesMap,
+  castIpCommunityPollVote,
+  fetchPublicPollState,
   getAdminSessionInfo,
   loadCachedRecruitmentConfig,
   mapActivityLogDoc,
@@ -39,8 +39,10 @@ import {
   mapDiscordConfigDoc,
   mapPollDoc,
   mapRecruitmentConfigDoc,
+  mergePollWithTallies,
   saveCachedRecruitmentConfig,
   warmDiscordServerRelay,
+  type PollServerTally,
 } from './services/firestoreService';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SiteLayout, type PublicPage } from './components/SiteLayout';
@@ -279,6 +281,7 @@ export function App() {
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
   const [publicPolls, setPublicPolls] = useState<CommunityPoll[]>([]);
   const [adminPolls, setAdminPolls] = useState<CommunityPoll[]>([]);
+  const [pollTallies, setPollTallies] = useState<Record<string, PollServerTally>>({});
   const [userPollVotes, setUserPollVotes] = useState<Record<string, string>>({});
 
   // Apply live site customization tokens to document root
@@ -435,7 +438,6 @@ export function App() {
         setInviteConfig(null);
         setAdminInvites([]);
         setAdminPolls([]);
-        setUserPollVotes({});
         setAuthReady(true);
         return;
       }
@@ -634,23 +636,24 @@ export function App() {
     return () => unsub();
   }, []);
 
-  // Load current signed-in user's votes across loaded polls
+  const refreshPollVoteState = async () => {
+    const state = await fetchPublicPollState();
+    setPollTallies(state.tallies);
+    setUserPollVotes(state.myVotes);
+  };
+
+  // Load current IP's votes and server tallies for all community polls
   useEffect(() => {
-    if (!authReady || !uid || publicPolls.length === 0) {
-      if (!uid) setUserPollVotes({});
-      return;
-    }
     let cancelled = false;
-    void fetchUserPollVotesMap(
-      publicPolls.map((p) => p.id),
-      uid
-    ).then((votesMap) => {
-      if (!cancelled) setUserPollVotes(votesMap);
+    void fetchPublicPollState().then((state) => {
+      if (cancelled) return;
+      setPollTallies(state.tallies);
+      setUserPollVotes(state.myVotes);
     });
     return () => {
       cancelled = true;
     };
-  }, [authReady, uid, publicPolls]);
+  }, [publicPolls.length]);
 
   const navigateTo = (nextView: ViewMode) => {
     setAuthError(null);
@@ -720,14 +723,23 @@ export function App() {
       setAdmins([]);
       setCustomAdmins([]);
       setAdminPolls([]);
-      setUserPollVotes({});
       navigateTo('home');
     }
   };
 
+  const mergedPublicPolls = publicPolls.map((p) => mergePollWithTallies(p, pollTallies[p.id]));
+  const mergedAdminPolls = adminPolls.map((p) => mergePollWithTallies(p, pollTallies[p.id]));
+
   const handleVotePoll = async (pollId: string, optionId: string) => {
-    await castCommunityPollVote(pollId, optionId);
-    setUserPollVotes((prev) => ({ ...prev, [pollId]: optionId }));
+    const result = await castIpCommunityPollVote(pollId, optionId);
+    setUserPollVotes((prev) => ({ ...prev, [pollId]: result.myVoteOptionId }));
+    setPollTallies((prev) => ({
+      ...prev,
+      [pollId]: {
+        optionCounts: result.optionCounts,
+        totalVotes: result.totalVotes,
+      },
+    }));
   };
 
   return (
@@ -775,7 +787,8 @@ export function App() {
           discordConfig={discordConfig}
           inviteConfig={inviteConfig}
           adminInvites={adminInvites}
-          polls={adminPolls}
+          polls={mergedAdminPolls}
+          onPollVotesChanged={refreshPollVoteState}
           inviteToken={inviteToken}
           onClearInviteToken={() => {
             setInviteToken(null);
@@ -807,11 +820,9 @@ export function App() {
           {view === 'home' && (
             <HomePage
               config={config}
-              polls={publicPolls}
+              polls={mergedPublicPolls}
               userVotes={userPollVotes}
-              isSignedIn={Boolean(user)}
               onVotePoll={handleVotePoll}
-              onRequireSignIn={() => void handleSignIn()}
               onNavigate={navigateTo}
             />
           )}
@@ -828,14 +839,10 @@ export function App() {
           {view === 'polls' && (
             <PollsPage
               config={config}
-              polls={publicPolls}
+              polls={mergedPublicPolls}
               userVotes={userPollVotes}
-              isSignedIn={Boolean(user)}
-              isAdmin={isAdmin}
               onVote={handleVotePoll}
-              onRequireSignIn={() => void handleSignIn()}
               onNavigate={navigateTo}
-              onOpenAdmin={() => navigateTo('admin')}
             />
           )}
           {view === 'team' && <TeamPage config={config} onNavigate={navigateTo} />}

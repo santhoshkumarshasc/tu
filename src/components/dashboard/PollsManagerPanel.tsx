@@ -48,6 +48,7 @@ import { PollCard } from '../PollCard';
 
 interface PollsManagerPanelProps {
   polls: CommunityPoll[];
+  onPollVotesChanged?: () => void | Promise<void>;
 }
 
 interface PollDraftState {
@@ -115,7 +116,10 @@ const BUTTON_ANIMATION_OPTIONS: Array<{
   { id: 'lift_3d', label: '3D Tactile', desc: 'Raised arcade push button' },
 ];
 
-export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({ polls }) => {
+export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
+  polls,
+  onPollVotesChanged,
+}) => {
   const [filterStatus, setFilterStatus] = useState<'all' | PollStatus>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -171,7 +175,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({ polls }) =
       question: draft.question.trim() || 'Which event should we host this weekend?',
       description:
         draft.description.trim() ||
-        'Vote below using your verified Google account. Results update in real time.',
+        'Vote below — 1 vote per IP address. Results update in real time.',
       options: draft.options.map((o, idx) => ({
         ...o,
         label: o.label.trim() || `Option ${idx + 1}`,
@@ -349,9 +353,11 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({ polls }) =
     try {
       if (type === 'reset') {
         await resetCommunityPollVotes(pollId);
+        await onPollVotesChanged?.();
         setStatusMessage('Cleared all votes and reset poll tallies to 0.');
       } else {
         await deleteCommunityPoll(pollId);
+        await onPollVotesChanged?.();
         if (draft.editingId === pollId) {
           setEditorOpen(false);
           setDraft(createEmptyDraft());

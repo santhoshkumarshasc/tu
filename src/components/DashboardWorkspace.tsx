@@ -82,6 +82,7 @@ interface DashboardWorkspaceProps {
   inviteConfig: AdminInviteConfig | null;
   adminInvites: AdminInviteRecord[];
   polls?: CommunityPoll[];
+  onPollVotesChanged?: () => void | Promise<void>;
   inviteToken: string | null;
   onClearInviteToken: () => void;
   onAdminPromoted: () => Promise<void>;
@@ -149,6 +150,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   inviteConfig,
   adminInvites,
   polls = [],
+  onPollVotesChanged,
   inviteToken,
   onClearInviteToken,
   onAdminPromoted,
@@ -793,7 +795,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 <SiteCustomizerPanel config={config} />
               )}
               {activeTab === 'polls' && (permissions.customizeSite || permissions.managePrograms) && (
-                <PollsManagerPanel polls={polls} />
+                <PollsManagerPanel polls={polls} onPollVotesChanged={onPollVotesChanged} />
               )}
               {activeTab === 'qr_verify' && (
                 <QrAndVerifyPanel config={config} />
