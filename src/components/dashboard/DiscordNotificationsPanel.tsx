@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Bell,
   Bot,
   CheckCircle2,
@@ -8,6 +9,8 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageSquare,
+  Power,
+  Radio,
   RefreshCw,
   Save,
   Send,
@@ -17,14 +20,21 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_DISCORD_CONFIG,
+  type DiscordBotActivityType,
+  type DiscordBotGatewayState,
+  type DiscordBotPresenceStatus,
   type DiscordNotificationConfig,
 } from '../../types';
 import {
+  bringDiscordBotOnline,
+  fetchDiscordBotGatewayStatus,
   saveDiscordConfig,
   sendTestDiscordDmNotification,
   sendTestDiscordNotification,
   syncCustomDiscordMediaToServer,
   syncDiscordBotInfo,
+  takeDiscordBotOffline,
+  updateDiscordBotPresence,
   warmDiscordServerRelay,
   type DiscordRelayStatusInfo,
   type SyncedDiscordBotProfile,
@@ -32,6 +42,7 @@ import {
 import { normalizeDiscordBotToken } from '../../validation/schemas';
 import { loadCustomPortalMedia, saveCustomPortalMedia } from '../../utils/imageUpload';
 import { ImageUploadField } from '../ImageUploadField';
+import { BotSecretEnvPanel } from './BotSecretEnvPanel';
 
 interface DiscordNotificationsPanelProps {
   channelName: string;
@@ -84,6 +95,35 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
   const [autoApplyBotIdentity, setAutoApplyBotIdentity] = useState(true);
   const lastSyncedTokenRef = useRef<string>('');
   const userEditedTokenRef = useRef<boolean>(false);
+
+  // Live Discord Gateway presence state
+  const [gatewayState, setGatewayState] = useState<DiscordBotGatewayState | null>(null);
+  const [presenceStatus, setPresenceStatus] = useState<DiscordBotPresenceStatus>('online');
+  const [activityType, setActivityType] = useState<DiscordBotActivityType>('playing');
+  const [activityText, setActivityText] = useState('Tamil Ulagam SMP');
+  const [streamUrl, setStreamUrl] = useState('');
+  const [autoConnect, setAutoConnect] = useState(true);
+  const [togglingOnline, setTogglingOnline] = useState(false);
+  const [updatingPresence, setUpdatingPresence] = useState(false);
+  const hydratedPresenceRef = useRef(false);
+
+  const hydratePresenceForm = useCallback((state: DiscordBotGatewayState) => {
+    setGatewayState(state);
+    if (!hydratedPresenceRef.current) {
+      hydratedPresenceRef.current = true;
+      setPresenceStatus(state.presence.status);
+      setActivityType(state.presence.activityType);
+      setActivityText(state.presence.activityText);
+      setStreamUrl(state.presence.streamUrl);
+      setAutoConnect(state.presence.autoConnect);
+    }
+  }, []);
+
+  const handleEnvUpdated = useCallback((state?: DiscordBotGatewayState) => {
+    if (state) {
+      setGatewayState(state);
+    }
+  }, []);
 
   useEffect(() => {
     if (!discordConfig) return;
@@ -176,6 +216,9 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
     void warmDiscordServerRelay().then((info) => {
       if (info) {
         setRelayInfo(info);
+        if (info.botGateway) {
+          hydratePresenceForm(info.botGateway);
+        }
         const savedToken = normalizeDiscordBotToken(discordConfig?.botToken || '');
         if (savedToken.length >= 25 || info.dmBotConfigured) {
           void performBotInfoSync({
@@ -187,7 +230,25 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         }
       }
     });
-  }, [discordConfig?.updatedAt, discordConfig?.botToken, performBotInfoSync]);
+  }, [discordConfig?.updatedAt, discordConfig?.botToken, performBotInfoSync, hydratePresenceForm]);
+
+  // Poll live Discord Gateway connection state every 8 seconds while viewing this panel
+  useEffect(() => {
+    let active = true;
+    const poll = () => {
+      void fetchDiscordBotGatewayStatus().then((state) => {
+        if (active && state) {
+          hydratePresenceForm(state);
+        }
+      });
+    };
+    poll();
+    const timer = window.setInterval(poll, 8000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [hydratePresenceForm]);
 
   // Automatically sync Discord Bot information ~600ms after the user enters or pastes a bot token
   useEffect(() => {
@@ -326,7 +387,128 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
     }
   };
 
-  const previewAvatarUrl = avatarUrl.trim() || botProfile?.avatarUrl || '';
+  const handleGoOnline = async (forceReconnect = false) => {
+    setBanner(null);
+    setTogglingOnline(true);
+    try {
+      const cleanToken = normalizeDiscordBotToken(botToken);
+      const next = await bringDiscordBotOnline({
+        botToken: cleanToken || undefined,
+        forceReconnect,
+      });
+      setGatewayState(next);
+      setAutoConnect(next.presence.autoConnect);
+      setBanner({
+        type: 'success',
+        text: next.connected
+          ? `Discord Bot ${next.botUser ? `@${next.botUser.tag} ` : ''}is now ONLINE (${next.guildCount} server(s))!`
+          : 'Connecting Discord Bot to Gateway… status will update shortly.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to bring Discord Bot online.',
+      });
+      const refreshed = await fetchDiscordBotGatewayStatus();
+      if (refreshed) setGatewayState(refreshed);
+    } finally {
+      setTogglingOnline(false);
+    }
+  };
+
+  const handleGoOffline = async () => {
+    setBanner(null);
+    setTogglingOnline(true);
+    try {
+      const next = await takeDiscordBotOffline(true);
+      setGatewayState(next);
+      setAutoConnect(next.presence.autoConnect);
+      setBanner({
+        type: 'success',
+        text: 'Discord Bot disconnected cleanly and set to offline.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to disconnect Discord Bot.',
+      });
+    } finally {
+      setTogglingOnline(false);
+    }
+  };
+
+  const handleUpdatePresence = async () => {
+    setBanner(null);
+    setUpdatingPresence(true);
+    try {
+      const cleanToken = normalizeDiscordBotToken(botToken);
+      const { botGateway: next, liveUpdated } = await updateDiscordBotPresence({
+        status: presenceStatus,
+        activityType,
+        activityText: activityText.trim(),
+        streamUrl: streamUrl.trim(),
+        autoConnect,
+        botToken: cleanToken || undefined,
+      });
+      setGatewayState(next);
+      setBanner({
+        type: 'success',
+        text: liveUpdated
+          ? 'Bot status updated live on Discord!'
+          : next.connected
+          ? 'Bot status saved and synced.'
+          : 'Bot status saved. Click "Go Online" to push it live on Discord.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update Discord Bot status.',
+      });
+    } finally {
+      setUpdatingPresence(false);
+    }
+  };
+
+  const previewAvatarUrl = avatarUrl.trim() || botProfile?.avatarUrl || gatewayState?.botUser?.avatarUrl || '';
+  const effectiveStatus: DiscordBotPresenceStatus = presenceStatus;
+  const statusDotClass =
+    effectiveStatus === 'online'
+      ? 'bg-emerald-500'
+      : effectiveStatus === 'idle'
+      ? 'bg-amber-400'
+      : effectiveStatus === 'dnd'
+      ? 'bg-rose-500'
+      : 'bg-zinc-400';
+  const activityPrefixLabel =
+    activityType === 'playing'
+      ? 'Playing'
+      : activityType === 'watching'
+      ? 'Watching'
+      : activityType === 'listening'
+      ? 'Listening to'
+      : activityType === 'competing'
+      ? 'Competing in'
+      : activityType === 'streaming'
+      ? 'Streaming'
+      : '';
+  const previewActivityLine = activityText.trim()
+    ? activityPrefixLabel
+      ? `${activityPrefixLabel} ${activityText.trim()}`
+      : activityText.trim()
+    : '';
+  const isGatewayOnline = gatewayState?.connectionState === 'online';
+  const isGatewayConnecting = gatewayState?.connectionState === 'connecting';
+
+  const statusPresets: Array<{
+    label: string;
+    type: DiscordBotActivityType;
+    text: string;
+  }> = [
+    { label: 'Tamil Ulagam SMP', type: 'playing', text: 'Tamil Ulagam SMP' },
+    { label: 'Season 1 Live', type: 'watching', text: 'Season 1 Live' },
+    { label: '/verify to Join', type: 'watching', text: '/verify to Join' },
+    { label: 'play.tamilulagam.in', type: 'playing', text: 'play.tamilulagam.in' },
+  ];
 
   return (
     <div className="space-y-6">
@@ -344,6 +526,200 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
           </button>
         </div>
       )}
+
+      {/* Discord Bot Online & Live Status Control */}
+      <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-5 sm:p-6 shadow-[0_6px_0_var(--ink-color)] space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase flex items-center gap-2.5">
+              <Radio className="w-6 h-6 site-accent-text" />
+              Bot Online &amp; Live Status
+            </h3>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400">
+              Connects your Discord Bot to Discord Gateway v10 so it shows online with your custom
+              activity status right inside your server.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-xs font-extrabold uppercase">
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  isGatewayOnline
+                    ? statusDotClass
+                    : isGatewayConnecting
+                    ? 'bg-amber-400 animate-pulse'
+                    : gatewayState?.connectionState === 'error'
+                    ? 'bg-rose-600'
+                    : 'bg-zinc-400'
+                }`}
+              />
+              <span>
+                {isGatewayOnline
+                  ? `Online${gatewayState?.pingMs ? ` · ${gatewayState.pingMs}ms` : ''}`
+                  : isGatewayConnecting
+                  ? 'Connecting…'
+                  : gatewayState?.connectionState === 'error'
+                  ? 'Connection Error'
+                  : 'Offline'}
+              </span>
+            </div>
+
+            {isGatewayOnline && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[11px] font-bold">
+                <Server className="w-3.5 h-3.5 site-accent-text" />
+                {gatewayState?.guildCount ?? 0} Server{(gatewayState?.guildCount ?? 0) === 1 ? '' : 's'}
+              </span>
+            )}
+
+            <button
+              type="button"
+              disabled={togglingOnline}
+              onClick={() => void handleGoOnline(isGatewayOnline)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_2px_0_var(--ink-color)] hover:-translate-y-0.5 disabled:opacity-50 transition-transform"
+            >
+              {togglingOnline ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : isGatewayOnline ? (
+                <RefreshCw className="w-3.5 h-3.5" />
+              ) : (
+                <Power className="w-3.5 h-3.5" />
+              )}
+              {isGatewayOnline ? 'Reconnect' : 'Go Online'}
+            </button>
+
+            {(isGatewayOnline || isGatewayConnecting) && (
+              <button
+                type="button"
+                disabled={togglingOnline}
+                onClick={() => void handleGoOffline()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase hover:opacity-90 disabled:opacity-50"
+              >
+                Go Offline
+              </button>
+            )}
+          </div>
+        </div>
+
+        {gatewayState?.lastError && (
+          <div className="site-btn-radius border-2 border-rose-600 bg-rose-50 dark:bg-rose-950/50 px-3.5 py-2.5 text-xs font-bold text-rose-900 dark:text-rose-200">
+            {gatewayState.lastError}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-3">
+            <label className="block text-[11px] font-bold uppercase tracking-wider mb-1">
+              Presence Status
+            </label>
+            <select
+              value={presenceStatus}
+              onChange={(e) => setPresenceStatus(e.target.value as DiscordBotPresenceStatus)}
+              className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            >
+              <option value="online">🟢 Online</option>
+              <option value="idle">🌙 Idle</option>
+              <option value="dnd">⛔ Do Not Disturb</option>
+              <option value="invisible">⚫ Invisible</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-3">
+            <label className="block text-[11px] font-bold uppercase tracking-wider mb-1">
+              Activity Type
+            </label>
+            <select
+              value={activityType}
+              onChange={(e) => setActivityType(e.target.value as DiscordBotActivityType)}
+              className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            >
+              <option value="playing">Playing</option>
+              <option value="watching">Watching</option>
+              <option value="listening">Listening to</option>
+              <option value="competing">Competing in</option>
+              <option value="streaming">Streaming</option>
+              <option value="custom">Custom Status</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-6">
+            <label className="block text-[11px] font-bold uppercase tracking-wider mb-1">
+              Status Text
+            </label>
+            <input
+              type="text"
+              maxLength={128}
+              value={activityText}
+              onChange={(e) => setActivityText(e.target.value)}
+              placeholder="Tamil Ulagam SMP"
+              className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            />
+          </div>
+        </div>
+
+        {activityType === 'streaming' && (
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider mb-1">
+              Stream URL (https:// twitch.tv or youtube.com)
+            </label>
+            <input
+              type="url"
+              value={streamUrl}
+              onChange={(e) => setStreamUrl(e.target.value)}
+              placeholder="https://www.youtube.com/@TamilUlagamSMP"
+              className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            />
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Presets:
+            </span>
+            {statusPresets.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setActivityType(preset.type);
+                  setActivityText(preset.text);
+                }}
+                className="px-2.5 py-1 site-btn-radius border border-zinc-900/20 dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-[11px] font-bold hover:border-emerald-600 transition-colors"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoConnect}
+                onChange={(e) => setAutoConnect(e.target.checked)}
+                className="w-4 h-4 accent-emerald-700"
+              />
+              Auto-connect on server startup
+            </label>
+            <button
+              type="button"
+              disabled={updatingPresence}
+              onClick={() => void handleUpdatePresence()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)] hover:-translate-y-0.5 disabled:opacity-50 transition-transform"
+            >
+              {updatingPresence ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Activity className="w-3.5 h-3.5" />
+              )}
+              Update Bot Status
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <BotSecretEnvPanel onEnvUpdated={handleEnvUpdated} />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Configuration Form */}
@@ -810,26 +1186,37 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
 
             {/* Discord Dark Surface Mockup */}
             <div className="rounded-xl bg-[#313338] text-[#DBDEE1] p-4 space-y-2.5 font-sans text-xs">
-              <div className="flex items-center gap-2">
-                {previewAvatarUrl ? (
-                  <img
-                    src={previewAvatarUrl}
-                    alt={botUsername || 'Bot Avatar'}
-                    className="w-7 h-7 rounded-full object-cover shrink-0 bg-[#5865F2]"
+              <div className="flex items-center gap-2.5">
+                <div className="relative shrink-0">
+                  {previewAvatarUrl ? (
+                    <img
+                      src={previewAvatarUrl}
+                      alt={botUsername || 'Bot Avatar'}
+                      className="w-8 h-8 rounded-full object-cover bg-[#5865F2]"
+                    />
+                  ) : (
+                    <div className="w-8 h-8 rounded-full bg-red-600 flex items-center justify-center text-white font-bold text-[11px]">
+                      {botUsername.slice(0, 2).toUpperCase() || 'MB'}
+                    </div>
+                  )}
+                  <span
+                    className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#313338] ${statusDotClass}`}
+                    title={`Status: ${effectiveStatus}`}
                   />
-                ) : (
-                  <div className="w-7 h-7 rounded-full bg-red-600 flex items-center justify-center text-white font-bold text-[11px] shrink-0">
-                    {botUsername.slice(0, 2).toUpperCase() || 'MB'}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-white text-sm truncate">
+                      {botUsername || 'Tamil Ulagam Bot'}
+                    </span>
+                    <span className="bg-[#5865F2] text-white text-[9px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0">
+                      APP
+                    </span>
+                    <span className="text-[10px] text-[#949BA4] shrink-0">Today at 12:00 PM</span>
                   </div>
-                )}
-                <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-white text-sm">
-                    {botUsername || 'Tamil Ulagam Bot'}
-                  </span>
-                  <span className="bg-[#5865F2] text-white text-[9px] font-bold px-1.5 py-0.5 rounded uppercase">
-                    APP
-                  </span>
-                  <span className="text-[10px] text-[#949BA4]">Today at 12:00 PM</span>
+                  {previewActivityLine && (
+                    <p className="text-[10px] text-[#B5BAC1] truncate">{previewActivityLine}</p>
+                  )}
                 </div>
               </div>
 

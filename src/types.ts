@@ -1762,6 +1762,65 @@ export const DEFAULT_DISCORD_CONFIG: Omit<DiscordNotificationConfig, 'updatedAt'
   updatedBy: 'system',
 };
 
+export type DiscordBotPresenceStatus = 'online' | 'idle' | 'dnd' | 'invisible';
+
+export type DiscordBotActivityType =
+  | 'playing'
+  | 'streaming'
+  | 'listening'
+  | 'watching'
+  | 'competing'
+  | 'custom';
+
+export interface DiscordBotPresenceConfig {
+  autoConnect: boolean;
+  status: DiscordBotPresenceStatus;
+  activityType: DiscordBotActivityType;
+  activityText: string;
+  streamUrl: string;
+}
+
+export interface DiscordGatewayBotUser {
+  id: string;
+  username: string;
+  displayName: string;
+  tag: string;
+  avatarUrl: string;
+}
+
+export type DiscordBotConnectionState = 'offline' | 'connecting' | 'online' | 'error';
+
+export interface DiscordBotGatewayState {
+  connectionState: DiscordBotConnectionState;
+  connected: boolean;
+  pingMs: number | null;
+  guildCount: number;
+  connectedSince: string | null;
+  lastError: string | null;
+  botUser: DiscordGatewayBotUser | null;
+  presence: DiscordBotPresenceConfig;
+}
+
+export type RuntimeEnvKey =
+  | 'DISCORD_BOT_TOKEN'
+  | 'DISCORD_CLIENT_ID'
+  | 'DISCORD_CLIENT_SECRET'
+  | 'DISCORD_GUILD_ID'
+  | 'DISCORD_WEBHOOK_URL'
+  | 'MINECRAFT_PLUGIN_SECRET'
+  | 'APP_URL';
+
+export interface RuntimeEnvVarStatus {
+  key: RuntimeEnvKey;
+  label: string;
+  description: string;
+  isSecret: boolean;
+  placeholder: string;
+  configured: boolean;
+  source: 'host_env' | 'admin_runtime' | 'unset';
+  preview: string;
+}
+
 export const DEFAULT_ADMIN_INVITE_CONFIG: Omit<AdminInviteConfig, 'updatedAt'> = {
   id: 'invite_config',
   invitesEnabled: true,

@@ -43,6 +43,10 @@ import {
   type AdminInviteRecord,
   type AdminInviteStatus,
   type AdminPermissions,
+  type DiscordBotGatewayState,
+  type DiscordBotPresenceConfig,
+  type RuntimeEnvKey,
+  type RuntimeEnvVarStatus,
   type AdminRecord,
   type CustomAdminAccount,
   type ApplicationDirectMessage,
@@ -1404,6 +1408,7 @@ export interface DiscordRelayStatusInfo {
   relayWarm: boolean;
   dmRelayWarm: boolean;
   firestoreEnabled: boolean;
+  botGateway?: DiscordBotGatewayState;
 }
 
 async function safeParseApiJson<T extends Record<string, unknown>>(
@@ -1475,6 +1480,198 @@ export async function warmDiscordServerRelay(): Promise<DiscordRelayStatusInfo |
   } catch {
     return null;
   }
+}
+
+export async function fetchDiscordBotGatewayStatus(): Promise<DiscordBotGatewayState | null> {
+  const caller = auth.currentUser;
+  if (!caller) return null;
+  try {
+    const token = await caller.getIdToken();
+    const resp = await fetch('/api/discord/bot-status', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!resp.ok) return null;
+    const data = await safeParseApiJson<{ ok?: boolean; botGateway?: DiscordBotGatewayState }>(
+      resp,
+      'Discord bot status check failed'
+    );
+    return data.botGateway ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function bringDiscordBotOnline(options?: {
+  botToken?: string;
+  forceReconnect?: boolean;
+}): Promise<DiscordBotGatewayState> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const cleanBotToken = normalizeDiscordBotToken(options?.botToken || '');
+  const resp = await fetch('/api/discord/bot-online', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      ...(cleanBotToken ? { botToken: cleanBotToken } : {}),
+      ...(options?.forceReconnect ? { forceReconnect: true } : {}),
+    }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    botGateway?: DiscordBotGatewayState;
+  }>(resp, 'Failed to bring Discord bot online');
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Could not bring Discord bot online.');
+  }
+  if (!data.botGateway) {
+    throw new Error('Server did not return Discord bot gateway status.');
+  }
+  return data.botGateway;
+}
+
+export async function takeDiscordBotOffline(
+  disableAutoConnect = true
+): Promise<DiscordBotGatewayState> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/discord/bot-offline', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ disableAutoConnect }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    botGateway?: DiscordBotGatewayState;
+  }>(resp, 'Failed to take Discord bot offline');
+  if (!resp.ok || !data.ok || !data.botGateway) {
+    throw new Error(data.error || 'Could not disconnect Discord bot.');
+  }
+  return data.botGateway;
+}
+
+export async function updateDiscordBotPresence(
+  payload: Partial<DiscordBotPresenceConfig> & { botToken?: string }
+): Promise<{ botGateway: DiscordBotGatewayState; liveUpdated: boolean }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const cleanBotToken = normalizeDiscordBotToken(payload.botToken || '');
+  const resp = await fetch('/api/discord/bot-status', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      autoConnect: payload.autoConnect,
+      status: payload.status,
+      activityType: payload.activityType,
+      activityText: payload.activityText,
+      streamUrl: payload.streamUrl,
+      ...(cleanBotToken ? { botToken: cleanBotToken } : {}),
+    }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    liveUpdated?: boolean;
+    error?: string;
+    botGateway?: DiscordBotGatewayState;
+  }>(resp, 'Failed to update Discord bot status');
+  if (!resp.ok || !data.ok || !data.botGateway) {
+    throw new Error(data.error || 'Could not update Discord bot status.');
+  }
+  return { botGateway: data.botGateway, liveUpdated: Boolean(data.liveUpdated) };
+}
+
+export async function fetchAdminEnvConfig(): Promise<{
+  vars: RuntimeEnvVarStatus[];
+  botGateway?: DiscordBotGatewayState;
+}> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/admin/env-config', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    vars?: RuntimeEnvVarStatus[];
+    botGateway?: DiscordBotGatewayState;
+  }>(resp, 'Failed to load bot secret environment status');
+  if (!resp.ok || !data.ok || !Array.isArray(data.vars)) {
+    throw new Error(data.error || 'Unable to load bot secret environment config.');
+  }
+  return { vars: data.vars, botGateway: data.botGateway };
+}
+
+export async function updateAdminEnvConfig(
+  updates: Partial<Record<RuntimeEnvKey, string>>,
+  autoConnectBot = true
+): Promise<{
+  updatedKeys: RuntimeEnvKey[];
+  vars: RuntimeEnvVarStatus[];
+  botGateway?: DiscordBotGatewayState;
+}> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/admin/env-config', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ updates, autoConnectBot }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    updatedKeys?: RuntimeEnvKey[];
+    vars?: RuntimeEnvVarStatus[];
+    botGateway?: DiscordBotGatewayState;
+  }>(resp, 'Failed to apply bot secret environment config');
+  if (!resp.ok || !data.ok || !Array.isArray(data.vars)) {
+    throw new Error(data.error || 'Could not apply environment settings.');
+  }
+  return {
+    updatedKeys: data.updatedKeys || [],
+    vars: data.vars,
+    botGateway: data.botGateway,
+  };
+}
+
+export async function resetAdminEnvConfigKey(key: RuntimeEnvKey): Promise<{
+  vars: RuntimeEnvVarStatus[];
+  botGateway?: DiscordBotGatewayState;
+}> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch(`/api/admin/env-config/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    vars?: RuntimeEnvVarStatus[];
+    botGateway?: DiscordBotGatewayState;
+  }>(resp, 'Failed to clear runtime environment override');
+  if (!resp.ok || !data.ok || !Array.isArray(data.vars)) {
+    throw new Error(data.error || 'Could not reset environment variable.');
+  }
+  return { vars: data.vars, botGateway: data.botGateway };
 }
 
 export async function saveDiscordConfig(params: {

@@ -5,6 +5,17 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes';
+import {
+  discordBotPresence,
+  isValidDiscordStreamUrl,
+} from '../src/server/discordBotPresence';
+import {
+  applyRuntimeEnvUpdates,
+  clearRuntimeEnvKey,
+  isAllowedEnvKey,
+  listEnvVarStatuses,
+  type AllowedEnvKey,
+} from '../src/server/runtimeEnvConfig';
 
 type ApplicationStatus =
   | 'Submitted'
@@ -253,6 +264,67 @@ const discordBotInfoApiSchema = z.object({
       (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
       'Discord Bot Token cannot contain spaces or line breaks.'
     ),
+});
+
+const discordBotOnlineSchema = z.object({
+  botToken: z
+    .string()
+    .trim()
+    .max(DISCORD_BOT_TOKEN_MAX_LEN, 'Discord Bot Token must be 200 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
+      'Discord Bot Token cannot contain spaces or line breaks.'
+    ),
+  forceReconnect: z.boolean().optional(),
+});
+
+const discordBotPresenceUpdateSchema = z.object({
+  autoConnect: z.boolean().optional(),
+  status: z.enum(['online', 'idle', 'dnd', 'invisible']).optional(),
+  activityType: z
+    .enum(['playing', 'streaming', 'listening', 'watching', 'competing', 'custom'])
+    .optional(),
+  activityText: z
+    .string()
+    .trim()
+    .max(128, 'Status text must be 128 characters or fewer.')
+    .optional(),
+  streamUrl: z
+    .string()
+    .trim()
+    .max(240, 'Stream URL must be 240 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || isValidDiscordStreamUrl(v),
+      'Stream URL must be an https:// twitch.tv, youtube.com, or youtu.be link.'
+    ),
+  botToken: z
+    .string()
+    .trim()
+    .max(DISCORD_BOT_TOKEN_MAX_LEN, 'Discord Bot Token must be 200 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
+      'Discord Bot Token cannot contain spaces or line breaks.'
+    ),
+});
+
+const discordBotOfflineSchema = z.object({
+  disableAutoConnect: z.boolean().optional(),
+});
+
+const adminEnvUpdateSchema = z.object({
+  updates: z.object({
+    DISCORD_BOT_TOKEN: z.string().max(240).optional(),
+    DISCORD_CLIENT_ID: z.string().max(60).optional(),
+    DISCORD_CLIENT_SECRET: z.string().max(240).optional(),
+    DISCORD_GUILD_ID: z.string().max(60).optional(),
+    DISCORD_WEBHOOK_URL: z.string().max(320).optional(),
+    MINECRAFT_PLUGIN_SECRET: z.string().max(240).optional(),
+    APP_URL: z.string().max(260).optional(),
+  }),
+  autoConnectBot: z.boolean().optional(),
 });
 
 const discordMediaSyncApiSchema = z.object({
@@ -723,6 +795,11 @@ export function createApiApp(): express.Express {
     embedImageUrl: '',
     embedThumbnailUrl: '',
   };
+
+  const startupEnvBotToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+  if (startupEnvBotToken) {
+    discordBotPresence.maybeAutoConnect(startupEnvBotToken);
+  }
 
   async function verifyBearerToken(
     req: express.Request
@@ -1557,6 +1634,15 @@ export function createApiApp(): express.Express {
     const dmBotConfigured = Boolean(
       firestoreBotTokenConfigured || cachedDiscordRelay?.botToken?.trim() || dmBotEnvConfigured
     );
+    const activeGatewayToken = normalizeDiscordBotToken(
+      adminConfig?.botToken ||
+        cachedDiscordRelay?.botToken ||
+        process.env.DISCORD_BOT_TOKEN ||
+        ''
+    );
+    if (activeGatewayToken) {
+      discordBotPresence.maybeAutoConnect(activeGatewayToken);
+    }
     res.json({
       ok: true,
       envConfigured,
@@ -1571,6 +1657,7 @@ export function createApiApp(): express.Express {
           dmBotConfigured
       ),
       firestoreEnabled: Boolean(adminConfig?.enabled ?? cachedDiscordRelay?.enabled),
+      botGateway: discordBotPresence.getState(),
     });
   });
 
@@ -1717,6 +1804,8 @@ export function createApiApp(): express.Express {
         // Non-fatal if guilds endpoint fails
       }
 
+      discordBotPresence.maybeAutoConnect(targetToken);
+
       res.json({
         ok: true,
         botProfile: {
@@ -1730,6 +1819,7 @@ export function createApiApp(): express.Express {
           guilds,
           tokenSource,
         },
+        botGateway: discordBotPresence.getState(),
       });
     } catch (err) {
       res.status(502).json({
@@ -1740,6 +1830,223 @@ export function createApiApp(): express.Express {
             : 'Network error connecting to Discord API to sync bot info.',
       });
     }
+  });
+
+  async function resolveBotTokenForGateway(
+    adminIdToken?: string,
+    overrideToken?: string,
+    canReadFirestore = false
+  ): Promise<string> {
+    const input = normalizeDiscordBotToken(overrideToken || '');
+    if (input) return input;
+    const cached = normalizeDiscordBotToken(cachedDiscordRelay?.botToken || '');
+    if (cached) return cached;
+    if (canReadFirestore && adminIdToken) {
+      const stored = await readDiscordConfigAsAdmin(adminIdToken);
+      const storedToken = normalizeDiscordBotToken(stored?.botToken || '');
+      if (storedToken) return storedToken;
+    }
+    return normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+  }
+
+  app.get('/api/discord/bot-status', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord', 'manageTeam']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+    const current = discordBotPresence.getState();
+    if (current.connectionState === 'offline' && current.presence.autoConnect) {
+      const token = await resolveBotTokenForGateway(
+        admin.idToken,
+        undefined,
+        Boolean(admin.permissions.manageDiscord)
+      );
+      if (token) {
+        discordBotPresence.maybeAutoConnect(token);
+      }
+    }
+    res.json({ ok: true, botGateway: discordBotPresence.getState() });
+  });
+
+  app.post('/api/discord/bot-online', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+    const parsed = discordBotOnlineSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
+      return;
+    }
+    const token = await resolveBotTokenForGateway(admin.idToken, parsed.data.botToken, true);
+    if (!token) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter or save a Discord Bot Token first, or configure DISCORD_BOT_TOKEN.',
+        botGateway: discordBotPresence.getState(),
+      });
+      return;
+    }
+    const botGateway = await discordBotPresence.connect(token, {
+      forceReconnect: Boolean(parsed.data.forceReconnect),
+      enableAutoConnect: true,
+      waitForReady: true,
+    });
+    if (botGateway.connectionState === 'error' && botGateway.lastError) {
+      res.status(400).json({ ok: false, error: botGateway.lastError, botGateway });
+      return;
+    }
+    res.json({ ok: true, botGateway });
+  });
+
+  app.post('/api/discord/bot-offline', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const parsed = discordBotOfflineSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
+      return;
+    }
+    const botGateway = discordBotPresence.disconnect({
+      disableAutoConnect: parsed.data.disableAutoConnect ?? true,
+    });
+    res.json({ ok: true, botGateway });
+  });
+
+  app.post('/api/discord/bot-status', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+    const parsed = discordBotPresenceUpdateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
+      return;
+    }
+    const tokenIfOffline = await resolveBotTokenForGateway(
+      admin.idToken,
+      parsed.data.botToken,
+      true
+    );
+    const { state: botGateway, liveUpdated } = await discordBotPresence.updatePresence(
+      {
+        autoConnect: parsed.data.autoConnect,
+        status: parsed.data.status,
+        activityType: parsed.data.activityType,
+        activityText: parsed.data.activityText,
+        streamUrl: parsed.data.streamUrl,
+      },
+      tokenIfOffline
+    );
+    res.json({ ok: true, liveUpdated, botGateway });
+  });
+
+  app.get('/api/admin/env-config', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      vars: listEnvVarStatuses(),
+      botGateway: discordBotPresence.getState(),
+    });
+  });
+
+  app.post('/api/admin/env-config', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const parsed = adminEnvUpdateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
+      return;
+    }
+
+    const result = applyRuntimeEnvUpdates(
+      parsed.data.updates as Partial<Record<AllowedEnvKey, string>>
+    );
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+
+    if (result.updatedKeys.length === 0) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter at least one non-empty secret or environment value to apply.',
+      });
+      return;
+    }
+
+    if (cachedDiscordRelay) {
+      if (result.updatedKeys.includes('DISCORD_BOT_TOKEN')) {
+        cachedDiscordRelay = {
+          ...cachedDiscordRelay,
+          botToken: normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || ''),
+        };
+      }
+      if (result.updatedKeys.includes('DISCORD_WEBHOOK_URL')) {
+        cachedDiscordRelay = {
+          ...cachedDiscordRelay,
+          webhookUrl: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
+        };
+      }
+    }
+
+    let botGateway = discordBotPresence.getState();
+    const shouldReconnectBot =
+      result.updatedKeys.includes('DISCORD_BOT_TOKEN') &&
+      parsed.data.autoConnectBot !== false;
+    if (shouldReconnectBot) {
+      const nextBotToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+      if (nextBotToken) {
+        botGateway = await discordBotPresence.connect(nextBotToken, {
+          forceReconnect: true,
+          enableAutoConnect: true,
+          waitForReady: true,
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      updatedKeys: result.updatedKeys,
+      vars: result.statuses,
+      botGateway,
+    });
+  });
+
+  app.delete('/api/admin/env-config/:key', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const rawKey = String(req.params.key || '').trim();
+    if (!isAllowedEnvKey(rawKey)) {
+      res.status(400).json({ ok: false, error: 'Unsupported environment variable key.' });
+      return;
+    }
+    const vars = clearRuntimeEnvKey(rawKey);
+    res.json({
+      ok: true,
+      clearedKey: rawKey,
+      vars,
+      botGateway: discordBotPresence.getState(),
+    });
   });
 
   app.post('/api/discord/test', async (req, res) => {
