@@ -1,0 +1,19 @@
+{
+  "settings": {
+    "pluginSecret": "854f322ddced18d7b29bcfaeb59177f29751975f058a965f",
+    "codeTtlMinutes": 10,
+    "verifiedWebhookEnabled": true,
+    "serverCommandHint": "/verify",
+    "discordGuildId": "",
+    "discordAutoNickname": true,
+    "discordNicknamePrefix": "TU | ",
+    "discordVerifiedRoleId": "",
+    "showTitleOnJoin": true,
+    "titleGradientStart": "#22C55E",
+    "titleGradientEnd": "#FACC15",
+    "titleHeadline": "VERIFY ACCOUNT",
+    "titleSubtitleTemplate": "Code: {CODE} • {URL}"
+  },
+  "pendingCodes": [],
+  "profiles": []
+}
