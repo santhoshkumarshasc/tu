@@ -106,6 +106,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [codeInput, setCodeInput] = useState('');
+  const [verifyToken, setVerifyToken] = useState('');
   const [bioInput, setBioInput] = useState('');
   const [favoriteModeInput, setFavoriteModeInput] = useState('Survival SMP');
   const [clanInput, setClanInput] = useState('');
@@ -170,12 +171,35 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
     void fetchProfiles('');
   }, [fetchAuthStatus, fetchProfiles]);
 
-  // Check URL query ?player=<ign> or ?code=<CODE>
+  // Check URL query ?player=<ign> or ?code=<CODE>&t=<TOKEN> (and preserve across OAuth redirects)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const codeParam = params.get('code');
+    const tokenParam = params.get('t');
     if (codeParam) {
-      setCodeInput(codeParam.toUpperCase());
+      const cleanCode = codeParam.trim().toUpperCase();
+      setCodeInput(cleanCode);
+      const cleanToken = (tokenParam || '').trim();
+      setVerifyToken(cleanToken);
+      try {
+        sessionStorage.setItem(
+          'tu_verify_link_draft',
+          JSON.stringify({ code: cleanCode, verifyToken: cleanToken })
+        );
+      } catch {
+        // ignore storage restrictions
+      }
+    } else {
+      try {
+        const raw = sessionStorage.getItem('tu_verify_link_draft');
+        if (raw) {
+          const draft = JSON.parse(raw) as { code?: string; verifyToken?: string };
+          if (draft.code) setCodeInput(String(draft.code).toUpperCase());
+          if (draft.verifyToken) setVerifyToken(String(draft.verifyToken));
+        }
+      } catch {
+        // ignore malformed draft
+      }
     }
     const playerParam = params.get('player');
     if (playerParam) {
@@ -305,13 +329,30 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
     setVerifyFeedback(null);
     setSubmittingCode(true);
 
+    let submittedCode = codeInput.trim().toUpperCase();
+    let submittedToken = verifyToken.trim();
+    if (submittedCode.includes('?')) {
+      try {
+        const parsedUrl = new URL(
+          submittedCode.startsWith('http') ? submittedCode : `https://example.invalid/${submittedCode}`
+        );
+        const extractedCode = parsedUrl.searchParams.get('code');
+        const extractedToken = parsedUrl.searchParams.get('t');
+        if (extractedCode) submittedCode = extractedCode.trim().toUpperCase();
+        if (extractedToken) submittedToken = extractedToken.trim();
+      } catch {
+        // fall through with raw code
+      }
+    }
+
     try {
       const resp = await fetch('/api/verify/complete', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          code: codeInput.trim().toUpperCase(),
+          code: submittedCode,
+          ...(submittedToken ? { verifyToken: submittedToken } : {}),
           bio: bioInput.trim(),
           favoriteMode: favoriteModeInput.trim(),
           clan: clanInput.trim(),
@@ -338,6 +379,12 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
       }
 
       setCodeInput('');
+      setVerifyToken('');
+      try {
+        sessionStorage.removeItem('tu_verify_link_draft');
+      } catch {
+        // ignore storage errors
+      }
       setSelectedProfile(data.profile);
       const nickDetail =
         data.discordNicknameSync?.status === 'synced'

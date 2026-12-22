@@ -508,6 +508,7 @@ export function issueMinecraftVerificationCode(input: {
   minecraftName: string;
   minecraftUuid?: string;
   edition?: 'java' | 'bedrock';
+  reuseExisting?: boolean;
 }): PendingVerificationCode {
   const store = getStore();
   pruneExpiredCodes(store);
@@ -516,16 +517,34 @@ export function issueMinecraftVerificationCode(input: {
   const cleanUuid = (input.minecraftUuid || '').trim().slice(0, 64);
   const inferredEdition: 'java' | 'bedrock' =
     input.edition === 'bedrock' || cleanName.startsWith('.') ? 'bedrock' : 'java';
+  const normalizedName = cleanName.toLowerCase();
+  const nowMs = Date.now();
+
+  if (input.reuseExisting) {
+    const existingActive = store.pendingCodes.find(
+      (entry) =>
+        (entry.minecraftName.toLowerCase() === normalizedName ||
+          (cleanUuid && entry.minecraftUuid && entry.minecraftUuid === cleanUuid)) &&
+        Date.parse(entry.expiresAt) - nowMs > 60_000
+    );
+    if (existingActive) {
+      return existingActive;
+    }
+  }
 
   const existingCodes = new Set(store.pendingCodes.map((c) => c.code));
   const code = generateUniqueCode(existingCodes);
-  const nowMs = Date.now();
   const ttlMs = store.settings.codeTtlMinutes * 60_000;
 
-  const normalizedName = cleanName.toLowerCase();
-  store.pendingCodes = store.pendingCodes.filter(
-    (entry) => entry.minecraftName.toLowerCase() !== normalizedName
-  );
+  // Keep up to 2 previous unexpired codes for this player so rapid /verify or rejoin won't break a link in use
+  let keptForPlayer = 0;
+  store.pendingCodes = store.pendingCodes.filter((entry) => {
+    if (entry.minecraftName.toLowerCase() === normalizedName) {
+      keptForPlayer += 1;
+      return keptForPlayer <= 2;
+    }
+    return true;
+  });
 
   const record: PendingVerificationCode = {
     code,
@@ -555,6 +574,60 @@ export interface DiscordOAuthUser {
   username: string;
   globalName: string;
   avatarUrl: string;
+}
+
+export function upsertVerifiedProfileFromPending(params: {
+  minecraftName: string;
+  minecraftUuid: string;
+  edition: 'java' | 'bedrock';
+  discordUser: DiscordOAuthUser;
+  bio?: string;
+  favoriteMode?: string;
+  clan?: string;
+  playstyleTag?: string;
+}): PlayerProfile {
+  const store = getStore();
+  const existingByDiscord = store.profiles.find((p) => p.discordId === params.discordUser.id);
+  const existingByIgn = store.profiles.find(
+    (p) => p.minecraftName.toLowerCase() === params.minecraftName.toLowerCase()
+  );
+
+  // Remove stale profile links for this Discord user or Minecraft IGN so the link remains 1-to-1
+  store.profiles = store.profiles.filter(
+    (p) =>
+      p.discordId !== params.discordUser.id &&
+      p.minecraftName.toLowerCase() !== params.minecraftName.toLowerCase()
+  );
+
+  const nowIso = new Date().toISOString();
+  const baseExisting = existingByDiscord || existingByIgn;
+  const profile: PlayerProfile = {
+    id: `plr_${params.discordUser.id}`,
+    minecraftName: params.minecraftName,
+    minecraftUuid: params.minecraftUuid,
+    edition: params.edition,
+    discordId: params.discordUser.id,
+    discordUsername: params.discordUser.username,
+    discordGlobalName: params.discordUser.globalName || params.discordUser.username,
+    discordAvatarUrl: params.discordUser.avatarUrl,
+    discordSyncedNickname: baseExisting?.discordSyncedNickname,
+    discordNicknameSyncStatus: baseExisting?.discordNicknameSyncStatus,
+    discordNicknameSyncNote: baseExisting?.discordNicknameSyncNote,
+    verifiedAt: baseExisting?.verifiedAt || nowIso,
+    updatedAt: nowIso,
+    bio: (params.bio ?? baseExisting?.bio ?? '').trim().slice(0, 220),
+    favoriteMode: (params.favoriteMode ?? baseExisting?.favoriteMode ?? 'Survival SMP').trim().slice(0, 60),
+    clan: (params.clan ?? baseExisting?.clan ?? '').trim().slice(0, 48),
+    playstyleTag: (params.playstyleTag ?? baseExisting?.playstyleTag ?? 'Verified Member').trim().slice(0, 40),
+  };
+
+  store.profiles.unshift(profile);
+  if (store.profiles.length > MAX_PROFILES) {
+    store.profiles = store.profiles.slice(0, MAX_PROFILES);
+  }
+  persistStore(store);
+
+  return profile;
 }
 
 export function redeemVerificationCodeForDiscordUser(params: {
@@ -592,48 +665,22 @@ export function redeemVerificationCodeForDiscordUser(params: {
     };
   }
 
-  // Single-use: consume the pending code atomically
-  store.pendingCodes.splice(idx, 1);
-
-  const existingByDiscord = store.profiles.find((p) => p.discordId === params.discordUser.id);
-  const existingByIgn = store.profiles.find(
-    (p) => p.minecraftName.toLowerCase() === pending.minecraftName.toLowerCase()
+  // Single-use: consume the pending code and clear any older pending codes for the same IGN
+  const pendingIgn = pending.minecraftName.toLowerCase();
+  store.pendingCodes = store.pendingCodes.filter(
+    (entry, entryIdx) => entryIdx !== idx && entry.minecraftName.toLowerCase() !== pendingIgn
   );
 
-  // Remove stale profile links for this Discord user or Minecraft IGN so the link remains 1-to-1
-  store.profiles = store.profiles.filter(
-    (p) =>
-      p.discordId !== params.discordUser.id &&
-      p.minecraftName.toLowerCase() !== pending.minecraftName.toLowerCase()
-  );
-
-  const nowIso = new Date().toISOString();
-  const baseExisting = existingByDiscord || existingByIgn;
-  const profile: PlayerProfile = {
-    id: `plr_${params.discordUser.id}`,
+  const profile = upsertVerifiedProfileFromPending({
     minecraftName: pending.minecraftName,
     minecraftUuid: pending.minecraftUuid,
     edition: pending.edition,
-    discordId: params.discordUser.id,
-    discordUsername: params.discordUser.username,
-    discordGlobalName: params.discordUser.globalName || params.discordUser.username,
-    discordAvatarUrl: params.discordUser.avatarUrl,
-    discordSyncedNickname: baseExisting?.discordSyncedNickname,
-    discordNicknameSyncStatus: baseExisting?.discordNicknameSyncStatus,
-    discordNicknameSyncNote: baseExisting?.discordNicknameSyncNote,
-    verifiedAt: baseExisting?.verifiedAt || nowIso,
-    updatedAt: nowIso,
-    bio: (params.bio ?? baseExisting?.bio ?? '').trim().slice(0, 220),
-    favoriteMode: (params.favoriteMode ?? baseExisting?.favoriteMode ?? 'Survival SMP').trim().slice(0, 60),
-    clan: (params.clan ?? baseExisting?.clan ?? '').trim().slice(0, 48),
-    playstyleTag: (params.playstyleTag ?? baseExisting?.playstyleTag ?? 'Verified Member').trim().slice(0, 40),
-  };
-
-  store.profiles.unshift(profile);
-  if (store.profiles.length > MAX_PROFILES) {
-    store.profiles = store.profiles.slice(0, MAX_PROFILES);
-  }
-  persistStore(store);
+    discordUser: params.discordUser,
+    bio: params.bio,
+    favoriteMode: params.favoriteMode,
+    clan: params.clan,
+    playstyleTag: params.playstyleTag,
+  });
 
   return { ok: true, profile };
 }

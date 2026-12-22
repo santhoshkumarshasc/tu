@@ -283,7 +283,7 @@ function tuSendVerifyCode(p: player, forceNew: boolean, notifyAlready: boolean):
       play sound "block.note_block.chime" with volume 1 and pitch 1.2 to {_p}
     send "" to {_p}
     send "&a&l[VERIFY] &fYour one-time code is &e&l%{_code}% &7(expires in %{_ttl}% min)." to {_p}
-    send formatted "<tooltip:&aClick to open verification page><url:%{_url}%>&b&nClick here to verify with Discord &7(%{_url}%)<reset>" to {_p}
+    send formatted "<tooltip:&aClick to open verification page><url:%{_url}%>&b&nClick here to verify with Discord &7(Code: %{_code}%)<reset>" to {_p}
     send "&7Run &f/${cleanCmd} check &7after completing Discord login on the site." to {_p}
     send "" to {_p}
 
@@ -878,13 +878,14 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
         if (effEnableSounds()) {
           p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 1f, 1.2f);
         }
+        String shortUrl = obj.has("verifyUrl") ? obj.get("verifyUrl").getAsString() : directUrl;
         Component linkBtn = mm.deserialize("<aqua><underlined>[Click Here to Verify with Discord]</underlined></aqua>")
             .clickEvent(ClickEvent.openUrl(directUrl))
-            .hoverEvent(HoverEvent.showText(mm.deserialize("<green>Open " + mm.escapeTags(directUrl))));
+            .hoverEvent(HoverEvent.showText(mm.deserialize("<green>Click to open " + mm.escapeTags(shortUrl) + " with code " + mm.escapeTags(code))));
         p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Code: <yellow><bold>" + mm.escapeTags(code) + "</bold> <gray>(" + ttlMin + " min) ")
             .append(linkBtn));
         String prompt = effPromptMessage()
-            .replace("{URL}", directUrl)
+            .replace("{URL}", shortUrl)
             .replace("{CODE}", code);
         p.sendMessage(mm.deserialize("<gray>" + mm.escapeTags(prompt)));
       });

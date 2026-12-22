@@ -15,6 +15,7 @@ import {
   updatePlayerProfileByDiscordId,
   updateProfileDiscordSync,
   updateVerificationSettings,
+  upsertVerifiedProfileFromPending,
   type DiscordOAuthUser,
   type VerificationSettings,
 } from './verificationStore.js';
@@ -32,8 +33,10 @@ import {
   sha256Hex,
   signOAuthState,
   signSessionToken,
+  signVerificationCodeToken,
   verifyOAuthState,
   verifySessionToken,
+  verifyVerificationCodeToken,
 } from './oauthSessionCrypto.js';
 import { hasAdminRuntimeOverride, isHostEnvSet } from './runtimeEnvConfig.js';
 
@@ -57,6 +60,7 @@ declare global {
   var __tuDiscordOAuthSessions: Map<string, OAuthSessionEntry> | undefined;
   var __tuRevokedSessionJtis: Map<string, number> | undefined;
   var __tuConsumedOAuthStates: Map<string, number> | undefined;
+  var __tuConsumedVerifyTokens: Map<string, number> | undefined;
 }
 
 function getStateStore(): Map<string, OAuthStateEntry> {
@@ -85,6 +89,13 @@ function getConsumedOAuthStates(): Map<string, number> {
     globalThis.__tuConsumedOAuthStates = new Map();
   }
   return globalThis.__tuConsumedOAuthStates;
+}
+
+function getConsumedVerifyTokens(): Map<string, number> {
+  if (!globalThis.__tuConsumedVerifyTokens) {
+    globalThis.__tuConsumedVerifyTokens = new Map();
+  }
+  return globalThis.__tuConsumedVerifyTokens;
 }
 
 function pruneMapByExpiry<T extends { expiresAt: number }>(map: Map<string, T>, maxSize: number): void {
@@ -414,7 +425,8 @@ const completeVerificationSchema = z.object({
     .string()
     .trim()
     .min(4, 'Enter the verification code shown in-game.')
-    .max(16, 'Verification code is too long.'),
+    .max(32, 'Verification code is too long.'),
+  verifyToken: z.string().trim().max(1024).optional(),
   bio: z.string().trim().max(220).optional(),
   favoriteMode: z.string().trim().max(60).optional(),
   clan: z.string().trim().max(48).optional(),
@@ -1080,7 +1092,7 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const result = redeemVerificationCodeForDiscordUser({
+    let result = redeemVerificationCodeForDiscordUser({
       code: parsed.data.code,
       discordUser: session.user,
       bio: parsed.data.bio,
@@ -1088,6 +1100,39 @@ export function registerVerificationAndOAuthRoutes(
       clan: parsed.data.clan,
       playstyleTag: parsed.data.playstyleTag,
     });
+
+    // Cross-instance / restart-safe fallback using the signed direct-link token from Minecraft
+    if (!result.ok && parsed.data.verifyToken) {
+      const consumed = getConsumedVerifyTokens();
+      pruneExpiryMap(consumed, MAX_STATE_ENTRIES);
+      const tokenCheck = verifyVerificationCodeToken(parsed.data.verifyToken, parsed.data.code, {
+        consumedIds: consumed,
+      });
+      if (tokenCheck.ok) {
+        consumed.set(tokenCheck.tokenId, tokenCheck.expiresAtMs);
+        const profile = upsertVerifiedProfileFromPending({
+          minecraftName: tokenCheck.minecraftName,
+          minecraftUuid: tokenCheck.minecraftUuid,
+          edition: tokenCheck.edition,
+          discordUser: session.user,
+          bio: parsed.data.bio,
+          favoriteMode: parsed.data.favoriteMode,
+          clan: parsed.data.clan,
+          playstyleTag: parsed.data.playstyleTag,
+        });
+        result = { ok: true, profile };
+      } else if (tokenCheck.reason === 'expired') {
+        result = {
+          ok: false,
+          error: 'This verification code has expired. Run /verify inside Minecraft to get a new code.',
+        };
+      } else if (tokenCheck.reason === 'consumed') {
+        result = {
+          ok: false,
+          error: 'This verification link was already used. Run /verify inside Minecraft if you need to re-link.',
+        };
+      }
+    }
 
     if (!result.ok) {
       res.status(400).json({ ok: false, error: result.error });
@@ -1260,12 +1305,20 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const pending = issueMinecraftVerificationCode(parsed.data);
-    const expiresInSeconds = Math.max(
-      1,
-      Math.round((Date.parse(pending.expiresAt) - Date.now()) / 1000)
-    );
-    const directVerifyUrl = `${verifyUrl}?code=${encodeURIComponent(pending.code)}`;
+    const pending = issueMinecraftVerificationCode({
+      ...parsed.data,
+      reuseExisting: !parsed.data.forceNew,
+    });
+    const expiresAtMs = Date.parse(pending.expiresAt);
+    const expiresInSeconds = Math.max(1, Math.round((expiresAtMs - Date.now()) / 1000));
+    const { token: verifyToken } = signVerificationCodeToken({
+      code: pending.code,
+      minecraftName: pending.minecraftName,
+      minecraftUuid: pending.minecraftUuid,
+      edition: pending.edition,
+      expiresAtMs,
+    });
+    const directVerifyUrl = `${verifyUrl}?code=${encodeURIComponent(pending.code)}&t=${encodeURIComponent(verifyToken)}`;
 
     const titleGradient = buildMinecraftTitleGradient({
       code: pending.code,
@@ -1280,6 +1333,7 @@ export function registerVerificationAndOAuthRoutes(
       ok: true,
       alreadyVerified: false,
       code: pending.code,
+      verifyToken,
       minecraftName: pending.minecraftName,
       edition: pending.edition,
       codeTtlMinutes: settings.codeTtlMinutes,
@@ -1710,6 +1764,14 @@ export function registerVerificationAndOAuthRoutes(
     });
     const appUrl = getConfiguredAppUrl(req);
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
+    const { token: verifyToken } = signVerificationCodeToken({
+      code: pending.code,
+      minecraftName: pending.minecraftName,
+      minecraftUuid: pending.minecraftUuid,
+      edition: pending.edition,
+      expiresAtMs: Date.parse(pending.expiresAt),
+    });
+    const directVerifyUrl = `${verifyUrl}?code=${encodeURIComponent(pending.code)}&t=${encodeURIComponent(verifyToken)}`;
     const titleGradient = buildMinecraftTitleGradient({
       code: pending.code,
       verifyUrl,
@@ -1722,6 +1784,8 @@ export function registerVerificationAndOAuthRoutes(
     res.json({
       ok: true,
       pendingCode: pending,
+      verifyToken,
+      directVerifyUrl,
       titleGradient,
     });
   });

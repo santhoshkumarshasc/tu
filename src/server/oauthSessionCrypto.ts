@@ -13,11 +13,21 @@ interface SignedOAuthStatePayload {
   h: string;
 }
 
+interface SignedVerifyCodePayload {
+  c: string;
+  n: string;
+  u: string;
+  ed: 'java' | 'bedrock';
+  e: number;
+  j: string;
+}
+
 const MAX_TOKEN_LENGTH = 2048;
 
 declare global {
   var __tuOAuthSessionFallbackKey: Buffer | undefined;
   var __tuOAuthStateFallbackKey: Buffer | undefined;
+  var __tuVerifyCodeFallbackKey: Buffer | undefined;
 }
 
 function sha256Buffer(value: string): Buffer {
@@ -71,6 +81,26 @@ export function resolveSessionSigningKey(env: NodeJS.ProcessEnv = process.env): 
 
 export function resolveStateSigningKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   return resolveSigningKey('state', env);
+}
+
+export function resolveVerifyCodeSigningKey(env: NodeJS.ProcessEnv = process.env): Buffer {
+  const domain = 'tu-mc-verify-code-v1:';
+  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || '').trim();
+  if (pluginSecret) {
+    return sha256Buffer(`${domain}p:${pluginSecret}`);
+  }
+  const sessionSecret = (env.SESSION_SECRET || '').trim();
+  if (sessionSecret) {
+    return sha256Buffer(`${domain}s:${sessionSecret}`);
+  }
+  const discordSecret = (env.DISCORD_CLIENT_SECRET || '').trim();
+  if (discordSecret) {
+    return sha256Buffer(`${domain}d:${discordSecret}`);
+  }
+  if (!globalThis.__tuVerifyCodeFallbackKey) {
+    globalThis.__tuVerifyCodeFallbackKey = crypto.randomBytes(32);
+  }
+  return globalThis.__tuVerifyCodeFallbackKey;
 }
 
 function toBase64Url(input: Buffer | string): string {
@@ -266,6 +296,117 @@ export function verifyOAuthState(
   }
 
   return { ok: true, stateId: p.s, expiresAt: p.e };
+}
+
+export function signVerificationCodeToken(
+  input: {
+    code: string;
+    minecraftName: string;
+    minecraftUuid?: string;
+    edition: 'java' | 'bedrock';
+    expiresAtMs: number;
+  },
+  options?: { key?: Buffer }
+): { token: string; tokenId: string } {
+  const key = options?.key ?? resolveVerifyCodeSigningKey();
+  const tokenId = crypto.randomBytes(12).toString('hex');
+  const payload: SignedVerifyCodePayload = {
+    c: input.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''),
+    n: input.minecraftName.trim().slice(0, 32),
+    u: (input.minecraftUuid || '').trim().slice(0, 64),
+    ed: input.edition === 'bedrock' ? 'bedrock' : 'java',
+    e: input.expiresAtMs,
+    j: tokenId,
+  };
+  const body = toBase64Url(JSON.stringify(payload));
+  const sig = signBody(body, key);
+  return { token: `${body}.${sig}`, tokenId };
+}
+
+export function verifyVerificationCodeToken(
+  token: string,
+  expectedCode: string,
+  options?: { key?: Buffer; consumedIds?: Map<string, number>; nowMs?: number }
+):
+  | {
+      ok: true;
+      tokenId: string;
+      code: string;
+      minecraftName: string;
+      minecraftUuid: string;
+      edition: 'java' | 'bedrock';
+      expiresAtMs: number;
+    }
+  | { ok: false; reason: 'invalid' | 'expired' | 'consumed' | 'mismatch' } {
+  if (!token || typeof token !== 'string' || token.length > 1024) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const body = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!/^[A-Za-z0-9_-]+$/.test(body) || !/^[A-Za-z0-9_-]+$/.test(sig)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  const key = options?.key ?? resolveVerifyCodeSigningKey();
+  const expectedSig = signBody(body, key);
+  if (!safeEqualStrings(sig, expectedSig)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  } catch {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, reason: 'invalid' };
+  }
+  const p = parsed as Record<string, unknown>;
+  if (
+    typeof p.c !== 'string' ||
+    !/^[A-Z0-9]{4,16}$/.test(p.c) ||
+    typeof p.n !== 'string' ||
+    p.n.length < 2 ||
+    p.n.length > 32 ||
+    typeof p.u !== 'string' ||
+    p.u.length > 64 ||
+    (p.ed !== 'java' && p.ed !== 'bedrock') ||
+    typeof p.e !== 'number' ||
+    !Number.isFinite(p.e) ||
+    typeof p.j !== 'string' ||
+    !/^[a-f0-9]{16,48}$/.test(p.j)
+  ) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  const normalizedCode = expectedCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!normalizedCode || !safeEqualStrings(p.c, normalizedCode)) {
+    return { ok: false, reason: 'mismatch' };
+  }
+
+  const nowMs = options?.nowMs ?? Date.now();
+  if (p.e <= nowMs) {
+    return { ok: false, reason: 'expired' };
+  }
+
+  if (options?.consumedIds && options.consumedIds.has(p.j)) {
+    return { ok: false, reason: 'consumed' };
+  }
+
+  return {
+    ok: true,
+    tokenId: p.j,
+    code: p.c,
+    minecraftName: p.n,
+    minecraftUuid: p.u,
+    edition: p.ed,
+    expiresAtMs: p.e,
+  };
 }
 
 export function safeJsonForInlineScript(value: unknown): string {

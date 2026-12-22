@@ -4,11 +4,14 @@ import test from 'node:test';
 import {
   resolveSessionSigningKey,
   resolveStateSigningKey,
+  resolveVerifyCodeSigningKey,
   safeJsonForInlineScript,
   signOAuthState,
   signSessionToken,
+  signVerificationCodeToken,
   verifyOAuthState,
   verifySessionToken,
+  verifyVerificationCodeToken,
 } from './oauthSessionCrypto.js';
 
 const sampleUser = {
@@ -89,4 +92,62 @@ test('safeJsonForInlineScript escapes script-breaking characters', () => {
     JSON.parse(encoded).error,
     '</script><script>alert(1)&foo</script>'
   );
+});
+
+test('verification code link token verifies across instances and rejects mismatch/expiry/replay', () => {
+  const env = { MINECRAFT_PLUGIN_SECRET: 'shared-minecraft-plugin-secret-123456' };
+  const keyA = resolveVerifyCodeSigningKey(env);
+  const keyB = resolveVerifyCodeSigningKey(env);
+  const sessionKey = resolveSessionSigningKey(env);
+  assert.ok(keyA.equals(keyB));
+  assert.ok(!keyA.equals(sessionKey), 'verify-code key must be domain separated from session key');
+
+  const nowMs = 1_700_000_000_000;
+  const expiresAtMs = nowMs + 600_000;
+  const { token, tokenId } = signVerificationCodeToken(
+    {
+      code: 'K7M9P2',
+      minecraftName: 'KarthikMC',
+      minecraftUuid: '1234-5678',
+      edition: 'java',
+      expiresAtMs,
+    },
+    { key: keyA }
+  );
+
+  // Valid across instance (keyB) with lowercase/spaced code input
+  const okRes = verifyVerificationCodeToken(token, 'k7m-9p2', { key: keyB, nowMs: nowMs + 1_000 });
+  assert.equal(okRes.ok, true);
+  if (okRes.ok) {
+    assert.equal(okRes.minecraftName, 'KarthikMC');
+    assert.equal(okRes.code, 'K7M9P2');
+    assert.equal(okRes.tokenId, tokenId);
+  }
+
+  // Wrong code rejected
+  assert.deepEqual(verifyVerificationCodeToken(token, 'WRONG9', { key: keyB, nowMs }), {
+    ok: false,
+    reason: 'mismatch',
+  });
+
+  // Expired rejected
+  assert.deepEqual(verifyVerificationCodeToken(token, 'K7M9P2', { key: keyB, nowMs: expiresAtMs + 1 }), {
+    ok: false,
+    reason: 'expired',
+  });
+
+  // Consumed replay rejected
+  const consumed = new Map<string, number>([[tokenId, expiresAtMs]]);
+  assert.deepEqual(
+    verifyVerificationCodeToken(token, 'K7M9P2', { key: keyB, consumedIds: consumed, nowMs }),
+    { ok: false, reason: 'consumed' }
+  );
+
+  // Tampered payload rejected
+  const [body, sig] = token.split('.');
+  const badBody = `${body.slice(0, -1)}${body.endsWith('A') ? 'B' : 'A'}`;
+  assert.deepEqual(verifyVerificationCodeToken(`${badBody}.${sig}`, 'K7M9P2', { key: keyB, nowMs }), {
+    ok: false,
+    reason: 'invalid',
+  });
 });
