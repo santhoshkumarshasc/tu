@@ -2530,12 +2530,23 @@ export function createApiApp(): express.Express {
 
   registerVerificationAndOAuthRoutes(app, {
     verifyAdminWithPermission,
+    getDiscordBotToken: async (adminIdToken?: string) => {
+      const cachedToken = normalizeDiscordBotToken(cachedDiscordRelay?.botToken || '');
+      if (cachedToken) return cachedToken;
+      if (adminIdToken) {
+        const stored = await readDiscordConfigAsAdmin(adminIdToken);
+        const storedToken = normalizeDiscordBotToken(stored?.botToken || '');
+        if (storedToken) return storedToken;
+      }
+      return normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+    },
     onPlayerVerifiedWebhook: async ({
       minecraftName,
       edition,
       discordUsername,
       discordGlobalName,
       discordId,
+      discordSyncedNickname,
       profileUrl,
     }) => {
       const envWebhook = process.env.DISCORD_WEBHOOK_URL?.trim() || '';
@@ -2554,6 +2565,9 @@ export function createApiApp(): express.Express {
         fields: [
           { name: 'Minecraft IGN', value: minecraftName, inline: true },
           { name: 'Discord User', value: `${discordGlobalName} (<@${discordId}>)`, inline: true },
+          ...(discordSyncedNickname
+            ? [{ name: 'Discord Nickname', value: discordSyncedNickname, inline: true }]
+            : []),
           { name: 'Profile Link', value: profileUrl, inline: false },
         ],
         footerText: 'Tamil Ulagam SMP · Player Verification',

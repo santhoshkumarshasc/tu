@@ -17,6 +17,15 @@ export interface VerificationSettings {
   codeTtlMinutes: number;
   verifiedWebhookEnabled: boolean;
   serverCommandHint: string;
+  discordGuildId: string;
+  discordAutoNickname: boolean;
+  discordNicknamePrefix: string;
+  discordVerifiedRoleId: string;
+  showTitleOnJoin: boolean;
+  titleGradientStart: string;
+  titleGradientEnd: string;
+  titleHeadline: string;
+  titleSubtitleTemplate: string;
 }
 
 interface VerificationStoreData {
@@ -30,6 +39,7 @@ const STORE_FILE = path.join(DATA_DIR, 'verification-store.json');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PENDING_CODES = 500;
 const MAX_PROFILES = 5000;
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 declare global {
   var __tuVerificationStore: VerificationStoreData | undefined;
@@ -41,7 +51,30 @@ function createInitialSettings(): VerificationSettings {
     codeTtlMinutes: 10,
     verifiedWebhookEnabled: true,
     serverCommandHint: '/verify',
+    discordGuildId: '',
+    discordAutoNickname: true,
+    discordNicknamePrefix: 'TU | ',
+    discordVerifiedRoleId: '',
+    showTitleOnJoin: true,
+    titleGradientStart: '#22C55E',
+    titleGradientEnd: '#FACC15',
+    titleHeadline: 'VERIFY ACCOUNT',
+    titleSubtitleTemplate: 'Code: {CODE} • {URL}',
   };
+}
+
+export function formatDiscordNickname(prefix: string, minecraftName: string): string {
+  const cleanIgn = minecraftName.trim().slice(0, 32);
+  const cleanPrefix = (prefix ?? '').slice(0, 20);
+  const combined = `${cleanPrefix}${cleanIgn}`;
+  return combined.slice(0, 32);
+}
+
+function sanitizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && HEX_COLOR_RE.test(value.trim())) {
+    return value.trim().toUpperCase();
+  }
+  return fallback;
 }
 
 function loadStoreFromDisk(): VerificationStoreData {
@@ -60,6 +93,21 @@ function loadStoreFromDisk(): VerificationStoreData {
     const raw = fs.readFileSync(STORE_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<VerificationStoreData>;
     const defaults = createInitialSettings();
+    const rawPrefix =
+      typeof parsed.settings?.discordNicknamePrefix === 'string'
+        ? parsed.settings.discordNicknamePrefix.slice(0, 20)
+        : defaults.discordNicknamePrefix;
+    const rawGuildId =
+      typeof parsed.settings?.discordGuildId === 'string' &&
+      /^\d{15,24}$/.test(parsed.settings.discordGuildId.trim())
+        ? parsed.settings.discordGuildId.trim()
+        : '';
+    const rawRoleId =
+      typeof parsed.settings?.discordVerifiedRoleId === 'string' &&
+      /^\d{15,24}$/.test(parsed.settings.discordVerifiedRoleId.trim())
+        ? parsed.settings.discordVerifiedRoleId.trim()
+        : '';
+
     const settings: VerificationSettings = {
       pluginSecret:
         typeof parsed.settings?.pluginSecret === 'string' && parsed.settings.pluginSecret.length >= 16
@@ -79,6 +127,34 @@ function loadStoreFromDisk(): VerificationStoreData {
         typeof parsed.settings?.serverCommandHint === 'string' && parsed.settings.serverCommandHint.trim()
           ? parsed.settings.serverCommandHint.trim().slice(0, 64)
           : defaults.serverCommandHint,
+      discordGuildId: rawGuildId,
+      discordAutoNickname:
+        typeof parsed.settings?.discordAutoNickname === 'boolean'
+          ? parsed.settings.discordAutoNickname
+          : defaults.discordAutoNickname,
+      discordNicknamePrefix: rawPrefix,
+      discordVerifiedRoleId: rawRoleId,
+      showTitleOnJoin:
+        typeof parsed.settings?.showTitleOnJoin === 'boolean'
+          ? parsed.settings.showTitleOnJoin
+          : defaults.showTitleOnJoin,
+      titleGradientStart: sanitizeHexColor(
+        parsed.settings?.titleGradientStart,
+        defaults.titleGradientStart
+      ),
+      titleGradientEnd: sanitizeHexColor(
+        parsed.settings?.titleGradientEnd,
+        defaults.titleGradientEnd
+      ),
+      titleHeadline:
+        typeof parsed.settings?.titleHeadline === 'string' && parsed.settings.titleHeadline.trim()
+          ? parsed.settings.titleHeadline.trim().slice(0, 48)
+          : defaults.titleHeadline,
+      titleSubtitleTemplate:
+        typeof parsed.settings?.titleSubtitleTemplate === 'string' &&
+        parsed.settings.titleSubtitleTemplate.trim()
+          ? parsed.settings.titleSubtitleTemplate.trim().slice(0, 96)
+          : defaults.titleSubtitleTemplate,
     };
 
     const nowMs = Date.now();
@@ -156,6 +232,15 @@ export function updateVerificationSettings(patch: {
   codeTtlMinutes?: number;
   verifiedWebhookEnabled?: boolean;
   serverCommandHint?: string;
+  discordGuildId?: string;
+  discordAutoNickname?: boolean;
+  discordNicknamePrefix?: string;
+  discordVerifiedRoleId?: string;
+  showTitleOnJoin?: boolean;
+  titleGradientStart?: string;
+  titleGradientEnd?: string;
+  titleHeadline?: string;
+  titleSubtitleTemplate?: string;
   rotateSecret?: boolean;
 }): VerificationSettings & { secretFromEnv: boolean } {
   const store = getStore();
@@ -167,6 +252,42 @@ export function updateVerificationSettings(patch: {
   }
   if (typeof patch.serverCommandHint === 'string') {
     store.settings.serverCommandHint = patch.serverCommandHint.trim().slice(0, 64) || '/verify';
+  }
+  if (typeof patch.discordGuildId === 'string') {
+    const cleanGuild = patch.discordGuildId.trim();
+    store.settings.discordGuildId = /^\d{15,24}$/.test(cleanGuild) ? cleanGuild : '';
+  }
+  if (typeof patch.discordAutoNickname === 'boolean') {
+    store.settings.discordAutoNickname = patch.discordAutoNickname;
+  }
+  if (typeof patch.discordNicknamePrefix === 'string') {
+    store.settings.discordNicknamePrefix = patch.discordNicknamePrefix.slice(0, 20);
+  }
+  if (typeof patch.discordVerifiedRoleId === 'string') {
+    const cleanRole = patch.discordVerifiedRoleId.trim();
+    store.settings.discordVerifiedRoleId = /^\d{15,24}$/.test(cleanRole) ? cleanRole : '';
+  }
+  if (typeof patch.showTitleOnJoin === 'boolean') {
+    store.settings.showTitleOnJoin = patch.showTitleOnJoin;
+  }
+  if (typeof patch.titleGradientStart === 'string') {
+    store.settings.titleGradientStart = sanitizeHexColor(
+      patch.titleGradientStart,
+      store.settings.titleGradientStart
+    );
+  }
+  if (typeof patch.titleGradientEnd === 'string') {
+    store.settings.titleGradientEnd = sanitizeHexColor(
+      patch.titleGradientEnd,
+      store.settings.titleGradientEnd
+    );
+  }
+  if (typeof patch.titleHeadline === 'string') {
+    store.settings.titleHeadline = patch.titleHeadline.trim().slice(0, 48) || 'VERIFY ACCOUNT';
+  }
+  if (typeof patch.titleSubtitleTemplate === 'string') {
+    store.settings.titleSubtitleTemplate =
+      patch.titleSubtitleTemplate.trim().slice(0, 96) || 'Code: {CODE} • {URL}';
   }
   if (patch.rotateSecret) {
     store.settings.pluginSecret = crypto.randomBytes(24).toString('hex');
@@ -303,6 +424,9 @@ export function redeemVerificationCodeForDiscordUser(params: {
     discordUsername: params.discordUser.username,
     discordGlobalName: params.discordUser.globalName || params.discordUser.username,
     discordAvatarUrl: params.discordUser.avatarUrl,
+    discordSyncedNickname: baseExisting?.discordSyncedNickname,
+    discordNicknameSyncStatus: baseExisting?.discordNicknameSyncStatus,
+    discordNicknameSyncNote: baseExisting?.discordNicknameSyncNote,
     verifiedAt: baseExisting?.verifiedAt || nowIso,
     updatedAt: nowIso,
     bio: (params.bio ?? baseExisting?.bio ?? '').trim().slice(0, 220),
@@ -318,6 +442,29 @@ export function redeemVerificationCodeForDiscordUser(params: {
   persistStore(store);
 
   return { ok: true, profile };
+}
+
+export function updateProfileDiscordSync(
+  discordId: string,
+  syncPatch: {
+    discordSyncedNickname?: string;
+    discordNicknameSyncStatus: 'synced' | 'skipped' | 'failed';
+    discordNicknameSyncNote?: string;
+  }
+): PlayerProfile | null {
+  const store = getStore();
+  const idx = store.profiles.findIndex((p) => p.discordId === discordId);
+  if (idx === -1) return null;
+  const updated: PlayerProfile = {
+    ...store.profiles[idx],
+    discordSyncedNickname: syncPatch.discordSyncedNickname,
+    discordNicknameSyncStatus: syncPatch.discordNicknameSyncStatus,
+    discordNicknameSyncNote: syncPatch.discordNicknameSyncNote,
+    updatedAt: new Date().toISOString(),
+  };
+  store.profiles[idx] = updated;
+  persistStore(store);
+  return updated;
 }
 
 export function updatePlayerProfileByDiscordId(
@@ -382,6 +529,7 @@ export function listPublicProfiles(search = '', maxCount = 60): PlayerProfile[] 
           p.minecraftName.toLowerCase().includes(q) ||
           p.discordUsername.toLowerCase().includes(q) ||
           p.discordGlobalName.toLowerCase().includes(q) ||
+          (p.discordSyncedNickname || '').toLowerCase().includes(q) ||
           p.clan.toLowerCase().includes(q) ||
           p.favoriteMode.toLowerCase().includes(q)
       )

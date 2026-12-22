@@ -5,6 +5,7 @@ import {
   deleteProfileById,
   findProfileByDiscordId,
   findProfileByIdentifier,
+  formatDiscordNickname,
   getEffectivePluginSecret,
   getVerificationSettings,
   issueMinecraftVerificationCode,
@@ -12,6 +13,7 @@ import {
   listPublicProfiles,
   redeemVerificationCodeForDiscordUser,
   updatePlayerProfileByDiscordId,
+  updateProfileDiscordSync,
   updateVerificationSettings,
   type DiscordOAuthUser,
 } from './verificationStore';
@@ -112,7 +114,6 @@ function isAllowedMutationOrigin(req: express.Request): boolean {
   if (appUrl) {
     return origin === appUrl;
   }
-  // Fallback only if APP_URL isn't set yet in local dev
   const host = req.get('host');
   if (!host) return false;
   try {
@@ -136,6 +137,122 @@ function getSessionFromRequest(req: express.Request): {
     return null;
   }
   return { sessionId, user: entry.user };
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (!/^[0-9A-Fa-f]{6}$/.test(clean)) return [34, 197, 94];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function toHexColor(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`.toUpperCase();
+}
+
+function interpolateHexColor(startHex: string, endHex: string, t: number): string {
+  const [r1, g1, b1] = parseHexRgb(startHex);
+  const [r2, g2, b2] = parseHexRgb(endHex);
+  return toHexColor(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t);
+}
+
+function buildGradientComponents(
+  text: string,
+  startHex: string,
+  endHex: string,
+  bold: boolean
+): {
+  rawJson: string;
+  skriptHex: string;
+  legacyHex: string;
+  miniMessage: string;
+} {
+  const chars = Array.from(text || '');
+  if (chars.length === 0) {
+    return {
+      rawJson: '{"text":""}',
+      skriptHex: '',
+      legacyHex: '',
+      miniMessage: '',
+    };
+  }
+
+  const total = Math.max(1, chars.length - 1);
+  const jsonParts: Array<{ text: string; color: string; bold?: boolean }> = [];
+  let skriptHex = '';
+  let legacyHex = '';
+
+  chars.forEach((ch, idx) => {
+    const color = interpolateHexColor(startHex, endHex, chars.length === 1 ? 0 : idx / total);
+    jsonParts.push(bold ? { text: ch, color, bold: true } : { text: ch, color });
+    if (ch.trim() === '') {
+      skriptHex += ch;
+      legacyHex += ch;
+    } else {
+      skriptHex += `<${color}>${bold ? '&l' : ''}${ch}`;
+      legacyHex += `&${color}${bold ? '&l' : ''}${ch}`;
+    }
+  });
+
+  const safeText = text.replace(/</g, '').replace(/>/g, '');
+  const miniMessage = bold
+    ? `<gradient:${startHex}:${endHex}><bold>${safeText}</bold></gradient>`
+    : `<gradient:${startHex}:${endHex}>${safeText}</gradient>`;
+
+  return {
+    rawJson: JSON.stringify(jsonParts),
+    skriptHex,
+    legacyHex,
+    miniMessage,
+  };
+}
+
+function buildMinecraftTitleGradient(params: {
+  code: string;
+  verifyUrl: string;
+  startColor: string;
+  endColor: string;
+  headline: string;
+  subtitleTemplate: string;
+}) {
+  const cleanHeadline = (params.headline || 'VERIFY ACCOUNT').trim().slice(0, 48);
+  const displayUrl = params.verifyUrl.replace(/^https?:\/\//i, '');
+  const resolvedSubtitle = (params.subtitleTemplate || 'Code: {CODE} • {URL}')
+    .replace(/\{CODE\}/gi, params.code)
+    .replace(/\{URL\}/gi, displayUrl)
+    .slice(0, 96);
+
+  const titleGrad = buildGradientComponents(
+    cleanHeadline,
+    params.startColor,
+    params.endColor,
+    true
+  );
+  const subtitleGrad = buildGradientComponents(
+    resolvedSubtitle,
+    params.endColor,
+    params.startColor,
+    false
+  );
+
+  return {
+    startColor: params.startColor,
+    endColor: params.endColor,
+    headline: cleanHeadline,
+    subtitle: resolvedSubtitle,
+    miniMessageTitle: titleGrad.miniMessage,
+    miniMessageSubtitle: subtitleGrad.miniMessage,
+    skriptTitle: titleGrad.skriptHex,
+    skriptSubtitle: subtitleGrad.skriptHex,
+    legacyTitle: titleGrad.legacyHex,
+    legacySubtitle: subtitleGrad.legacyHex,
+    rawJsonTitle: titleGrad.rawJson,
+    rawJsonSubtitle: subtitleGrad.rawJson,
+  };
 }
 
 function renderOAuthCallbackHtml(result: { ok: true } | { ok: false; error: string }): string {
@@ -197,6 +314,7 @@ const minecraftCodeRequestSchema = z.object({
     .regex(/^[a-zA-Z0-9_.* -]{2,32}$/, 'Invalid Minecraft username format.'),
   minecraftUuid: z.string().trim().max(64).optional().default(''),
   edition: z.enum(['java', 'bedrock']).optional(),
+  forceNew: z.boolean().optional().default(false),
 });
 
 const completeVerificationSchema = z.object({
@@ -218,10 +336,45 @@ const updateProfileSchema = z.object({
   playstyleTag: z.string().trim().max(40).optional(),
 });
 
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+
 const adminUpdateVerificationConfigSchema = z.object({
   codeTtlMinutes: z.number().int().min(2).max(60).optional(),
   verifiedWebhookEnabled: z.boolean().optional(),
   serverCommandHint: z.string().trim().min(1).max(64).optional(),
+  discordGuildId: z
+    .string()
+    .trim()
+    .max(32)
+    .optional()
+    .refine(
+      (v) => !v || /^\d{15,24}$/.test(v),
+      'Discord Server (Guild) ID must be a 15–24 digit numeric ID.'
+    ),
+  discordAutoNickname: z.boolean().optional(),
+  discordNicknamePrefix: z.string().max(20, 'Nickname prefix must be 20 characters or fewer.').optional(),
+  discordVerifiedRoleId: z
+    .string()
+    .trim()
+    .max(32)
+    .optional()
+    .refine(
+      (v) => !v || /^\d{15,24}$/.test(v),
+      'Verified Role ID must be a 15–24 digit numeric ID.'
+    ),
+  showTitleOnJoin: z.boolean().optional(),
+  titleGradientStart: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || HEX_COLOR_RE.test(v), 'Invalid start hex color.'),
+  titleGradientEnd: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || HEX_COLOR_RE.test(v), 'Invalid end hex color.'),
+  titleHeadline: z.string().trim().min(1).max(48).optional(),
+  titleSubtitleTemplate: z.string().trim().min(1).max(96).optional(),
   rotateSecret: z.boolean().optional(),
 });
 
@@ -247,15 +400,17 @@ export interface VerificationRoutesDeps {
       | 'manageTeam'
     >
   ) => Promise<
-    | { ok: true; caller: { uid: string; email: string } }
+    | { ok: true; caller: { uid: string; email: string; idToken?: string } }
     | { ok: false; status: 401 | 403; error: string }
   >;
+  getDiscordBotToken?: (adminIdToken?: string) => Promise<string>;
   onPlayerVerifiedWebhook?: (params: {
     minecraftName: string;
     edition: 'java' | 'bedrock';
     discordUsername: string;
     discordGlobalName: string;
     discordId: string;
+    discordSyncedNickname?: string;
     profileUrl: string;
   }) => Promise<void>;
 }
@@ -276,6 +431,128 @@ export function registerVerificationAndOAuthRoutes(
     const { secret } = getEffectivePluginSecret();
     if (!secret) return false;
     return safeEqualStrings(provided, secret);
+  }
+
+  async function resolveActiveBotToken(adminIdToken?: string): Promise<string> {
+    if (deps.getDiscordBotToken) {
+      const fromDeps = await deps.getDiscordBotToken(adminIdToken).catch(() => '');
+      if (fromDeps) return fromDeps;
+    }
+    return (process.env.DISCORD_BOT_TOKEN || '').trim().replace(/^Bot\s+/i, '');
+  }
+
+  async function syncDiscordMemberNicknameAndRole(params: {
+    discordId: string;
+    minecraftName: string;
+    adminIdToken?: string;
+  }): Promise<{
+    targetNickname: string;
+    status: 'synced' | 'skipped' | 'failed';
+    note: string;
+    roleAssigned: boolean;
+  }> {
+    const settings = getVerificationSettings();
+    const targetNickname = formatDiscordNickname(settings.discordNicknamePrefix, params.minecraftName);
+    const effectiveGuildId =
+      settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
+
+    if (!settings.discordAutoNickname && !settings.discordVerifiedRoleId) {
+      return {
+        targetNickname,
+        status: 'skipped',
+        note: 'Discord auto-nickname & role assignment are disabled in Admin settings.',
+        roleAssigned: false,
+      };
+    }
+
+    if (!effectiveGuildId || !/^\d{15,24}$/.test(effectiveGuildId)) {
+      return {
+        targetNickname,
+        status: 'skipped',
+        note: 'Set your Discord Server (Guild) ID in Admin → QR & Verify to enable Discord auto-rename.',
+        roleAssigned: false,
+      };
+    }
+
+    const botToken = await resolveActiveBotToken(params.adminIdToken);
+    if (!botToken) {
+      return {
+        targetNickname,
+        status: 'skipped',
+        note: 'Connect a Discord Bot Token (DISCORD_BOT_TOKEN or Discord tab) to rename members automatically.',
+        roleAssigned: false,
+      };
+    }
+
+    let nickStatus: 'synced' | 'skipped' | 'failed' = 'skipped';
+    let nickNote = '';
+    let roleAssigned = false;
+
+    if (settings.discordAutoNickname) {
+      try {
+        const nickResp = await fetch(
+          `https://discord.com/api/v10/guilds/${encodeURIComponent(
+            effectiveGuildId
+          )}/members/${encodeURIComponent(params.discordId)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bot ${botToken}`,
+              'Content-Type': 'application/json',
+              'X-Audit-Log-Reason': 'Tamil Ulagam SMP Player Verification Nickname Sync',
+            },
+            body: JSON.stringify({ nick: targetNickname }),
+          }
+        );
+
+        if (nickResp.ok) {
+          nickStatus = 'synced';
+          nickNote = `Discord server nickname updated to "${targetNickname}".`;
+        } else {
+          nickStatus = 'failed';
+          if (nickResp.status === 403) {
+            nickNote =
+              'Discord Bot lacks "Manage Nicknames" permission or member has a higher role / is Server Owner.';
+          } else if (nickResp.status === 404) {
+            nickNote = 'Player has not joined the configured Discord server yet.';
+          } else {
+            nickNote = `Discord API returned HTTP ${nickResp.status} updating nickname.`;
+          }
+        }
+      } catch {
+        nickStatus = 'failed';
+        nickNote = 'Network error calling Discord API to rename member.';
+      }
+    }
+
+    if (settings.discordVerifiedRoleId && /^\d{15,24}$/.test(settings.discordVerifiedRoleId)) {
+      try {
+        const roleResp = await fetch(
+          `https://discord.com/api/v10/guilds/${encodeURIComponent(
+            effectiveGuildId
+          )}/members/${encodeURIComponent(params.discordId)}/roles/${encodeURIComponent(
+            settings.discordVerifiedRoleId
+          )}`,
+          {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bot ${botToken}`,
+              'X-Audit-Log-Reason': 'Tamil Ulagam SMP Player Verification Role Assignment',
+            },
+          }
+        );
+        roleAssigned = roleResp.ok;
+      } catch {
+        roleAssigned = false;
+      }
+    }
+
+    return {
+      targetNickname,
+      status: nickStatus,
+      note: nickNote || (roleAssigned ? 'Verified Discord role assigned.' : ''),
+      roleAssigned,
+    };
   }
 
   // 1. Discord OAuth 2.0 URL Generator
@@ -326,7 +603,7 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
-  // 2. Discord OAuth 2.0 Callback (register both /auth/callback and /auth/callback/)
+  // 2. Discord OAuth 2.0 Callback
   const handleOAuthCallback = async (req: express.Request, res: express.Response) => {
     res.clearCookie('oauth_state_nonce', {
       httpOnly: true,
@@ -450,7 +727,6 @@ export function registerVerificationAndOAuthRoutes(
         username?: string;
         global_name?: string | null;
         avatar?: string | null;
-        discriminator?: string;
       };
 
       const discordId = String(discordJson.id || '').trim();
@@ -509,17 +785,21 @@ export function registerVerificationAndOAuthRoutes(
   app.get('/auth/callback', handleOAuthCallback);
   app.get('/auth/callback/', handleOAuthCallback);
 
-  // 3. Discord OAuth Auth Status (no tokens ever returned)
+  // 3. Discord OAuth Auth Status
   app.get('/api/auth/status', (req, res) => {
     const { missingEnv } = getDiscordOAuthCredentials();
     const session = getSessionFromRequest(req);
     const linkedProfile = session ? findProfileByDiscordId(session.user.id) : null;
     const settings = getVerificationSettings();
+    const effectiveGuildId =
+      settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
     res.json({
       connected: Boolean(session),
       configured: missingEnv.length === 0,
       missingEnv,
       serverCommandHint: settings.serverCommandHint,
+      nicknamePrefix: settings.discordNicknamePrefix,
+      autoNicknameEnabled: settings.discordAutoNickname && Boolean(effectiveGuildId),
       user: session ? session.user : null,
       linkedProfile,
     });
@@ -544,7 +824,7 @@ export function registerVerificationAndOAuthRoutes(
     res.json({ ok: true });
   });
 
-  // 5. Player Completes Verification on /verify with In-Game Code + Discord Login
+  // 5. Player Completes Verification + Auto-Rename Discord Member via Bot
   app.post('/api/verify/complete', async (req, res) => {
     if (!isAllowedMutationOrigin(req)) {
       res.status(403).json({ ok: false, error: 'Cross-origin request blocked.' });
@@ -582,21 +862,40 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
+    const syncOutcome = await syncDiscordMemberNicknameAndRole({
+      discordId: result.profile.discordId,
+      minecraftName: result.profile.minecraftName,
+    });
+
+    const syncedProfile =
+      updateProfileDiscordSync(result.profile.discordId, {
+        discordSyncedNickname:
+          syncOutcome.status === 'synced' ? syncOutcome.targetNickname : undefined,
+        discordNicknameSyncStatus: syncOutcome.status,
+        discordNicknameSyncNote: syncOutcome.note,
+      }) || result.profile;
+
     const settings = getVerificationSettings();
     const appUrl = getConfiguredAppUrl();
     if (settings.verifiedWebhookEnabled && deps.onPlayerVerifiedWebhook) {
       const baseOrigin = appUrl || `https://${req.get('host') || 'tamilulagam.in'}`;
       void deps.onPlayerVerifiedWebhook({
-        minecraftName: result.profile.minecraftName,
-        edition: result.profile.edition,
-        discordUsername: result.profile.discordUsername,
-        discordGlobalName: result.profile.discordGlobalName,
-        discordId: result.profile.discordId,
-        profileUrl: `${baseOrigin}/verify?player=${encodeURIComponent(result.profile.minecraftName)}`,
+        minecraftName: syncedProfile.minecraftName,
+        edition: syncedProfile.edition,
+        discordUsername: syncedProfile.discordUsername,
+        discordGlobalName: syncedProfile.discordGlobalName,
+        discordId: syncedProfile.discordId,
+        discordSyncedNickname:
+          syncOutcome.status === 'synced' ? syncOutcome.targetNickname : undefined,
+        profileUrl: `${baseOrigin}/verify?player=${encodeURIComponent(syncedProfile.minecraftName)}`,
       });
     }
 
-    res.json({ ok: true, profile: result.profile });
+    res.json({
+      ok: true,
+      profile: syncedProfile,
+      discordNicknameSync: syncOutcome,
+    });
   });
 
   // 6. Connected Player Updates Optional Website Profile Details
@@ -652,6 +951,27 @@ export function registerVerificationAndOAuthRoutes(
   });
 
   // 8. Minecraft Server Interaction APIs (Server -> Website)
+  app.get('/api/minecraft/config', (req, res) => {
+    if (!verifyMinecraftServerSecret(req)) {
+      res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
+      return;
+    }
+    const settings = getVerificationSettings();
+    const appUrl = getConfiguredAppUrl();
+    const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
+    res.json({
+      ok: true,
+      showTitleOnJoin: settings.showTitleOnJoin,
+      serverCommandHint: settings.serverCommandHint,
+      discordNicknamePrefix: settings.discordNicknamePrefix,
+      titleGradientStart: settings.titleGradientStart,
+      titleGradientEnd: settings.titleGradientEnd,
+      titleHeadline: settings.titleHeadline,
+      titleSubtitleTemplate: settings.titleSubtitleTemplate,
+      verifyUrl,
+    });
+  });
+
   app.post('/api/minecraft/code', (req, res) => {
     if (!verifyMinecraftServerSecret(req)) {
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
@@ -666,22 +986,53 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const pending = issueMinecraftVerificationCode(parsed.data);
+    const settings = getVerificationSettings();
     const appUrl = getConfiguredAppUrl();
-    const verifyUrl = appUrl ? `${appUrl}/verify` : '/verify';
+    const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
+    const existingProfile = findProfileByIdentifier(parsed.data.minecraftName);
+
+    if (existingProfile && !parsed.data.forceNew) {
+      res.json({
+        ok: true,
+        alreadyVerified: true,
+        code: null,
+        minecraftName: existingProfile.minecraftName,
+        edition: existingProfile.edition,
+        verifyUrl,
+        showTitleOnJoin: settings.showTitleOnJoin,
+        profile: existingProfile,
+      });
+      return;
+    }
+
+    const pending = issueMinecraftVerificationCode(parsed.data);
     const expiresInSeconds = Math.max(
       1,
       Math.round((Date.parse(pending.expiresAt) - Date.now()) / 1000)
     );
+    const directVerifyUrl = `${verifyUrl}?code=${encodeURIComponent(pending.code)}`;
+
+    const titleGradient = buildMinecraftTitleGradient({
+      code: pending.code,
+      verifyUrl,
+      startColor: settings.titleGradientStart,
+      endColor: settings.titleGradientEnd,
+      headline: settings.titleHeadline,
+      subtitleTemplate: settings.titleSubtitleTemplate,
+    });
 
     res.json({
       ok: true,
+      alreadyVerified: false,
       code: pending.code,
       minecraftName: pending.minecraftName,
       edition: pending.edition,
       expiresAt: pending.expiresAt,
       expiresInSeconds,
       verifyUrl,
+      directVerifyUrl,
+      showTitleOnJoin: settings.showTitleOnJoin,
+      titleGradient,
     });
   });
 
@@ -725,7 +1076,7 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
-  // 9. Admin Verification & Minecraft Server Sync Management Endpoints
+  // 9. Admin Verification, Bot Guilds, Prefix & Minecraft Sync Management
   app.get('/api/admin/verification/summary', async (req, res) => {
     const authResult = await deps.verifyAdminWithPermission(req, [
       'customizeSite',
@@ -740,12 +1091,14 @@ export function registerVerificationAndOAuthRoutes(
     const { missingEnv } = getDiscordOAuthCredentials();
     const { secret, fromEnv } = getEffectivePluginSecret();
     const settings = getVerificationSettings();
+    const botToken = await resolveActiveBotToken(authResult.caller.idToken);
     const pendingCodes = listPendingCodes();
     const profiles = listPublicProfiles('', 200);
 
     res.json({
       ok: true,
       oauthConfigured: missingEnv.length === 0,
+      botTokenConfigured: Boolean(botToken),
       missingEnv,
       pluginSecret: secret,
       secretFromEnv: fromEnv,
@@ -753,10 +1106,116 @@ export function registerVerificationAndOAuthRoutes(
         codeTtlMinutes: settings.codeTtlMinutes,
         verifiedWebhookEnabled: settings.verifiedWebhookEnabled,
         serverCommandHint: settings.serverCommandHint,
+        discordGuildId: settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim(),
+        discordAutoNickname: settings.discordAutoNickname,
+        discordNicknamePrefix: settings.discordNicknamePrefix,
+        discordVerifiedRoleId: settings.discordVerifiedRoleId,
+        showTitleOnJoin: settings.showTitleOnJoin,
+        titleGradientStart: settings.titleGradientStart,
+        titleGradientEnd: settings.titleGradientEnd,
+        titleHeadline: settings.titleHeadline,
+        titleSubtitleTemplate: settings.titleSubtitleTemplate,
       },
       pendingCodes,
       profiles,
     });
+  });
+
+  app.get('/api/admin/verification/discord-guilds', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const botToken = await resolveActiveBotToken(authResult.caller.idToken);
+    if (!botToken) {
+      res.status(400).json({
+        ok: false,
+        error:
+          'No Discord Bot Token found. Save your Bot Token in Admin → Discord or set DISCORD_BOT_TOKEN in Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const guildsResp = await fetch('https://discord.com/api/v10/users/@me/guilds?limit=25', {
+        headers: { Authorization: `Bot ${botToken}` },
+      });
+      if (!guildsResp.ok) {
+        res.status(502).json({
+          ok: false,
+          error: `Discord API returned HTTP ${guildsResp.status} reading bot servers.`,
+        });
+        return;
+      }
+      const rawGuilds = (await guildsResp.json()) as Array<{ id?: string; name?: string }>;
+      const guilds = Array.isArray(rawGuilds)
+        ? rawGuilds.map((g) => ({
+            id: String(g.id || ''),
+            name: String(g.name || 'Discord Server'),
+          }))
+        : [];
+
+      res.json({ ok: true, guilds });
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not reach Discord API.' });
+    }
+  });
+
+  app.get('/api/admin/verification/discord-roles', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const guildId = typeof req.query.guildId === 'string' ? req.query.guildId.trim() : '';
+    if (!/^\d{15,24}$/.test(guildId)) {
+      res.status(400).json({ ok: false, error: 'Enter a valid 15–24 digit Discord Server ID.' });
+      return;
+    }
+
+    const botToken = await resolveActiveBotToken(authResult.caller.idToken);
+    if (!botToken) {
+      res.status(400).json({ ok: false, error: 'Discord Bot Token is required to list roles.' });
+      return;
+    }
+
+    try {
+      const rolesResp = await fetch(
+        `https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/roles`,
+        { headers: { Authorization: `Bot ${botToken}` } }
+      );
+      if (!rolesResp.ok) {
+        res.status(502).json({
+          ok: false,
+          error: `Could not fetch roles (HTTP ${rolesResp.status}). Verify the Bot is inside that Discord server.`,
+        });
+        return;
+      }
+      const rawRoles = (await rolesResp.json()) as Array<{
+        id?: string;
+        name?: string;
+        managed?: boolean;
+      }>;
+      const roles = Array.isArray(rawRoles)
+        ? rawRoles
+            .filter((r) => r.name !== '@everyone' && !r.managed)
+            .map((r) => ({ id: String(r.id || ''), name: String(r.name || 'Role') }))
+        : [];
+      res.json({ ok: true, roles });
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not reach Discord API for roles.' });
+    }
   });
 
   app.post('/api/admin/verification/config', async (req, res) => {
@@ -787,7 +1246,94 @@ export function registerVerificationAndOAuthRoutes(
         codeTtlMinutes: updated.codeTtlMinutes,
         verifiedWebhookEnabled: updated.verifiedWebhookEnabled,
         serverCommandHint: updated.serverCommandHint,
+        discordGuildId: updated.discordGuildId,
+        discordAutoNickname: updated.discordAutoNickname,
+        discordNicknamePrefix: updated.discordNicknamePrefix,
+        discordVerifiedRoleId: updated.discordVerifiedRoleId,
+        showTitleOnJoin: updated.showTitleOnJoin,
+        titleGradientStart: updated.titleGradientStart,
+        titleGradientEnd: updated.titleGradientEnd,
+        titleHeadline: updated.titleHeadline,
+        titleSubtitleTemplate: updated.titleSubtitleTemplate,
       },
+    });
+  });
+
+  app.post('/api/admin/verification/resync-nickname/:id', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const profile = findProfileByIdentifier(req.params.id || '');
+    if (!profile) {
+      res.status(404).json({ ok: false, error: 'Verified player profile not found.' });
+      return;
+    }
+
+    const syncOutcome = await syncDiscordMemberNicknameAndRole({
+      discordId: profile.discordId,
+      minecraftName: profile.minecraftName,
+      adminIdToken: authResult.caller.idToken,
+    });
+
+    const updatedProfile = updateProfileDiscordSync(profile.discordId, {
+      discordSyncedNickname:
+        syncOutcome.status === 'synced' ? syncOutcome.targetNickname : profile.discordSyncedNickname,
+      discordNicknameSyncStatus: syncOutcome.status,
+      discordNicknameSyncNote: syncOutcome.note,
+    });
+
+    res.json({
+      ok: syncOutcome.status === 'synced',
+      syncOutcome,
+      profile: updatedProfile || profile,
+    });
+  });
+
+  app.post('/api/admin/verification/resync-all', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const profiles = listPublicProfiles('', 200);
+    let syncedCount = 0;
+    let failedCount = 0;
+    let skippedCount = 0;
+
+    for (const profile of profiles) {
+      const outcome = await syncDiscordMemberNicknameAndRole({
+        discordId: profile.discordId,
+        minecraftName: profile.minecraftName,
+        adminIdToken: authResult.caller.idToken,
+      });
+      updateProfileDiscordSync(profile.discordId, {
+        discordSyncedNickname:
+          outcome.status === 'synced' ? outcome.targetNickname : profile.discordSyncedNickname,
+        discordNicknameSyncStatus: outcome.status,
+        discordNicknameSyncNote: outcome.note,
+      });
+      if (outcome.status === 'synced') syncedCount += 1;
+      else if (outcome.status === 'failed') failedCount += 1;
+      else skippedCount += 1;
+    }
+
+    res.json({
+      ok: true,
+      total: profiles.length,
+      syncedCount,
+      failedCount,
+      skippedCount,
     });
   });
 
@@ -810,13 +1356,26 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
+    const settings = getVerificationSettings();
     const pending = issueMinecraftVerificationCode({
       minecraftName: parsed.data.minecraftName,
       edition: parsed.data.edition,
     });
+    const appUrl = getConfiguredAppUrl();
+    const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
+    const titleGradient = buildMinecraftTitleGradient({
+      code: pending.code,
+      verifyUrl,
+      startColor: settings.titleGradientStart,
+      endColor: settings.titleGradientEnd,
+      headline: settings.titleHeadline,
+      subtitleTemplate: settings.titleSubtitleTemplate,
+    });
+
     res.json({
       ok: true,
       pendingCode: pending,
+      titleGradient,
     });
   });
 

@@ -273,6 +273,9 @@ export interface PlayerProfile {
   discordUsername: string;
   discordGlobalName: string;
   discordAvatarUrl: string;
+  discordSyncedNickname?: string;
+  discordNicknameSyncStatus?: 'synced' | 'skipped' | 'failed';
+  discordNicknameSyncNote?: string;
   verifiedAt: string;
   updatedAt: string;
   bio: string;
