@@ -3197,7 +3197,7 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
     label: opt.label.trim().slice(0, 140),
     subtitle: (opt.subtitle || '').trim().slice(0, 200),
     emoji: (opt.emoji || '').trim().slice(0, 24),
-    imageUrl: (opt.imageUrl || '').trim().slice(0, 45_000),
+    imageUrl: (opt.imageUrl || '').trim(),
     color: opt.color.trim().toUpperCase(),
   }));
 
@@ -3224,7 +3224,7 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
     closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
     design: {
       ...parsed.data.design,
-      bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim().slice(0, 180_000),
+      bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim(),
     },
     createdBy: caller.uid,
     updatedBy: caller.uid,
@@ -3305,7 +3305,7 @@ export async function updateCommunityPoll(
         label: opt.label.trim().slice(0, 140),
         subtitle: (opt.subtitle || '').trim().slice(0, 200),
         emoji: (opt.emoji || '').trim().slice(0, 24),
-        imageUrl: (opt.imageUrl || '').trim().slice(0, 45_000),
+        imageUrl: (opt.imageUrl || '').trim(),
         color: opt.color.trim().toUpperCase(),
       }));
 
@@ -3335,7 +3335,7 @@ export async function updateCommunityPoll(
         closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
         design: {
           ...parsed.data.design,
-          bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim().slice(0, 180_000),
+          bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim(),
         },
         updatedBy: caller.uid,
         updatedAt: serverTimestamp(),

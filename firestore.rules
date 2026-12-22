@@ -454,7 +454,11 @@ service cloud.firestore {
         arr.size() >= 2 &&
         arr.size() <= 6 &&
         isValidPollOption(arr[0]) &&
-        isValidPollOption(arr[1]);
+        isValidPollOption(arr[1]) &&
+        (arr.size() <= 2 || isValidPollOption(arr[2])) &&
+        (arr.size() <= 3 || isValidPollOption(arr[3])) &&
+        (arr.size() <= 4 || isValidPollOption(arr[4])) &&
+        (arr.size() <= 5 || isValidPollOption(arr[5]));
     }
 
     function isValidPollDesign(d) {
@@ -486,7 +490,7 @@ service cloud.firestore {
         data.question is string && data.question.size() >= 3 && data.question.size() <= 240 &&
         data.description is string && data.description.size() <= 600 &&
         (!data.keys().hasAny(['actionLinkLabel']) || (data.actionLinkLabel is string && data.actionLinkLabel.size() <= 40)) &&
-        (!data.keys().hasAny(['actionLinkUrl']) || (data.actionLinkUrl is string && data.actionLinkUrl.size() <= 300)) &&
+        (!data.keys().hasAny(['actionLinkUrl']) || (data.actionLinkUrl is string && data.actionLinkUrl.size() <= 300 && (data.actionLinkUrl == '' || data.actionLinkUrl.matches('^(/$|/[^/].*|https?://.+)$')))) &&
         isValidPollOptionsList(data.options) &&
         data.optionCounts is map &&
         data.optionCounts.size() >= 2 &&

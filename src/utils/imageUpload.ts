@@ -153,7 +153,9 @@ export async function processLocalImageFile(
     outputDataUrl = canvas.toDataURL(stepFormat, currentQuality);
   }
 
-  if (outputDataUrl.length > maxDataUrlLength) {
+  let scaleAttempts = 0;
+  while (outputDataUrl.length > maxDataUrlLength && scaleAttempts < 5 && (targetW > 48 || targetH > 48)) {
+    scaleAttempts += 1;
     const scale = 0.72;
     const smallerW = Math.max(1, Math.round(targetW * scale));
     const smallerH = Math.max(1, Math.round(targetH * scale));
@@ -163,11 +165,10 @@ export async function processLocalImageFile(
     ctx.drawImage(img, 0, 0, smallerW, smallerH);
     targetW = smallerW;
     targetH = smallerH;
-    outputDataUrl = canvas.toDataURL(stepFormat, 0.7);
-  }
-
-  if (outputDataUrl.length > maxDataUrlLength) {
-    outputDataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    outputDataUrl = canvas.toDataURL(stepFormat, Math.max(0.48, 0.72 - scaleAttempts * 0.06));
+    if (outputDataUrl.length > maxDataUrlLength) {
+      outputDataUrl = canvas.toDataURL('image/jpeg', Math.max(0.45, 0.68 - scaleAttempts * 0.05));
+    }
   }
 
   return {
