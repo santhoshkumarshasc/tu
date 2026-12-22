@@ -8,13 +8,16 @@ import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRo
 import {
   discordBotPresence,
   isValidDiscordStreamUrl,
+  type DiscordBotActivityType,
+  type DiscordBotGatewayState,
+  type DiscordBotPresenceConfig,
+  type DiscordBotPresenceStatus,
+  type DiscordBotSavedStatus,
 } from '../src/server/discordBotPresence.js';
 import {
-  applyRuntimeEnvUpdates,
-  clearRuntimeEnvKey,
   hasAdminRuntimeOverride,
+  hydrateRuntimeEnvFromStore,
   isAllowedEnvKey,
-  listEnvVarStatuses,
   type AllowedEnvKey,
 } from '../src/server/runtimeEnvConfig.js';
 
@@ -313,19 +316,6 @@ const discordBotPresenceUpdateSchema = z.object({
 
 const discordBotOfflineSchema = z.object({
   disableAutoConnect: z.boolean().optional(),
-});
-
-const adminEnvUpdateSchema = z.object({
-  updates: z.object({
-    DISCORD_BOT_TOKEN: z.string().max(240).optional(),
-    DISCORD_CLIENT_ID: z.string().max(60).optional(),
-    DISCORD_CLIENT_SECRET: z.string().max(240).optional(),
-    DISCORD_GUILD_ID: z.string().max(60).optional(),
-    DISCORD_WEBHOOK_URL: z.string().max(320).optional(),
-    MINECRAFT_PLUGIN_SECRET: z.string().max(240).optional(),
-    APP_URL: z.string().max(260).optional(),
-  }),
-  autoConnectBot: z.boolean().optional(),
 });
 
 const discordMediaSyncApiSchema = z.object({
@@ -729,15 +719,39 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
   };
 }
 
+function parseSafeOriginUrl(raw: string): string {
+  const clean = raw.trim().replace(/\/+$/, '');
+  if (!clean || clean === 'MY_APP_URL') return '';
+  try {
+    const parsed = new URL(clean.includes('://') ? clean : `https://${clean}`);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 function resolveAppOrigin(req: express.Request): string {
-  const configured = (process.env.APP_URL || '').replace(/\/+$/, '');
+  const configured = parseSafeOriginUrl(process.env.APP_URL || '');
   if (configured) return configured;
-  const vercelUrl = (process.env.VERCEL_URL || '').replace(/\/+$/, '');
-  if (vercelUrl) return `https://${vercelUrl}`;
-  const host = req.headers.host;
-  if (host) {
+  const prodUrl = parseSafeOriginUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL || '');
+  if (prodUrl) return prodUrl;
+  const vercelUrl = parseSafeOriginUrl(process.env.VERCEL_URL || '');
+  if (vercelUrl) return vercelUrl;
+  const rawHost =
+    (typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host']
+      : req.headers.host) || '';
+  const host = rawHost.split(',')[0]?.trim() || '';
+  if (host && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(host)) {
     const protoHeader = req.headers['x-forwarded-proto'];
-    const proto = typeof protoHeader === 'string' ? protoHeader.split(',')[0].trim() : 'https';
+    const rawProto =
+      typeof protoHeader === 'string' ? protoHeader.split(',')[0].trim().toLowerCase() : 'https';
+    const isLocal = host.startsWith('localhost') || host.startsWith('127.0.0.1');
+    const proto =
+      rawProto === 'http' || rawProto === 'https' ? rawProto : isLocal ? 'http' : 'https';
     return `${proto}://${host}`;
   }
   return 'https://youtube.com';
@@ -761,6 +775,60 @@ function parseFirestoreField(field: Record<string, unknown> | undefined): unknow
   if ('doubleValue' in field) return Number(field.doubleValue);
   if ('timestampValue' in field) return String(field.timestampValue);
   return undefined;
+}
+
+function parseFirestoreBotPresence(
+  field: Record<string, unknown> | undefined
+): Partial<DiscordBotPresenceConfig> | null {
+  if (!field || !('mapValue' in field)) return null;
+  const fields = (field.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)
+    ?.fields;
+  if (!fields || typeof fields !== 'object') return null;
+  const statusRaw = parseFirestoreField(fields.status);
+  const activityRaw = parseFirestoreField(fields.activityType);
+  const activityTextRaw = parseFirestoreField(fields.activityText);
+  const streamUrlRaw = parseFirestoreField(fields.streamUrl);
+  const autoConnectRaw = parseFirestoreField(fields.autoConnect);
+  return {
+    ...(typeof autoConnectRaw === 'boolean' ? { autoConnect: autoConnectRaw } : {}),
+    ...(typeof statusRaw === 'string'
+      ? { status: statusRaw as DiscordBotPresenceStatus }
+      : {}),
+    ...(typeof activityRaw === 'string'
+      ? { activityType: activityRaw as DiscordBotActivityType }
+      : {}),
+    ...(typeof activityTextRaw === 'string' ? { activityText: activityTextRaw } : {}),
+    ...(typeof streamUrlRaw === 'string' ? { streamUrl: streamUrlRaw } : {}),
+  };
+}
+
+function parseFirestoreSavedBotStatuses(
+  field: Record<string, unknown> | undefined
+): DiscordBotSavedStatus[] {
+  if (!field || !('arrayValue' in field)) return [];
+  const values = (field.arrayValue as { values?: Array<Record<string, unknown>> } | undefined)
+    ?.values;
+  if (!Array.isArray(values)) return [];
+  const out: DiscordBotSavedStatus[] = [];
+  for (const entry of values.slice(0, 8)) {
+    const mapFields = (entry.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)
+      ?.fields;
+    if (!mapFields) continue;
+    const status = parseFirestoreField(mapFields.status);
+    const activityType = parseFirestoreField(mapFields.activityType);
+    const activityText = parseFirestoreField(mapFields.activityText);
+    const streamUrl = parseFirestoreField(mapFields.streamUrl);
+    const savedAt = parseFirestoreField(mapFields.savedAt);
+    if (typeof status !== 'string' || typeof activityType !== 'string') continue;
+    out.push({
+      status: status as DiscordBotPresenceStatus,
+      activityType: activityType as DiscordBotActivityType,
+      activityText: typeof activityText === 'string' ? activityText : '',
+      streamUrl: typeof streamUrl === 'string' ? streamUrl : '',
+      savedAt: typeof savedAt === 'string' && savedAt ? savedAt : new Date().toISOString(),
+    });
+  }
+  return out;
 }
 
 function parseFirestorePermissions(
@@ -1069,11 +1137,270 @@ export function createApiApp(): express.Express {
             DEFAULT_DISCORD_CONFIG.notifyApplicantStatusDm
         ),
       };
+      const remotePresence = parseFirestoreBotPresence(f.botPresence);
+      const remoteHistory = parseFirestoreSavedBotStatuses(f.previousBotStatuses);
+      if (remotePresence || remoteHistory.length > 0) {
+        discordBotPresence.hydrateFromRemote(remotePresence, remoteHistory);
+      }
       cachedDiscordRelay = resolved;
       return resolved;
     } catch {
       return null;
     }
+  }
+
+  async function writeDiscordBotPresenceToFirestore(
+    idToken: string,
+    uid: string,
+    gatewayState: DiscordBotGatewayState
+  ): Promise<void> {
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/admin_integrations/discord`;
+      const docName = `projects/${firebaseConfig.projectId}/databases/${dbId}/documents/admin_integrations/discord`;
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents:commit`;
+
+      const checkResp = await fetch(docUrl, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const docExists = checkResp.ok;
+
+      const botPresenceField = {
+        mapValue: {
+          fields: {
+            autoConnect: { booleanValue: Boolean(gatewayState.presence.autoConnect) },
+            status: { stringValue: String(gatewayState.presence.status || 'online') },
+            activityType: { stringValue: String(gatewayState.presence.activityType || 'playing') },
+            activityText: {
+              stringValue: String(gatewayState.presence.activityText || '').slice(0, 128),
+            },
+            streamUrl: { stringValue: String(gatewayState.presence.streamUrl || '').slice(0, 240) },
+            updatedAt: { stringValue: new Date().toISOString().slice(0, 40) },
+          },
+        },
+      };
+
+      const historyValues = (gatewayState.previousStatuses || []).slice(0, 8).map((item) => ({
+        mapValue: {
+          fields: {
+            status: { stringValue: String(item.status || 'online') },
+            activityType: { stringValue: String(item.activityType || 'playing') },
+            activityText: { stringValue: String(item.activityText || '').slice(0, 128) },
+            streamUrl: { stringValue: String(item.streamUrl || '').slice(0, 240) },
+            savedAt: {
+              stringValue: String(item.savedAt || new Date().toISOString()).slice(0, 40),
+            },
+          },
+        },
+      }));
+      const previousBotStatusesField = {
+        arrayValue: historyValues.length > 0 ? { values: historyValues } : {},
+      };
+
+      const writePayload = docExists
+        ? {
+            update: {
+              name: docName,
+              fields: {
+                id: { stringValue: 'discord' },
+                botPresence: botPresenceField,
+                previousBotStatuses: previousBotStatusesField,
+                updatedBy: { stringValue: uid },
+              },
+            },
+            updateMask: {
+              fieldPaths: [
+                'id',
+                'botPresence',
+                'previousBotStatuses',
+                'updatedBy',
+                'updatedAt',
+              ],
+            },
+            updateTransforms: [
+              {
+                fieldPath: 'updatedAt',
+                setToServerValue: 'REQUEST_TIME',
+              },
+            ],
+          }
+        : {
+            update: {
+              name: docName,
+              fields: {
+                id: { stringValue: 'discord' },
+                enabled: { booleanValue: Boolean(DEFAULT_DISCORD_CONFIG.enabled) },
+                webhookUrl: { stringValue: String(DEFAULT_DISCORD_CONFIG.webhookUrl || '') },
+                botUsername: { stringValue: String(DEFAULT_DISCORD_CONFIG.botUsername || 'Tamil Ulagam SMP Bot') },
+                avatarUrl: { stringValue: String(DEFAULT_DISCORD_CONFIG.avatarUrl || '') },
+                mentionRoleId: { stringValue: String(DEFAULT_DISCORD_CONFIG.mentionRoleId || '') },
+                embedColor: { stringValue: String(DEFAULT_DISCORD_CONFIG.embedColor || '#047857') },
+                notifyOnSubmitted: { booleanValue: Boolean(DEFAULT_DISCORD_CONFIG.notifyOnSubmitted) },
+                notifyOnStatusChange: { booleanValue: Boolean(DEFAULT_DISCORD_CONFIG.notifyOnStatusChange) },
+                notifyOnAdminInvite: { booleanValue: Boolean(DEFAULT_DISCORD_CONFIG.notifyOnAdminInvite) },
+                dmEnabled: { booleanValue: Boolean(DEFAULT_DISCORD_CONFIG.dmEnabled) },
+                dmRecipientUserIds: { stringValue: String(DEFAULT_DISCORD_CONFIG.dmRecipientUserIds || '') },
+                botToken: { stringValue: '' },
+                notifyApplicantStatusDm: { booleanValue: Boolean(DEFAULT_DISCORD_CONFIG.notifyApplicantStatusDm) },
+                botPresence: botPresenceField,
+                previousBotStatuses: previousBotStatusesField,
+                updatedBy: { stringValue: uid },
+              },
+            },
+            updateTransforms: [
+              {
+                fieldPath: 'updatedAt',
+                setToServerValue: 'REQUEST_TIME',
+              },
+            ],
+          };
+
+      await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ writes: [writePayload] }),
+      });
+    } catch {
+      // Non-fatal Firestore sync fallback — local disk persistence remains active.
+    }
+  }
+
+  let lastEnvHydratedAt = 0;
+
+  async function readEnvConfigFromFirestore(
+    idToken: string
+  ): Promise<{ exists: boolean; values: Partial<Record<AllowedEnvKey, string>> } | null> {
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/admin_integrations/env_config`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (resp.status === 404) {
+        return { exists: false, values: {} };
+      }
+      if (!resp.ok) {
+        return null;
+      }
+      const docJson = (await resp.json()) as {
+        fields?: {
+          values?: {
+            mapValue?: {
+              fields?: Record<string, Record<string, unknown>>;
+            };
+          };
+        };
+      };
+      const mapFields = docJson.fields?.values?.mapValue?.fields || {};
+      const out: Partial<Record<AllowedEnvKey, string>> = {};
+      for (const [k, v] of Object.entries(mapFields)) {
+        if (!isAllowedEnvKey(k)) continue;
+        const parsedVal = parseFirestoreField(v);
+        if (typeof parsedVal === 'string' && parsedVal.trim()) {
+          out[k] = parsedVal.trim();
+        }
+      }
+      return { exists: true, values: out };
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeEnvConfigToFirestore(
+    idToken: string,
+    uid: string,
+    values: Partial<Record<AllowedEnvKey, string>>
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const docName = `projects/${firebaseConfig.projectId}/databases/${dbId}/documents/admin_integrations/env_config`;
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents:commit`;
+
+      const mapFields: Record<string, { stringValue: string }> = {};
+      for (const [k, v] of Object.entries(values)) {
+        if (!isAllowedEnvKey(k) || typeof v !== 'string' || !v.trim()) continue;
+        mapFields[k] = { stringValue: v.trim() };
+      }
+
+      const resp = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: docName,
+                fields: {
+                  id: { stringValue: 'env_config' },
+                  values:
+                    Object.keys(mapFields).length > 0
+                      ? { mapValue: { fields: mapFields } }
+                      : { mapValue: {} },
+                  updatedBy: { stringValue: uid },
+                },
+              },
+              updateTransforms: [
+                {
+                  fieldPath: 'updatedAt',
+                  setToServerValue: 'REQUEST_TIME',
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (!resp.ok) {
+        let msg = `Firestore returned HTTP ${resp.status}`;
+        try {
+          const errJson = (await resp.json()) as { error?: { message?: string } };
+          if (errJson?.error?.message) {
+            msg = errJson.error.message;
+          }
+        } catch {
+          // keep default msg
+        }
+        return { ok: false, error: msg };
+      }
+
+      lastEnvHydratedAt = Date.now();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to save integration config to Firestore.',
+      };
+    }
+  }
+
+  async function hydrateEnvConfigFromFirestore(
+    idToken: string,
+    force = false
+  ): Promise<Partial<Record<AllowedEnvKey, string>> | null> {
+    if (!force && lastEnvHydratedAt > 0 && Date.now() - lastEnvHydratedAt < 60_000) {
+      return null;
+    }
+    const stored = await readEnvConfigFromFirestore(idToken);
+    if (!stored) return null;
+    lastEnvHydratedAt = Date.now();
+    if (stored.exists) {
+      hydrateRuntimeEnvFromStore(stored.values, { overwriteLocal: false });
+    }
+    return stored.values;
   }
 
   async function readApplicationAsAdmin(
@@ -1468,7 +1795,7 @@ export function createApiApp(): express.Express {
         ok: false,
         sentCount: 0,
         error:
-          'DISCORD_BOT_TOKEN is not configured. Enter your Bot Token in the Admin Panel Discord tab or set it on the server.',
+          'Discord Bot Token is not configured. Save your Bot Token in Admin → Discord Bot first.',
       };
     }
 
@@ -1703,6 +2030,9 @@ export function createApiApp(): express.Express {
       return;
     }
     const admin = authResult.caller;
+    if (admin.permissions.manageDiscord) {
+      await hydrateEnvConfigFromFirestore(admin.idToken, false);
+    }
     const adminConfig = admin.permissions.manageDiscord
       ? await readDiscordConfigAsAdmin(admin.idToken)
       : null;
@@ -1778,6 +2108,9 @@ export function createApiApp(): express.Express {
       return;
     }
     const admin = authResult.caller;
+    if (admin.permissions.manageDiscord) {
+      await hydrateEnvConfigFromFirestore(admin.idToken, false);
+    }
 
     const parsed = discordBotInfoApiSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -1936,17 +2269,24 @@ export function createApiApp(): express.Express {
       return;
     }
     const admin = authResult.caller;
+    let storedConfig: DiscordRelayConfig | null = null;
+    if (admin.permissions.manageDiscord) {
+      await hydrateEnvConfigFromFirestore(admin.idToken, false);
+      storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    }
     const current = discordBotPresence.getState();
     if (
       current.presence.autoConnect &&
       current.connectionState !== 'online' &&
       current.connectionState !== 'connecting'
     ) {
-      const token = await resolveBotTokenForGateway(
-        admin.idToken,
-        undefined,
-        Boolean(admin.permissions.manageDiscord)
-      );
+      const token =
+        getEffectiveBotToken({ storedConfig }).token ||
+        (await resolveBotTokenForGateway(
+          admin.idToken,
+          undefined,
+          Boolean(admin.permissions.manageDiscord)
+        ));
       if (token) {
         discordBotPresence.syncActiveTokenIfChanged(token);
       }
@@ -1961,16 +2301,21 @@ export function createApiApp(): express.Express {
       return;
     }
     const admin = authResult.caller;
+    await hydrateEnvConfigFromFirestore(admin.idToken, false);
     const parsed = discordBotOnlineSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
       return;
     }
-    const token = await resolveBotTokenForGateway(admin.idToken, parsed.data.botToken, true);
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const token = getEffectiveBotToken({
+      inputToken: parsed.data.botToken,
+      storedConfig,
+    }).token;
     if (!token) {
       res.status(400).json({
         ok: false,
-        error: 'Enter or save a Discord Bot Token first, or configure DISCORD_BOT_TOKEN.',
+        error: 'Enter or save a Discord Bot Token in Admin → Discord Bot first.',
         botGateway: discordBotPresence.getState(),
       });
       return;
@@ -1984,6 +2329,7 @@ export function createApiApp(): express.Express {
       res.status(400).json({ ok: false, error: botGateway.lastError, botGateway });
       return;
     }
+    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
     res.json({ ok: true, botGateway });
   });
 
@@ -1993,14 +2339,17 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
+    const admin = authResult.caller;
     const parsed = discordBotOfflineSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
       return;
     }
+    await readDiscordConfigAsAdmin(admin.idToken);
     const botGateway = discordBotPresence.disconnect({
       disableAutoConnect: parsed.data.disableAutoConnect ?? true,
     });
+    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
     res.json({ ok: true, botGateway });
   });
 
@@ -2016,11 +2365,11 @@ export function createApiApp(): express.Express {
       res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
       return;
     }
-    const tokenIfOffline = await resolveBotTokenForGateway(
-      admin.idToken,
-      parsed.data.botToken,
-      true
-    );
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const tokenIfOffline = getEffectiveBotToken({
+      inputToken: parsed.data.botToken,
+      storedConfig,
+    }).token;
     const { state: botGateway, liveUpdated } = await discordBotPresence.updatePresence(
       {
         autoConnect: parsed.data.autoConnect,
@@ -2031,163 +2380,24 @@ export function createApiApp(): express.Express {
       },
       tokenIfOffline
     );
+    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
     res.json({ ok: true, liveUpdated, botGateway });
   });
 
-  app.get('/api/admin/env-config', async (req, res) => {
+  app.delete('/api/discord/bot-status/history', async (req, res) => {
     const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
     if (!authResult.ok) {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
     const admin = authResult.caller;
-    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
-    const botInfo = getEffectiveBotToken({ storedConfig });
-    const webhookInfo = getEffectiveWebhookUrl({ storedConfig });
-    res.json({
-      ok: true,
-      vars: listEnvVarStatuses(),
-      botGateway: discordBotPresence.getState(),
-      botTokenSource: botInfo.source,
-      webhookSource: webhookInfo.source,
-      effectiveGuildId: (process.env.DISCORD_GUILD_ID || '').trim(),
-    });
-  });
-
-  app.post('/api/admin/env-config', async (req, res) => {
-    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
-    if (!authResult.ok) {
-      res.status(authResult.status).json({ error: authResult.error });
-      return;
-    }
-    const admin = authResult.caller;
-    const parsed = adminEnvUpdateSchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
-      return;
-    }
-
-    const result = applyRuntimeEnvUpdates(
-      parsed.data.updates as Partial<Record<AllowedEnvKey, string>>
-    );
-    if (!result.ok) {
-      res.status(400).json({ ok: false, error: result.error });
-      return;
-    }
-
-    if (result.updatedKeys.length === 0) {
-      res.status(400).json({
-        ok: false,
-        error: 'Enter at least one non-empty secret or environment value to apply.',
-      });
-      return;
-    }
-
-    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
-    if (
-      result.updatedKeys.includes('DISCORD_BOT_TOKEN') ||
-      result.updatedKeys.includes('DISCORD_WEBHOOK_URL')
-    ) {
-      const baseRelay: DiscordRelayConfig = cachedDiscordRelay ||
-        storedConfig || {
-          enabled: Boolean((process.env.DISCORD_WEBHOOK_URL || '').trim()),
-          webhookUrl: '',
-          botUsername: 'Tamil Ulagam SMP Bot',
-          avatarUrl: '',
-          mentionRoleId: '',
-          embedColor: '#047857',
-          notifyOnSubmitted: true,
-          notifyOnStatusChange: true,
-          notifyOnAdminInvite: true,
-          dmEnabled: false,
-          dmRecipientUserIds: '',
-          botToken: '',
-          notifyApplicantStatusDm: true,
-        };
-      cachedDiscordRelay = {
-        ...baseRelay,
-        ...(result.updatedKeys.includes('DISCORD_BOT_TOKEN')
-          ? { botToken: normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '') }
-          : {}),
-        ...(result.updatedKeys.includes('DISCORD_WEBHOOK_URL')
-          ? { webhookUrl: (process.env.DISCORD_WEBHOOK_URL || '').trim(), enabled: true }
-          : {}),
-      };
-    }
-
-    let botGateway = discordBotPresence.getState();
-    let botConnectError: string | null = null;
-    const shouldReconnectBot =
-      result.updatedKeys.includes('DISCORD_BOT_TOKEN') &&
-      parsed.data.autoConnectBot !== false;
-    if (shouldReconnectBot) {
-      const nextBotToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
-      if (nextBotToken) {
-        botGateway = await discordBotPresence.connect(nextBotToken, {
-          forceReconnect: true,
-          enableAutoConnect: true,
-          waitForReady: true,
-        });
-        if (botGateway.connectionState === 'error' && botGateway.lastError) {
-          botConnectError = botGateway.lastError;
-        }
-      }
-    }
-
-    const botInfo = getEffectiveBotToken({ storedConfig });
-    const webhookInfo = getEffectiveWebhookUrl({ storedConfig });
-    res.json({
-      ok: true,
-      updatedKeys: result.updatedKeys,
-      vars: result.statuses,
-      botGateway,
-      botTokenSource: botInfo.source,
-      webhookSource: webhookInfo.source,
-      effectiveGuildId: (process.env.DISCORD_GUILD_ID || '').trim(),
-      ...(botConnectError ? { botConnectError } : {}),
-    });
-  });
-
-  app.delete('/api/admin/env-config/:key', async (req, res) => {
-    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
-    if (!authResult.ok) {
-      res.status(authResult.status).json({ error: authResult.error });
-      return;
-    }
-    const admin = authResult.caller;
-    const rawKey = String(req.params.key || '').trim();
-    if (!isAllowedEnvKey(rawKey)) {
-      res.status(400).json({ ok: false, error: 'Unsupported environment variable key.' });
-      return;
-    }
-    const vars = clearRuntimeEnvKey(rawKey);
-    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
-    if (rawKey === 'DISCORD_BOT_TOKEN') {
-      const fallbackToken = getEffectiveBotToken({ storedConfig }).token;
-      if (cachedDiscordRelay) {
-        cachedDiscordRelay = { ...cachedDiscordRelay, botToken: fallbackToken };
-      }
-      if (fallbackToken) {
-        discordBotPresence.syncActiveTokenIfChanged(fallbackToken);
-      } else {
-        discordBotPresence.disconnect({ disableAutoConnect: false });
-      }
-    }
-    if (rawKey === 'DISCORD_WEBHOOK_URL' && cachedDiscordRelay) {
-      const fallbackWebhook = getEffectiveWebhookUrl({ storedConfig }).url;
-      cachedDiscordRelay = { ...cachedDiscordRelay, webhookUrl: fallbackWebhook };
-    }
-    const botInfo = getEffectiveBotToken({ storedConfig });
-    const webhookInfo = getEffectiveWebhookUrl({ storedConfig });
-    res.json({
-      ok: true,
-      clearedKey: rawKey,
-      vars,
-      botGateway: discordBotPresence.getState(),
-      botTokenSource: botInfo.source,
-      webhookSource: webhookInfo.source,
-      effectiveGuildId: (process.env.DISCORD_GUILD_ID || '').trim(),
-    });
+    await readDiscordConfigAsAdmin(admin.idToken);
+    const rawIdx = req.query.index;
+    const index =
+      typeof rawIdx === 'string' && /^\d+$/.test(rawIdx.trim()) ? Number(rawIdx.trim()) : undefined;
+    const botGateway = discordBotPresence.clearPreviousStatuses(index);
+    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
+    res.json({ ok: true, botGateway });
   });
 
   app.post('/api/discord/test', async (req, res) => {
@@ -2360,7 +2570,7 @@ export function createApiApp(): express.Express {
       res.status(400).json({
         ok: false,
         error:
-          'Discord Bot Token is not configured yet. Set DISCORD_BOT_TOKEN in the Discord Notifications tab first.',
+          'Discord Bot Token is not configured yet. Save your Bot Token in Admin → Discord Bot first.',
       });
       return;
     }
@@ -2440,7 +2650,7 @@ export function createApiApp(): express.Express {
       res.status(400).json({
         ok: false,
         error:
-          'Discord Bot Token is not configured yet. Enter DISCORD_BOT_TOKEN in the Discord Notifications tab first.',
+          'Discord Bot Token is not configured yet. Save your Bot Token in Admin → Discord Bot first.',
       });
       return;
     }
@@ -2967,6 +3177,40 @@ export function createApiApp(): express.Express {
     verifyAdminWithPermission,
     getDiscordBotToken: async (adminIdToken?: string) => {
       return resolveBotTokenForGateway(adminIdToken, undefined, Boolean(adminIdToken));
+    },
+    hydrateAdminConfig: async (adminIdToken: string) => {
+      await hydrateEnvConfigFromFirestore(adminIdToken, false);
+    },
+    saveAdminIntegrationsConfig: async (adminIdToken, adminUid, patch) => {
+      const existingStore = await readEnvConfigFromFirestore(adminIdToken);
+      const nextValues: Partial<Record<AllowedEnvKey, string>> = {
+        ...(existingStore?.values || {}),
+      };
+      if (patch.discordClientId !== undefined) {
+        const cleanId = patch.discordClientId.trim();
+        if (cleanId) {
+          nextValues.DISCORD_CLIENT_ID = cleanId;
+          process.env.DISCORD_CLIENT_ID = cleanId;
+        }
+      }
+      if (patch.discordClientSecret !== undefined) {
+        const cleanSecret = patch.discordClientSecret.trim();
+        if (cleanSecret) {
+          nextValues.DISCORD_CLIENT_SECRET = cleanSecret;
+          process.env.DISCORD_CLIENT_SECRET = cleanSecret;
+        }
+      }
+      if (patch.discordGuildId !== undefined) {
+        const cleanGuild = patch.discordGuildId.trim();
+        if (cleanGuild) {
+          nextValues.DISCORD_GUILD_ID = cleanGuild;
+          process.env.DISCORD_GUILD_ID = cleanGuild;
+        } else {
+          delete nextValues.DISCORD_GUILD_ID;
+          delete process.env.DISCORD_GUILD_ID;
+        }
+      }
+      await writeEnvConfigToFirestore(adminIdToken, adminUid, nextValues);
     },
     onPlayerVerifiedWebhook: async ({
       minecraftName,

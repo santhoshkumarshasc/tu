@@ -6,27 +6,33 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  History,
   Image as ImageIcon,
   Loader2,
   MessageSquare,
   Power,
   Radio,
   RefreshCw,
+  RotateCcw,
   Save,
   Send,
   Server,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_DISCORD_CONFIG,
   type DiscordBotActivityType,
   type DiscordBotGatewayState,
   type DiscordBotPresenceStatus,
+  type DiscordBotSavedStatus,
   type DiscordNotificationConfig,
 } from '../../types';
 import {
   bringDiscordBotOnline,
+  deleteDiscordBotPreviousStatus,
   fetchDiscordBotGatewayStatus,
   saveDiscordConfig,
   sendTestDiscordDmNotification,
@@ -42,7 +48,6 @@ import {
 import { normalizeDiscordBotToken } from '../../validation/schemas';
 import { loadCustomPortalMedia, saveCustomPortalMedia } from '../../utils/imageUpload';
 import { ImageUploadField } from '../ImageUploadField';
-import { LiveEnvConfigCard } from './LiveEnvConfigCard';
 
 interface DiscordNotificationsPanelProps {
   channelName: string;
@@ -98,13 +103,20 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
 
   // Live Discord Gateway presence state
   const [gatewayState, setGatewayState] = useState<DiscordBotGatewayState | null>(null);
-  const [presenceStatus, setPresenceStatus] = useState<DiscordBotPresenceStatus>('online');
-  const [activityType, setActivityType] = useState<DiscordBotActivityType>('playing');
-  const [activityText, setActivityText] = useState('Tamil Ulagam SMP');
-  const [streamUrl, setStreamUrl] = useState('');
-  const [autoConnect, setAutoConnect] = useState(true);
+  const [presenceStatus, setPresenceStatus] = useState<DiscordBotPresenceStatus>(
+    active.botPresence?.status ?? 'online'
+  );
+  const [activityType, setActivityType] = useState<DiscordBotActivityType>(
+    active.botPresence?.activityType ?? 'playing'
+  );
+  const [activityText, setActivityText] = useState(
+    active.botPresence?.activityText ?? 'Tamil Ulagam SMP'
+  );
+  const [streamUrl, setStreamUrl] = useState(active.botPresence?.streamUrl ?? '');
+  const [autoConnect, setAutoConnect] = useState(active.botPresence?.autoConnect ?? true);
   const [togglingOnline, setTogglingOnline] = useState(false);
   const [updatingPresence, setUpdatingPresence] = useState(false);
+  const [restoringHistoryIndex, setRestoringHistoryIndex] = useState<number | null>(null);
   const hydratedPresenceRef = useRef(false);
 
   const hydratePresenceForm = useCallback((state: DiscordBotGatewayState) => {
@@ -555,7 +567,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
       setBanner({
         type: 'success',
         text: liveUpdated
-          ? 'Bot status updated live on Discord!'
+          ? 'Bot status updated live on Discord and saved to history!'
           : next.connected
           ? 'Bot status saved and synced.'
           : 'Bot status saved. Click "Go Online" to push it live on Discord.',
@@ -567,6 +579,53 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
       });
     } finally {
       setUpdatingPresence(false);
+    }
+  };
+
+  const handleRestorePreviousStatus = async (target: DiscordBotSavedStatus, index = 0) => {
+    setBanner(null);
+    setRestoringHistoryIndex(index);
+    setPresenceStatus(target.status);
+    setActivityType(target.activityType);
+    setActivityText(target.activityText);
+    setStreamUrl(target.streamUrl);
+    try {
+      const cleanToken = normalizeDiscordBotToken(botToken);
+      const { botGateway: next, liveUpdated } = await updateDiscordBotPresence({
+        status: target.status,
+        activityType: target.activityType,
+        activityText: target.activityText,
+        streamUrl: target.streamUrl,
+        autoConnect,
+        botToken: cleanToken || undefined,
+      });
+      setGatewayState(next);
+      setBanner({
+        type: 'success',
+        text: liveUpdated
+          ? `Restored previous status "${target.activityText || target.status}" live on Discord!`
+          : `Restored previous status "${target.activityText || target.status}".`,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to restore previous Discord Bot status.',
+      });
+    } finally {
+      setRestoringHistoryIndex(null);
+    }
+  };
+
+  const handleDeletePreviousStatus = async (index?: number) => {
+    setBanner(null);
+    try {
+      const next = await deleteDiscordBotPreviousStatus(index);
+      setGatewayState(next);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to remove saved bot status.',
+      });
     }
   };
 
@@ -599,6 +658,47 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
     : '';
   const isGatewayOnline = gatewayState?.connectionState === 'online';
   const isGatewayConnecting = gatewayState?.connectionState === 'connecting';
+  const savedPreviousStatuses: DiscordBotSavedStatus[] =
+    gatewayState?.previousStatuses && gatewayState.previousStatuses.length > 0
+      ? gatewayState.previousStatuses
+      : discordConfig?.previousBotStatuses || [];
+  const latestPreviousStatus: DiscordBotSavedStatus | null =
+    gatewayState?.previousStatus ?? savedPreviousStatuses[0] ?? null;
+
+  const formatActivitySummary = (item: Pick<DiscordBotSavedStatus, 'activityType' | 'activityText' | 'status'>) => {
+    const prefix =
+      item.activityType === 'playing'
+        ? 'Playing'
+        : item.activityType === 'watching'
+        ? 'Watching'
+        : item.activityType === 'listening'
+        ? 'Listening to'
+        : item.activityType === 'competing'
+        ? 'Competing in'
+        : item.activityType === 'streaming'
+        ? 'Streaming'
+        : 'Custom';
+    return item.activityText.trim() ? `${prefix} ${item.activityText.trim()}` : `${prefix} (${item.status})`;
+  };
+
+  const getStatusDotColor = (status: DiscordBotPresenceStatus) => {
+    if (status === 'online') return 'bg-emerald-500';
+    if (status === 'idle') return 'bg-amber-400';
+    if (status === 'dnd') return 'bg-rose-500';
+    return 'bg-zinc-400';
+  };
+
+  const formatSavedTimestamp = (iso: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  };
 
   const statusPresets: Array<{
     label: string;
@@ -801,7 +901,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -811,9 +911,25 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               />
               Auto-connect on server startup
             </label>
+            {latestPreviousStatus && (
+              <button
+                type="button"
+                disabled={updatingPresence || restoringHistoryIndex !== null}
+                onClick={() => void handleRestorePreviousStatus(latestPreviousStatus, 0)}
+                title={`Restore previous status: ${formatActivitySummary(latestPreviousStatus)}`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase hover:border-emerald-600 disabled:opacity-50 transition-colors"
+              >
+                {restoringHistoryIndex === 0 ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5 site-accent-text" />
+                )}
+                Restore Previous
+              </button>
+            )}
             <button
               type="button"
-              disabled={updatingPresence}
+              disabled={updatingPresence || restoringHistoryIndex !== null}
               onClick={() => void handleUpdatePresence()}
               className="inline-flex items-center gap-1.5 px-4 py-2 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white shadow-[0_3px_0_var(--ink-color)] hover:-translate-y-0.5 disabled:opacity-50 transition-transform"
             >
@@ -826,31 +942,66 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
             </button>
           </div>
         </div>
-      </section>
 
-      <LiveEnvConfigCard
-        onEnvUpdated={(res) => {
-          if (res.botGateway) {
-            setGatewayState(res.botGateway);
-            setAutoConnect(res.botGateway.presence.autoConnect);
-          }
-          void warmDiscordServerRelay().then((info) => {
-            if (info) {
-              setRelayInfo(info);
-              if (info.botGateway) {
-                setGatewayState(info.botGateway);
-              }
-              if (info.dmBotConfigured && res.updatedKeys?.includes('DISCORD_BOT_TOKEN')) {
-                void performBotInfoSync({
-                  applyIdentity: false,
-                  showSuccessBanner: false,
-                  silentError: true,
-                });
-              }
-            }
-          });
-        }}
-      />
+        {savedPreviousStatuses.length > 0 && (
+          <div className="pt-3 border-t border-zinc-900/10 dark:border-zinc-700/80 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+                <History className="w-3.5 h-3.5 site-accent-text" />
+                Saved Previous Statuses ({savedPreviousStatuses.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleDeletePreviousStatus()}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-500 hover:text-rose-600 dark:text-zinc-400 dark:hover:text-rose-400 transition-colors"
+              >
+                <Trash2 className="w-3 h-3" />
+                Clear History
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              {savedPreviousStatuses.map((saved, idx) => (
+                <div
+                  key={`${saved.status}-${saved.activityType}-${saved.activityText}-${idx}`}
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 site-btn-radius border border-zinc-900/20 dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-left group hover:border-emerald-600 transition-colors"
+                >
+                  <button
+                    type="button"
+                    disabled={restoringHistoryIndex !== null || updatingPresence}
+                    onClick={() => void handleRestorePreviousStatus(saved, idx)}
+                    className="flex items-center gap-2 min-w-0 flex-1 text-left disabled:opacity-50"
+                    title="Click to restore and apply this status to the bot"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${getStatusDotColor(saved.status)}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-extrabold text-zinc-900 dark:text-zinc-100 truncate">
+                        {formatActivitySummary(saved)}
+                      </p>
+                      {saved.savedAt && (
+                        <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                          {restoringHistoryIndex === idx
+                            ? 'Restoring…'
+                            : formatSavedTimestamp(saved.savedAt)}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeletePreviousStatus(idx)}
+                    aria-label="Remove saved status"
+                    className="p-1 text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Configuration Form */}
@@ -884,7 +1035,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider mb-1.5">
-              Discord Channel Webhook URL (<code className="font-mono normal-case">DISCORD_WEBHOOK_URL</code>)
+              Discord Channel Webhook URL
             </label>
             <div className="flex gap-2">
               <input
@@ -1061,9 +1212,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
                   Discord Bot Direct Message (DM) Option
                 </p>
                 <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
-                  Send private Discord DMs to listed reviewer User IDs using your{' '}
-                  <code className="font-mono">DISCORD_BOT_TOKEN</code> configured below (or server
-                  env fallback).
+                  Send private Discord DMs to listed reviewer User IDs using your Discord Bot Token.
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 cursor-pointer px-3 py-1 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-xs font-extrabold uppercase">
@@ -1080,7 +1229,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                 <label className="block text-[11px] font-bold uppercase tracking-wider">
-                  Discord Bot Token (<code className="font-mono normal-case">DISCORD_BOT_TOKEN</code>)
+                  Discord Bot Token
                 </label>
                 <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600 dark:text-zinc-300 cursor-pointer">
                   <input
@@ -1413,22 +1562,17 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
             </p>
             <div className="space-y-2 text-zinc-700 dark:text-zinc-300">
               <p className="flex items-center justify-between gap-2">
-                <span>Active `DISCORD_WEBHOOK_URL`:</span>
+                <span>Webhook Relay:</span>
                 <strong className="font-mono flex items-center gap-1">
-                  {relayInfo?.webhookSource === 'admin_runtime' ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" /> Live Admin Override
-                    </>
-                  ) : relayInfo?.webhookSource === 'firestore' ? (
+                  {relayInfo?.webhookSource === 'admin_runtime' ||
+                  relayInfo?.webhookSource === 'firestore' ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
                     </>
-                  ) : relayInfo?.webhookSource === 'host_env' ? (
+                  ) : relayInfo?.webhookSource === 'host_env' || (enabled && webhookUrl) ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Active
                     </>
-                  ) : enabled && webhookUrl ? (
-                    'Ready'
                   ) : webhookUrl ? (
                     'Saved (Off)'
                   ) : (
@@ -1437,22 +1581,21 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
                 </strong>
               </p>
               <p className="flex items-center justify-between gap-2">
-                <span>Active `DISCORD_BOT_TOKEN`:</span>
+                <span>Discord Bot Token:</span>
                 <strong className="font-mono flex items-center gap-1">
-                  {relayInfo?.botTokenSource === 'admin_runtime' ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" /> Live Admin Override
-                    </>
-                  ) : relayInfo?.botTokenSource === 'firestore' || botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
+                  {relayInfo?.botTokenSource === 'admin_runtime' ||
+                  relayInfo?.botTokenSource === 'firestore' ||
+                  botToken.trim() ||
+                  relayInfo?.firestoreBotTokenConfigured ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
                     </>
                   ) : relayInfo?.botTokenSource === 'host_env' ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Active
                     </>
                   ) : (
-                    'Unset'
+                    'Not Set'
                   )}
                 </strong>
               </p>

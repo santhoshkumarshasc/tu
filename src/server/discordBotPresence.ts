@@ -23,6 +23,14 @@ export interface DiscordBotPresenceConfig {
   streamUrl: string;
 }
 
+export interface DiscordBotSavedStatus {
+  status: DiscordBotPresenceStatus;
+  activityType: DiscordBotActivityType;
+  activityText: string;
+  streamUrl: string;
+  savedAt: string;
+}
+
 export interface DiscordGatewayBotUser {
   id: string;
   username: string;
@@ -42,6 +50,8 @@ export interface DiscordBotGatewayState {
   lastError: string | null;
   botUser: DiscordGatewayBotUser | null;
   presence: DiscordBotPresenceConfig;
+  previousStatus: DiscordBotSavedStatus | null;
+  previousStatuses: DiscordBotSavedStatus[];
 }
 
 const DATA_DIR = process.env.VERCEL
@@ -49,6 +59,7 @@ const DATA_DIR = process.env.VERCEL
   : path.resolve(process.cwd(), '.data');
 const PRESENCE_FILE = path.join(DATA_DIR, 'discord-bot-presence.json');
 const GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
+const MAX_PREVIOUS_STATUSES = 8;
 
 const DEFAULT_PRESENCE_CONFIG: DiscordBotPresenceConfig = {
   autoConnect: true,
@@ -119,20 +130,102 @@ function sanitizePresenceConfig(input: Partial<DiscordBotPresenceConfig>): Disco
   return { autoConnect, status, activityType, activityText, streamUrl };
 }
 
-function loadPresenceConfigFromDisk(): DiscordBotPresenceConfig {
+function sanitizeSavedStatus(input: Partial<DiscordBotSavedStatus> | null | undefined): DiscordBotSavedStatus | null {
+  if (!input || typeof input !== 'object') return null;
+  const cleanPresence = sanitizePresenceConfig({
+    status: input.status,
+    activityType: input.activityType,
+    activityText: input.activityText,
+    streamUrl: input.streamUrl,
+  });
+  const savedAt =
+    typeof input.savedAt === 'string' && input.savedAt.trim()
+      ? input.savedAt.trim().slice(0, 40)
+      : new Date().toISOString();
+  return {
+    status: cleanPresence.status,
+    activityType: cleanPresence.activityType,
+    activityText: cleanPresence.activityText,
+    streamUrl: cleanPresence.streamUrl,
+    savedAt,
+  };
+}
+
+function isSameStatusSignature(
+  a: Pick<DiscordBotPresenceConfig, 'status' | 'activityType' | 'activityText' | 'streamUrl'>,
+  b: Pick<DiscordBotPresenceConfig, 'status' | 'activityType' | 'activityText' | 'streamUrl'>
+): boolean {
+  return (
+    a.status === b.status &&
+    a.activityType === b.activityType &&
+    a.activityText.trim() === b.activityText.trim() &&
+    a.streamUrl.trim() === b.streamUrl.trim()
+  );
+}
+
+function sanitizeSavedStatusList(input: unknown): DiscordBotSavedStatus[] {
+  if (!Array.isArray(input)) return [];
+  const deduped: DiscordBotSavedStatus[] = [];
+  for (const raw of input) {
+    const item = sanitizeSavedStatus(raw as Partial<DiscordBotSavedStatus>);
+    if (!item) continue;
+    if (deduped.some((existing) => isSameStatusSignature(existing, item))) continue;
+    deduped.push(item);
+    if (deduped.length >= MAX_PREVIOUS_STATUSES) break;
+  }
+  return deduped;
+}
+
+interface StoredPresenceDiskPayload extends DiscordBotPresenceConfig {
+  previousStatus?: DiscordBotSavedStatus | null;
+  previousStatuses?: DiscordBotSavedStatus[];
+}
+
+function loadPresenceConfigFromDisk(): {
+  presence: DiscordBotPresenceConfig;
+  previousStatus: DiscordBotSavedStatus | null;
+  previousStatuses: DiscordBotSavedStatus[];
+  loadedFromFile: boolean;
+} {
   try {
     if (!fs.existsSync(PRESENCE_FILE)) {
-      return { ...DEFAULT_PRESENCE_CONFIG };
+      return {
+        presence: { ...DEFAULT_PRESENCE_CONFIG },
+        previousStatus: null,
+        previousStatuses: [],
+        loadedFromFile: false,
+      };
     }
     const raw = fs.readFileSync(PRESENCE_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<DiscordBotPresenceConfig>;
-    return sanitizePresenceConfig(parsed);
+    const parsed = JSON.parse(raw) as Partial<StoredPresenceDiskPayload>;
+    const presence = sanitizePresenceConfig(parsed);
+    let previousStatuses = sanitizeSavedStatusList(parsed.previousStatuses);
+    const previousStatus =
+      sanitizeSavedStatus(parsed.previousStatus) ?? previousStatuses[0] ?? null;
+    if (previousStatus && !previousStatuses.some((s) => isSameStatusSignature(s, previousStatus))) {
+      previousStatuses = [previousStatus, ...previousStatuses].slice(0, MAX_PREVIOUS_STATUSES);
+    }
+    return {
+      presence,
+      previousStatus,
+      previousStatuses,
+      loadedFromFile: true,
+    };
   } catch {
-    return { ...DEFAULT_PRESENCE_CONFIG };
+    return {
+      presence: { ...DEFAULT_PRESENCE_CONFIG },
+      previousStatus: null,
+      previousStatuses: [],
+      loadedFromFile: false,
+    };
   }
 }
 
-function savePresenceConfigToDisk(config: DiscordBotPresenceConfig): void {
+function savePresenceConfigToDisk(
+  config: DiscordBotPresenceConfig,
+  previousStatus: DiscordBotSavedStatus | null,
+  previousStatuses: DiscordBotSavedStatus[]
+): void {
   try {
     const resolvedTarget = path.resolve(PRESENCE_FILE);
     if (!resolvedTarget.startsWith(DATA_DIR + path.sep)) {
@@ -141,12 +234,14 @@ function savePresenceConfigToDisk(config: DiscordBotPresenceConfig): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmpPath = `${resolvedTarget}.tmp.${process.pid}.${Date.now()}`;
     // Store ONLY non-secret presence settings — never write botToken to disk.
-    const safePayload: DiscordBotPresenceConfig = {
+    const safePayload: StoredPresenceDiskPayload = {
       autoConnect: config.autoConnect,
       status: config.status,
       activityType: config.activityType,
       activityText: config.activityText,
       streamUrl: config.streamUrl,
+      previousStatus: previousStatus ? { ...previousStatus } : null,
+      previousStatuses: previousStatuses.slice(0, MAX_PREVIOUS_STATUSES),
     };
     fs.writeFileSync(tmpPath, JSON.stringify(safePayload, null, 2), 'utf8');
     fs.renameSync(tmpPath, resolvedTarget);
@@ -245,11 +340,73 @@ class DiscordBotPresenceManager {
   private lastError: string | null = null;
   private botUser: DiscordGatewayBotUser | null = null;
   private presence: DiscordBotPresenceConfig;
+  private previousStatus: DiscordBotSavedStatus | null = null;
+  private previousStatuses: DiscordBotSavedStatus[] = [];
+  private localStateModified = false;
   private readyWaiters: Array<(state: DiscordBotGatewayState) => void> = [];
 
   constructor() {
-    this.presence = loadPresenceConfigFromDisk();
+    const loaded = loadPresenceConfigFromDisk();
+    this.presence = loaded.presence;
+    this.previousStatus = loaded.previousStatus;
+    this.previousStatuses = loaded.previousStatuses;
+    this.localStateModified = loaded.loadedFromFile;
     this.ensureWatchdog();
+  }
+
+  private persistToDisk(): void {
+    savePresenceConfigToDisk(this.presence, this.previousStatus, this.previousStatuses);
+  }
+
+  private recordPreviousStatus(prev: DiscordBotPresenceConfig): void {
+    const snapshot: DiscordBotSavedStatus = {
+      status: prev.status,
+      activityType: prev.activityType,
+      activityText: prev.activityText,
+      streamUrl: prev.streamUrl,
+      savedAt: new Date().toISOString(),
+    };
+    this.previousStatus = snapshot;
+    this.previousStatuses = [
+      snapshot,
+      ...this.previousStatuses.filter((item) => !isSameStatusSignature(item, snapshot)),
+    ].slice(0, MAX_PREVIOUS_STATUSES);
+  }
+
+  public hydrateFromRemote(
+    remotePresence?: Partial<DiscordBotPresenceConfig> | null,
+    remoteHistory?: DiscordBotSavedStatus[] | null
+  ): void {
+    let changed = false;
+    if (!this.localStateModified && remotePresence) {
+      this.presence = sanitizePresenceConfig(remotePresence);
+      this.localStateModified = true;
+      changed = true;
+    }
+    if (Array.isArray(remoteHistory) && remoteHistory.length > 0 && this.previousStatuses.length === 0) {
+      const sanitized = sanitizeSavedStatusList(remoteHistory);
+      if (sanitized.length > 0) {
+        this.previousStatuses = sanitized;
+        this.previousStatus = sanitized[0] ?? null;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.persistToDisk();
+    }
+  }
+
+  public clearPreviousStatuses(index?: number): DiscordBotGatewayState {
+    if (typeof index === 'number' && Number.isInteger(index) && index >= 0) {
+      this.previousStatuses = this.previousStatuses.filter((_, idx) => idx !== index);
+      this.previousStatus = this.previousStatuses[0] ?? null;
+    } else {
+      this.previousStatuses = [];
+      this.previousStatus = null;
+    }
+    this.localStateModified = true;
+    this.persistToDisk();
+    return this.getState();
   }
 
   private ensureWatchdog(): void {
@@ -290,6 +447,8 @@ class DiscordBotPresenceManager {
       lastError: this.lastError,
       botUser: this.botUser ? { ...this.botUser } : null,
       presence: { ...this.presence },
+      previousStatus: this.previousStatus ? { ...this.previousStatus } : null,
+      previousStatuses: this.previousStatuses.map((item) => ({ ...item })),
     };
   }
 
@@ -638,7 +797,8 @@ class DiscordBotPresenceManager {
 
     if (options?.enableAutoConnect) {
       this.presence = { ...this.presence, autoConnect: true };
-      savePresenceConfigToDisk(this.presence);
+      this.localStateModified = true;
+      this.persistToDisk();
     }
 
     const tokenChanged = this.activeToken !== cleanToken;
@@ -670,7 +830,8 @@ class DiscordBotPresenceManager {
   public disconnect(options?: { disableAutoConnect?: boolean }): DiscordBotGatewayState {
     if (options?.disableAutoConnect) {
       this.presence = { ...this.presence, autoConnect: false };
-      savePresenceConfigToDisk(this.presence);
+      this.localStateModified = true;
+      this.persistToDisk();
     }
     this.manualDisconnect = true;
     this.fatalError = false;
@@ -699,12 +860,17 @@ class DiscordBotPresenceManager {
     patch: Partial<DiscordBotPresenceConfig>,
     tokenIfOffline?: string
   ): Promise<{ state: DiscordBotGatewayState; liveUpdated: boolean }> {
+    const previousPresence = { ...this.presence };
     const nextConfig = sanitizePresenceConfig({
       ...this.presence,
       ...patch,
     });
+    if (!isSameStatusSignature(previousPresence, nextConfig)) {
+      this.recordPreviousStatus(previousPresence);
+    }
     this.presence = nextConfig;
-    savePresenceConfigToDisk(nextConfig);
+    this.localStateModified = true;
+    this.persistToDisk();
 
     if (patch.autoConnect === true && this.manualDisconnect) {
       this.manualDisconnect = false;

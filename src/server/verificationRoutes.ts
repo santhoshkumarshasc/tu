@@ -77,11 +77,18 @@ function pruneMapByExpiry<T extends { expiresAt: number }>(map: Map<string, T>, 
   }
 }
 
-function getConfiguredAppUrl(): string {
-  const raw = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  if (!raw || raw === 'MY_APP_URL') return '';
+function parseValidHostOrigin(protoRaw: string, hostRaw: string): string {
+  const host = hostRaw.split(',')[0]?.trim() || '';
+  if (!host || !/^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(host)) return '';
+  const protoCandidate = protoRaw.split(',')[0]?.trim().toLowerCase();
+  const isLocal = host.startsWith('localhost') || host.startsWith('127.0.0.1');
+  const proto = protoCandidate === 'http' || protoCandidate === 'https'
+    ? protoCandidate
+    : isLocal
+    ? 'http'
+    : 'https';
   try {
-    const parsed = new URL(raw);
+    const parsed = new URL(`${proto}://${host}`);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
       return parsed.origin;
     }
@@ -91,7 +98,38 @@ function getConfiguredAppUrl(): string {
   return '';
 }
 
-function getDiscordOAuthCredentials(): {
+function getConfiguredAppUrl(req?: express.Request): string {
+  const raw = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (raw && raw !== 'MY_APP_URL') {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // fall through to host auto-detection
+    }
+  }
+  const prodHost = (process.env.VERCEL_PROJECT_PRODUCTION_URL || '').trim();
+  if (prodHost) {
+    const origin = parseValidHostOrigin('https', prodHost);
+    if (origin) return origin;
+  }
+  const vercelUrl = (process.env.VERCEL_URL || '').trim();
+  if (vercelUrl) {
+    const origin = parseValidHostOrigin('https', vercelUrl);
+    if (origin) return origin;
+  }
+  if (req) {
+    const forwardedHost = req.get('x-forwarded-host') || req.get('host') || '';
+    const forwardedProto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const origin = parseValidHostOrigin(forwardedProto, forwardedHost);
+    if (origin) return origin;
+  }
+  return '';
+}
+
+function getDiscordOAuthCredentials(req?: express.Request): {
   clientId: string;
   clientSecret: string;
   appUrl: string;
@@ -99,7 +137,7 @@ function getDiscordOAuthCredentials(): {
 } {
   const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
   const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
-  const appUrl = getConfiguredAppUrl();
+  const appUrl = getConfiguredAppUrl(req);
   const missingEnv: string[] = [];
   if (!clientId) missingEnv.push('DISCORD_CLIENT_ID');
   if (!clientSecret) missingEnv.push('DISCORD_CLIENT_SECRET');
@@ -110,17 +148,18 @@ function getDiscordOAuthCredentials(): {
 function isAllowedMutationOrigin(req: express.Request): boolean {
   const origin = req.headers.origin;
   if (!origin || typeof origin !== 'string') return false;
-  const appUrl = getConfiguredAppUrl();
-  if (appUrl) {
-    return origin === appUrl;
-  }
-  const host = req.get('host');
-  if (!host) return false;
+  let originUrl: URL;
   try {
-    return new URL(origin).host === host;
+    originUrl = new URL(origin);
   } catch {
     return false;
   }
+  const host = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0]?.trim();
+  if (host && originUrl.host === host) {
+    return true;
+  }
+  const appUrl = getConfiguredAppUrl(req);
+  return Boolean(appUrl && originUrl.origin === appUrl);
 }
 
 function getSessionFromRequest(req: express.Request): {
@@ -376,6 +415,24 @@ const adminUpdateVerificationConfigSchema = z.object({
   titleHeadline: z.string().trim().min(1).max(48).optional(),
   titleSubtitleTemplate: z.string().trim().min(1).max(96).optional(),
   rotateSecret: z.boolean().optional(),
+  discordClientId: z
+    .string()
+    .trim()
+    .max(40)
+    .optional()
+    .refine(
+      (v) => !v || /^\d{15,24}$/.test(v),
+      'Discord Client ID must be a 15–24 digit numeric ID.'
+    ),
+  discordClientSecret: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .refine(
+      (v) => !v || (!/\s/.test(v) && v.length >= 16),
+      'Discord Client Secret must be at least 16 characters with no spaces.'
+    ),
 });
 
 const adminSimulateCodeSchema = z.object({
@@ -404,6 +461,16 @@ export interface VerificationRoutesDeps {
     | { ok: false; status: 401 | 403; error: string }
   >;
   getDiscordBotToken?: (adminIdToken?: string) => Promise<string>;
+  hydrateAdminConfig?: (adminIdToken: string) => Promise<void>;
+  saveAdminIntegrationsConfig?: (
+    adminIdToken: string,
+    adminUid: string,
+    patch: {
+      discordClientId?: string;
+      discordClientSecret?: string;
+      discordGuildId?: string;
+    }
+  ) => Promise<void>;
   onPlayerVerifiedWebhook?: (params: {
     minecraftName: string;
     edition: 'java' | 'bedrock';
@@ -479,7 +546,7 @@ export function registerVerificationAndOAuthRoutes(
       return {
         targetNickname,
         status: 'skipped',
-        note: 'Connect a Discord Bot Token (DISCORD_BOT_TOKEN or Discord tab) to rename members automatically.',
+        note: 'Connect a Discord Bot Token in Admin → Discord Bot to rename members automatically.',
         roleAssigned: false,
       };
     }
@@ -557,13 +624,13 @@ export function registerVerificationAndOAuthRoutes(
 
   // 1. Discord OAuth 2.0 URL Generator
   app.get('/api/auth/url', (req, res) => {
-    const { clientId, clientSecret, appUrl, missingEnv } = getDiscordOAuthCredentials();
+    const { clientId, clientSecret, appUrl, missingEnv } = getDiscordOAuthCredentials(req);
     if (missingEnv.length > 0 || !clientId || !clientSecret || !appUrl) {
       res.status(400).json({
         ok: false,
         configured: false,
         missingEnv,
-        error: `Discord OAuth is not configured on the server yet (missing: ${missingEnv.join(', ')}).`,
+        error: 'Discord OAuth is not configured yet. Ask an admin to save Client ID & Secret in Admin → QR & Verify.',
       });
       return;
     }
@@ -653,12 +720,12 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const { clientId, clientSecret, appUrl, missingEnv } = getDiscordOAuthCredentials();
+    const { clientId, clientSecret, appUrl, missingEnv } = getDiscordOAuthCredentials(req);
     if (missingEnv.length > 0 || !clientId || !clientSecret || !appUrl) {
       res.status(200).send(
         renderOAuthCallbackHtml({
           ok: false,
-          error: 'Discord OAuth environment credentials are missing on the server.',
+          error: 'Discord OAuth credentials are not configured in Admin → QR & Verify yet.',
         })
       );
       return;
@@ -787,7 +854,7 @@ export function registerVerificationAndOAuthRoutes(
 
   // 3. Discord OAuth Auth Status
   app.get('/api/auth/status', (req, res) => {
-    const { missingEnv } = getDiscordOAuthCredentials();
+    const { missingEnv } = getDiscordOAuthCredentials(req);
     const session = getSessionFromRequest(req);
     const linkedProfile = session ? findProfileByDiscordId(session.user.id) : null;
     const settings = getVerificationSettings();
@@ -876,7 +943,7 @@ export function registerVerificationAndOAuthRoutes(
       }) || result.profile;
 
     const settings = getVerificationSettings();
-    const appUrl = getConfiguredAppUrl();
+    const appUrl = getConfiguredAppUrl(req);
     if (settings.verifiedWebhookEnabled && deps.onPlayerVerifiedWebhook) {
       const baseOrigin = appUrl || `https://${req.get('host') || 'tamilulagam.in'}`;
       void deps.onPlayerVerifiedWebhook({
@@ -957,7 +1024,7 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
     const settings = getVerificationSettings();
-    const appUrl = getConfiguredAppUrl();
+    const appUrl = getConfiguredAppUrl(req);
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
     res.json({
       ok: true,
@@ -993,7 +1060,7 @@ export function registerVerificationAndOAuthRoutes(
     }
 
     const settings = getVerificationSettings();
-    const appUrl = getConfiguredAppUrl();
+    const appUrl = getConfiguredAppUrl(req);
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
     const existingProfile =
       findProfileByIdentifier(parsed.data.minecraftName) ||
@@ -1099,7 +1166,11 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const { missingEnv, appUrl } = getDiscordOAuthCredentials();
+    if (deps.hydrateAdminConfig && authResult.caller.idToken) {
+      await deps.hydrateAdminConfig(authResult.caller.idToken);
+    }
+
+    const { missingEnv, appUrl, clientId, clientSecret } = getDiscordOAuthCredentials(req);
     const { secret, fromEnv } = getEffectivePluginSecret();
     const settings = getVerificationSettings();
     const botToken = await resolveActiveBotToken(authResult.caller.idToken);
@@ -1110,6 +1181,8 @@ export function registerVerificationAndOAuthRoutes(
     res.json({
       ok: true,
       oauthConfigured: missingEnv.length === 0,
+      discordClientId: clientId,
+      discordClientSecretConfigured: Boolean(clientSecret),
       botTokenConfigured: Boolean(botToken),
       missingEnv,
       pluginSecret: secret,
@@ -1149,8 +1222,7 @@ export function registerVerificationAndOAuthRoutes(
     if (!botToken) {
       res.status(400).json({
         ok: false,
-        error:
-          'No Discord Bot Token found. Save your Bot Token in Admin → Discord or set DISCORD_BOT_TOKEN in Secrets.',
+        error: 'No Discord Bot Token found. Save your Bot Token in Admin → Discord Bot first.',
       });
       return;
     }
@@ -1249,10 +1321,30 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const updated = updateVerificationSettings(parsed.data);
+    const { discordClientId, discordClientSecret, ...storePatch } = parsed.data;
+    const updated = updateVerificationSettings(storePatch);
+    if (
+      deps.saveAdminIntegrationsConfig &&
+      authResult.caller.idToken &&
+      (discordClientId !== undefined ||
+        discordClientSecret !== undefined ||
+        parsed.data.discordGuildId !== undefined)
+    ) {
+      await deps.saveAdminIntegrationsConfig(authResult.caller.idToken, authResult.caller.uid, {
+        ...(discordClientId ? { discordClientId } : {}),
+        ...(discordClientSecret ? { discordClientSecret } : {}),
+        ...(parsed.data.discordGuildId !== undefined
+          ? { discordGuildId: parsed.data.discordGuildId }
+          : {}),
+      });
+    }
     const { secret, fromEnv } = getEffectivePluginSecret();
+    const oauthState = getDiscordOAuthCredentials(req);
     res.json({
       ok: true,
+      oauthConfigured: oauthState.missingEnv.length === 0,
+      discordClientId: oauthState.clientId,
+      discordClientSecretConfigured: Boolean(oauthState.clientSecret),
       pluginSecret: secret,
       secretFromEnv: fromEnv,
       settings: {
@@ -1374,7 +1466,7 @@ export function registerVerificationAndOAuthRoutes(
       minecraftName: parsed.data.minecraftName,
       edition: parsed.data.edition,
     });
-    const appUrl = getConfiguredAppUrl();
+    const appUrl = getConfiguredAppUrl(req);
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
     const titleGradient = buildMinecraftTitleGradient({
       code: pending.code,

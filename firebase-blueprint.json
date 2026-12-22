@@ -34,6 +34,8 @@
         "dmRecipientUserIds": { "type": "string", "maxLength": 300 },
         "botToken": { "type": "string", "maxLength": 200 },
         "notifyApplicantStatusDm": { "type": "boolean" },
+        "botPresence": { "type": "object" },
+        "previousBotStatuses": { "type": "array" },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -248,6 +250,18 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "displayName", "roleLabel", "status", "notes", "permissions", "createdBy", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "EnvIntegrationConfig": {
+      "title": "EnvIntegrationConfig",
+      "description": "Admin-only persistent runtime configuration for Discord bot, OAuth, guild, webhook, Minecraft plugin secret, and public app URL.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^env_config$" },
+        "values": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "values", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -285,7 +299,7 @@
     },
     "/admin_integrations/{integrationId}": {
       "schema": { "$ref": "#/entities/DiscordIntegrationConfig" },
-      "description": "Admin-only secret Discord webhook and admin invite configuration."
+      "description": "Admin-only secret Discord webhook, persistent env_config overrides, and admin invite configuration."
     },
     "/admin_invites/{inviteId}": {
       "schema": { "$ref": "#/entities/AdminInviteRecord" },

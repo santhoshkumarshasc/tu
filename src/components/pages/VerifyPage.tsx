@@ -242,7 +242,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
         setConnectingDiscord(false);
         setAuthError(
           data.error ||
-            'Discord OAuth is not configured yet. Ask the server owner to add DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET.'
+            'Discord login is not set up yet. Ask an admin to configure Discord OAuth in Admin → QR & Verify.'
         );
         return;
       }

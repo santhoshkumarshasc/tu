@@ -157,9 +157,38 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidBotPresenceMap(bp) {
+      return bp is map &&
+        bp.keys().hasAll(['autoConnect', 'status', 'activityType', 'activityText', 'streamUrl']) &&
+        bp.keys().hasOnly(['autoConnect', 'status', 'activityType', 'activityText', 'streamUrl', 'updatedAt']) &&
+        bp.autoConnect is bool &&
+        bp.status in ['online', 'idle', 'dnd', 'invisible'] &&
+        bp.activityType in ['playing', 'streaming', 'listening', 'watching', 'competing', 'custom'] &&
+        bp.activityText is string && bp.activityText.size() <= 128 &&
+        bp.streamUrl is string && bp.streamUrl.size() <= 240 &&
+        (!bp.keys().hasAny(['updatedAt']) || (bp.updatedAt is string && bp.updatedAt.size() <= 40));
+    }
+
+    function isValidSavedBotStatusItem(item) {
+      return item is map &&
+        item.keys().hasAll(['status', 'activityType', 'activityText', 'streamUrl', 'savedAt']) &&
+        item.keys().hasOnly(['status', 'activityType', 'activityText', 'streamUrl', 'savedAt']) &&
+        item.status in ['online', 'idle', 'dnd', 'invisible'] &&
+        item.activityType in ['playing', 'streaming', 'listening', 'watching', 'competing', 'custom'] &&
+        item.activityText is string && item.activityText.size() <= 128 &&
+        item.streamUrl is string && item.streamUrl.size() <= 240 &&
+        item.savedAt is string && item.savedAt.size() <= 40;
+    }
+
+    function isValidPreviousBotStatusesList(arr) {
+      return arr is list &&
+        arr.size() <= 8 &&
+        (arr.size() == 0 || isValidSavedBotStatusItem(arr[0]));
+    }
+
     function isValidDiscordConfig(data) {
       return data.keys().hasAll(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'botPresence', 'previousBotStatuses', 'updatedBy', 'updatedAt']) &&
         data.id == 'discord' &&
         data.enabled is bool &&
         data.webhookUrl is string && data.webhookUrl.size() <= 300 &&
@@ -174,6 +203,8 @@ service cloud.firestore {
         (!data.keys().hasAny(['dmRecipientUserIds']) || (data.dmRecipientUserIds is string && data.dmRecipientUserIds.size() <= 300)) &&
         (!data.keys().hasAny(['botToken']) || (data.botToken is string && data.botToken.size() <= 200)) &&
         (!data.keys().hasAny(['notifyApplicantStatusDm']) || data.notifyApplicantStatusDm is bool) &&
+        (!data.keys().hasAny(['botPresence']) || isValidBotPresenceMap(data.botPresence)) &&
+        (!data.keys().hasAny(['previousBotStatuses']) || isValidPreviousBotStatusesList(data.previousBotStatuses)) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         data.updatedAt is timestamp;
     }
@@ -187,6 +218,31 @@ service cloud.firestore {
         data.defaultRoleLabel is string && data.defaultRoleLabel.size() <= 60 &&
         data.requireExactEmailMatch is bool &&
         data.customWelcomeNote is string && data.customWelcomeNote.size() <= 400 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEnvConfig(data) {
+      return data.keys().hasAll(['id', 'values', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'values', 'updatedBy', 'updatedAt']) &&
+        data.id == 'env_config' &&
+        data.values is map &&
+        data.values.keys().hasOnly([
+          'DISCORD_BOT_TOKEN',
+          'DISCORD_CLIENT_ID',
+          'DISCORD_CLIENT_SECRET',
+          'DISCORD_GUILD_ID',
+          'DISCORD_WEBHOOK_URL',
+          'MINECRAFT_PLUGIN_SECRET',
+          'APP_URL'
+        ]) &&
+        (!data.values.keys().hasAny(['DISCORD_BOT_TOKEN']) || (data.values.DISCORD_BOT_TOKEN is string && data.values.DISCORD_BOT_TOKEN.size() <= 200)) &&
+        (!data.values.keys().hasAny(['DISCORD_CLIENT_ID']) || (data.values.DISCORD_CLIENT_ID is string && data.values.DISCORD_CLIENT_ID.size() <= 40)) &&
+        (!data.values.keys().hasAny(['DISCORD_CLIENT_SECRET']) || (data.values.DISCORD_CLIENT_SECRET is string && data.values.DISCORD_CLIENT_SECRET.size() <= 200)) &&
+        (!data.values.keys().hasAny(['DISCORD_GUILD_ID']) || (data.values.DISCORD_GUILD_ID is string && data.values.DISCORD_GUILD_ID.size() <= 32)) &&
+        (!data.values.keys().hasAny(['DISCORD_WEBHOOK_URL']) || (data.values.DISCORD_WEBHOOK_URL is string && data.values.DISCORD_WEBHOOK_URL.size() <= 300)) &&
+        (!data.values.keys().hasAny(['MINECRAFT_PLUGIN_SECRET']) || (data.values.MINECRAFT_PLUGIN_SECRET is string && data.values.MINECRAFT_PLUGIN_SECRET.size() <= 200)) &&
+        (!data.values.keys().hasAny(['APP_URL']) || (data.values.APP_URL is string && data.values.APP_URL.size() <= 240)) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         data.updatedAt is timestamp;
     }
@@ -658,10 +714,11 @@ service cloud.firestore {
       allow delete: if isValidId(logId) && hasAdminPermission('manageTeam');
     }
 
-    // 7. Admin Integrations (Discord Config -> manageDiscord; Invite Config -> manageTeam)
+    // 7. Admin Integrations (Discord Config & Env Store -> manageDiscord; Invite Config -> manageTeam)
     match /admin_integrations/{integrationId} {
       allow get: if isValidId(integrationId) && (
         (integrationId == 'discord' && hasAdminPermission('manageDiscord')) ||
+        (integrationId == 'env_config' && hasAdminPermission('manageDiscord')) ||
         (integrationId == 'invite_config' && hasAdminPermission('manageTeam'))
       );
       allow list: if isBootstrappedAdmin();
@@ -670,6 +727,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           (integrationId == 'discord' && hasAdminPermission('manageDiscord') && isValidDiscordConfig(incoming())) ||
+          (integrationId == 'env_config' && hasAdminPermission('manageDiscord') && isValidEnvConfig(incoming())) ||
           (integrationId == 'invite_config' && hasAdminPermission('manageTeam') && isValidInviteConfig(incoming()))
         );
       allow update: if isValidId(integrationId) &&
@@ -682,7 +740,13 @@ service cloud.firestore {
             integrationId == 'discord' &&
             hasAdminPermission('manageDiscord') &&
             isValidDiscordConfig(incoming()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'botPresence', 'previousBotStatuses', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            integrationId == 'env_config' &&
+            hasAdminPermission('manageDiscord') &&
+            isValidEnvConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'values', 'updatedBy', 'updatedAt'])
           ) ||
           (
             integrationId == 'invite_config' &&

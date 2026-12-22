@@ -7,12 +7,15 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Link2,
   Loader2,
   Palette,
   QrCode,
   RefreshCw,
+  Save,
   Server,
   ShieldCheck,
   Sparkles,
@@ -48,6 +51,8 @@ interface TitleGradientPayload {
 interface AdminVerificationSummary {
   ok: boolean;
   oauthConfigured: boolean;
+  discordClientId?: string;
+  discordClientSecretConfigured?: boolean;
   botTokenConfigured: boolean;
   missingEnv: string[];
   pluginSecret: string;
@@ -123,6 +128,10 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [titleHeadline, setTitleHeadline] = useState('VERIFY ACCOUNT');
   const [titleSubtitleTemplate, setTitleSubtitleTemplate] = useState('Code: {CODE} • {URL}');
   const [showPluginSecret, setShowPluginSecret] = useState(false);
+  const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
+  const [showOAuthSecret, setShowOAuthSecret] = useState(false);
+  const [savingOAuth, setSavingOAuth] = useState(false);
 
   const [botGuilds, setBotGuilds] = useState<DiscordGuildOption[]>([]);
   const [botRoles, setBotRoles] = useState<DiscordRoleOption[]>([]);
@@ -320,6 +329,9 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       setTitleGradientEnd(data.settings.titleGradientEnd || '#FACC15');
       setTitleHeadline(data.settings.titleHeadline || 'VERIFY ACCOUNT');
       setTitleSubtitleTemplate(data.settings.titleSubtitleTemplate || 'Code: {CODE} • {URL}');
+      if (data.discordClientId) {
+        setOauthClientId(data.discordClientId);
+      }
     } catch (err) {
       setSummaryError(err instanceof Error ? err.message : 'Failed to fetch verification config.');
     } finally {
@@ -469,6 +481,50 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       setSummaryError(err instanceof Error ? err.message : 'Failed to save verification config.');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSaveOAuthSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = auth.currentUser;
+    if (!user) return;
+    if (!oauthClientId.trim()) {
+      setSummaryError('Enter your Discord Application Client ID.');
+      return;
+    }
+    if (!oauthClientSecret.trim() && !summary?.discordClientSecretConfigured) {
+      setSummaryError('Enter your Discord OAuth2 Client Secret.');
+      return;
+    }
+    setSavingOAuth(true);
+    setSummaryError(null);
+    setActionNotice(null);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/admin/verification/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          discordClientId: oauthClientId.trim(),
+          ...(oauthClientSecret.trim() ? { discordClientSecret: oauthClientSecret.trim() } : {}),
+        }),
+      });
+      const data = (await resp.json()) as { ok?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not save Discord OAuth credentials.');
+      }
+      setOauthClientSecret('');
+      setActionNotice('Discord OAuth login settings saved. Players can now sign in on /verify.');
+      await loadSummary();
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error ? err.message : 'Failed to save Discord OAuth settings.'
+      );
+    } finally {
+      setSavingOAuth(false);
     }
   };
 
@@ -1779,21 +1835,24 @@ curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
 
         {/* OAuth Redirect URI & Minecraft Server Secret */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 rounded-2xl p-5 space-y-3">
+          <form
+            onSubmit={(e) => void handleSaveOAuthSettings(e)}
+            className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 rounded-2xl p-5 space-y-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider site-accent-text">
-                Discord OAuth Redirect URI
+                Discord OAuth Login &amp; Redirect URI
               </span>
               <span
                 className={`text-[11px] font-mono font-bold uppercase ${
                   summary?.oauthConfigured ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
                 }`}
               >
-                {summary?.oauthConfigured ? 'Configured' : 'Needs Env Vars'}
+                {summary?.oauthConfigured ? 'Configured' : 'Setup Required'}
               </span>
             </div>
             <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
-              Add this callback URL under <strong>Discord Developer Portal → OAuth2 → Redirects</strong> and ensure the Bot has <strong>Manage Nicknames</strong> permission enabled.
+              Add this callback URL under <strong>Discord Developer Portal → OAuth2 → Redirects</strong> and enter your OAuth credentials below.
             </p>
             <div className="flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#1B1317] border border-zinc-900/20 dark:border-zinc-700 px-3 py-2">
               <code className="font-mono text-xs font-bold truncate">{origin}/auth/callback</code>
@@ -1806,12 +1865,68 @@ curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
                 {copiedKey === 'callback' ? 'Copied' : 'Copy'}
               </button>
             </div>
-            {summary && !summary.oauthConfigured && summary.missingEnv.length > 0 && (
-              <p className="text-[11px] font-mono font-bold text-amber-800 dark:text-amber-300">
-                Missing on server: {summary.missingEnv.join(', ')}
-              </p>
-            )}
-          </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className={labelClass}>Discord Client ID</label>
+                <input
+                  type="text"
+                  value={oauthClientId}
+                  onChange={(e) => setOauthClientId(e.target.value)}
+                  placeholder="1234567890123456789"
+                  autoComplete="off"
+                  className={`${inputClass} font-mono`}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>
+                  Discord Client Secret
+                  {summary?.discordClientSecretConfigured && (
+                    <span className="ml-1.5 text-[10px] text-emerald-700 dark:text-emerald-400 lowercase">
+                      (saved)
+                    </span>
+                  )}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showOAuthSecret ? 'text' : 'password'}
+                    value={oauthClientSecret}
+                    onChange={(e) => setOauthClientSecret(e.target.value)}
+                    placeholder={
+                      summary?.discordClientSecretConfigured
+                        ? 'Leave blank to keep saved secret'
+                        : 'Paste OAuth2 client secret'
+                    }
+                    autoComplete="off"
+                    className={`${inputClass} font-mono pr-9`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOAuthSecret((s) => !s)}
+                    aria-label={showOAuthSecret ? 'Hide client secret' : 'Show client secret'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                  >
+                    {showOAuthSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingOAuth}
+                className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white"
+              >
+                {savingOAuth ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                Save OAuth Settings
+              </button>
+            </div>
+          </form>
 
           <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1877,17 +1992,15 @@ curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
               </label>
 
               <div className="flex gap-2">
-                {!summary?.secretFromEnv && (
-                  <button
-                    type="button"
-                    disabled={savingSettings}
-                    onClick={() => void handleSaveVerificationSettings(true)}
-                    className="cursor-pointer inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius bg-white dark:bg-[#1B1317] border-2 site-ink-border text-[11px] font-extrabold uppercase"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    Rotate Key
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={savingSettings}
+                  onClick={() => void handleSaveVerificationSettings(true)}
+                  className="cursor-pointer inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius bg-white dark:bg-[#1B1317] border-2 site-ink-border text-[11px] font-extrabold uppercase"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Rotate Key
+                </button>
                 <button
                   type="button"
                   disabled={savingSettings}

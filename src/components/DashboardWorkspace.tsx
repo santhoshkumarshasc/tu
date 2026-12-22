@@ -105,10 +105,10 @@ const TAB_META: Record<
       'Manage availability & programs, edit raw Zod-validated JSON configs, import/export bulk CSV datasets, monitor storage footprint, and restore backups.',
   },
   discord: {
-    eyebrow: 'Keep-Online Bot, Webhooks & Live Env',
-    title: 'DISCORD BOT & LIVE ENV',
+    eyebrow: 'Keep-Online Bot & Webhooks',
+    title: 'DISCORD BOT & RELAY',
     subtitle:
-      'Keep your Discord Bot online 24/7, manage live environment variables without restarting, and configure webhook & DM alerts.',
+      'Keep your Discord Bot online 24/7, configure channel webhooks, and manage live staff and applicant DM alerts in real time.',
   },
   activity: {
     eyebrow: 'Security & Governance',
@@ -242,7 +242,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     },
     {
       id: 'discord',
-      label: 'Bot & Env',
+      label: 'Discord Bot',
       icon: <Bell className="w-4 h-4 shrink-0" />,
       allowed: permissions.manageDiscord,
     },

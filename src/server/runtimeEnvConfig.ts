@@ -24,6 +24,7 @@ export interface EnvVarStatus {
   placeholder: string;
   configured: boolean;
   source: 'host_env' | 'admin_runtime' | 'unset';
+  persisted: boolean;
   preview: string;
 }
 
@@ -94,6 +95,7 @@ const SNOWFLAKE_REGEX = /^\d{15,24}$/;
 interface RuntimeEnvState {
   hostSnapshot: Map<AllowedEnvKey, string>;
   adminOverrides: Map<AllowedEnvKey, string>;
+  persistedKeys: Set<AllowedEnvKey>;
   initialized: boolean;
 }
 
@@ -106,10 +108,14 @@ function getRuntimeEnvState(): RuntimeEnvState {
     globalForEnv.__tuRuntimeEnvState = {
       hostSnapshot: new Map(),
       adminOverrides: new Map(),
+      persistedKeys: new Set(),
       initialized: false,
     };
   }
   const state = globalForEnv.__tuRuntimeEnvState;
+  if (!state.persistedKeys) {
+    state.persistedKeys = new Set();
+  }
   if (!state.initialized) {
     state.initialized = true;
     for (const def of ALLOWED_ENV_DEFINITIONS) {
@@ -238,6 +244,7 @@ export function listEnvVarStatuses(): EnvVarStatus[] {
       placeholder: def.placeholder,
       configured: Boolean(effective),
       source,
+      persisted: source === 'admin_runtime' && state.persistedKeys.has(def.key),
       preview: effective ? (def.isSecret ? maskSecretPreview(def.key, effective) : effective) : '',
     };
   });
@@ -265,13 +272,65 @@ export function applyRuntimeEnvUpdates(
 
   const updatedKeys: AllowedEnvKey[] = [];
   for (const [key, value] of validated) {
-    // Store ONLY in server memory (process.env) — never persist secrets to plaintext local files.
+    // Store in server memory (process.env); persistent storage is handled in admin-only Firestore.
     process.env[key] = value;
     state.adminOverrides.set(key, value);
+    state.persistedKeys.delete(key);
     updatedKeys.push(key);
   }
 
   return { ok: true, updatedKeys, statuses: listEnvVarStatuses() };
+}
+
+export function hydrateRuntimeEnvFromStore(
+  stored: Partial<Record<string, unknown>>,
+  options?: { overwriteLocal?: boolean }
+): AllowedEnvKey[] {
+  const state = getRuntimeEnvState();
+  const hydratedKeys: AllowedEnvKey[] = [];
+
+  for (const def of ALLOWED_ENV_DEFINITIONS) {
+    const rawVal = stored[def.key];
+    if (typeof rawVal !== 'string' || !rawVal.trim()) {
+      continue;
+    }
+    const validated = validateEnvEntry(def.key, rawVal);
+    if (!validated.ok) {
+      continue;
+    }
+    const existingLocal = state.adminOverrides.get(def.key);
+    if (!options?.overwriteLocal && existingLocal && existingLocal !== validated.value) {
+      continue;
+    }
+    process.env[def.key] = validated.value;
+    state.adminOverrides.set(def.key, validated.value);
+    state.persistedKeys.add(def.key);
+    hydratedKeys.push(def.key);
+  }
+
+  return hydratedKeys;
+}
+
+export function getAdminOverrideValues(): Partial<Record<AllowedEnvKey, string>> {
+  const state = getRuntimeEnvState();
+  const out: Partial<Record<AllowedEnvKey, string>> = {};
+  for (const [key, value] of state.adminOverrides.entries()) {
+    if (value) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+export function markRuntimeEnvPersisted(keys: AllowedEnvKey[], persisted: boolean): void {
+  const state = getRuntimeEnvState();
+  for (const key of keys) {
+    if (persisted && state.adminOverrides.has(key)) {
+      state.persistedKeys.add(key);
+    } else if (!persisted) {
+      state.persistedKeys.delete(key);
+    }
+  }
 }
 
 export function hasAdminRuntimeOverride(key: AllowedEnvKey): boolean {
@@ -282,6 +341,7 @@ export function hasAdminRuntimeOverride(key: AllowedEnvKey): boolean {
 export function clearRuntimeEnvKey(key: AllowedEnvKey): EnvVarStatus[] {
   const state = getRuntimeEnvState();
   state.adminOverrides.delete(key);
+  state.persistedKeys.delete(key);
   const hostValue = state.hostSnapshot.get(key);
   if (hostValue) {
     process.env[key] = hostValue;

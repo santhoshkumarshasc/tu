@@ -45,6 +45,7 @@ import {
   type AdminPermissions,
   type DiscordBotGatewayState,
   type DiscordBotPresenceConfig,
+  type DiscordBotSavedStatus,
   type AdminRecord,
   type CustomAdminAccount,
   type ApplicationDirectMessage,
@@ -59,8 +60,6 @@ import {
   type ModeratorApplicationInput,
   type PreferredContactMethod,
   type RecruitmentConfig,
-  type RuntimeEnvKey,
-  type RuntimeEnvVarStatus,
   type SiteCustomization,
 } from '../types';
 import {
@@ -1610,120 +1609,28 @@ export async function updateDiscordBotPresence(
   return { botGateway: data.botGateway, liveUpdated: Boolean(data.liveUpdated) };
 }
 
-export interface AdminEnvConfigResponse {
-  ok: boolean;
-  vars: RuntimeEnvVarStatus[];
-  botGateway?: DiscordBotGatewayState;
-  botTokenSource?: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset';
-  webhookSource?: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset';
-  effectiveGuildId?: string;
-  updatedKeys?: RuntimeEnvKey[];
-  clearedKey?: RuntimeEnvKey;
-  botConnectError?: string;
-}
-
-export async function fetchAdminEnvConfig(): Promise<AdminEnvConfigResponse> {
+export async function deleteDiscordBotPreviousStatus(
+  index?: number
+): Promise<DiscordBotGatewayState> {
   const caller = auth.currentUser;
   if (!caller) throw new Error('Administrator authentication required.');
   const token = await caller.getIdToken();
-  const resp = await fetch('/api/admin/env-config', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await safeParseApiJson<{
-    ok?: boolean;
-    error?: string;
-    vars?: RuntimeEnvVarStatus[];
-    botGateway?: DiscordBotGatewayState;
-    botTokenSource?: AdminEnvConfigResponse['botTokenSource'];
-    webhookSource?: AdminEnvConfigResponse['webhookSource'];
-    effectiveGuildId?: string;
-  }>(resp, 'Failed to load live environment configuration');
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || 'Could not load environment configuration.');
-  }
-  return {
-    ok: true,
-    vars: data.vars ?? [],
-    botGateway: data.botGateway,
-    botTokenSource: data.botTokenSource,
-    webhookSource: data.webhookSource,
-    effectiveGuildId: data.effectiveGuildId,
-  };
-}
-
-export async function applyAdminEnvConfig(
-  updates: Partial<Record<RuntimeEnvKey, string>>,
-  autoConnectBot = true
-): Promise<AdminEnvConfigResponse> {
-  const caller = auth.currentUser;
-  if (!caller) throw new Error('Administrator authentication required.');
-  const token = await caller.getIdToken();
-  const resp = await fetch('/api/admin/env-config', {
-    method: 'POST',
+  const qs = typeof index === 'number' ? `?index=${encodeURIComponent(String(index))}` : '';
+  const resp = await fetch(`/api/discord/bot-status/history${qs}`, {
+    method: 'DELETE',
     headers: {
-      'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ updates, autoConnectBot }),
   });
   const data = await safeParseApiJson<{
     ok?: boolean;
     error?: string;
-    vars?: RuntimeEnvVarStatus[];
     botGateway?: DiscordBotGatewayState;
-    botTokenSource?: AdminEnvConfigResponse['botTokenSource'];
-    webhookSource?: AdminEnvConfigResponse['webhookSource'];
-    effectiveGuildId?: string;
-    updatedKeys?: RuntimeEnvKey[];
-    botConnectError?: string;
-  }>(resp, 'Failed to apply environment configuration');
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || 'Could not apply environment variable update.');
+  }>(resp, 'Failed to remove saved bot status');
+  if (!resp.ok || !data.ok || !data.botGateway) {
+    throw new Error(data.error || 'Could not remove saved bot status.');
   }
-  return {
-    ok: true,
-    vars: data.vars ?? [],
-    botGateway: data.botGateway,
-    botTokenSource: data.botTokenSource,
-    webhookSource: data.webhookSource,
-    effectiveGuildId: data.effectiveGuildId,
-    updatedKeys: data.updatedKeys,
-    botConnectError: data.botConnectError,
-  };
-}
-
-export async function clearAdminEnvConfigKey(
-  key: RuntimeEnvKey
-): Promise<AdminEnvConfigResponse> {
-  const caller = auth.currentUser;
-  if (!caller) throw new Error('Administrator authentication required.');
-  const token = await caller.getIdToken();
-  const resp = await fetch(`/api/admin/env-config/${encodeURIComponent(key)}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await safeParseApiJson<{
-    ok?: boolean;
-    error?: string;
-    vars?: RuntimeEnvVarStatus[];
-    botGateway?: DiscordBotGatewayState;
-    botTokenSource?: AdminEnvConfigResponse['botTokenSource'];
-    webhookSource?: AdminEnvConfigResponse['webhookSource'];
-    effectiveGuildId?: string;
-    clearedKey?: RuntimeEnvKey;
-  }>(resp, 'Failed to reset environment override');
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || 'Could not reset environment variable override.');
-  }
-  return {
-    ok: true,
-    vars: data.vars ?? [],
-    botGateway: data.botGateway,
-    botTokenSource: data.botTokenSource,
-    webhookSource: data.webhookSource,
-    effectiveGuildId: data.effectiveGuildId,
-    clearedKey: data.clearedKey,
-  };
+  return data.botGateway;
 }
 
 export async function saveDiscordConfig(params: {
@@ -1774,8 +1681,10 @@ export async function saveDiscordConfig(params: {
 
   const path = 'admin_integrations/discord';
   try {
-    await setDoc(doc(db, 'admin_integrations', 'discord'), {
-      id: 'discord',
+    const discordRef = doc(db, 'admin_integrations', 'discord');
+    const existingSnap = await getDoc(discordRef);
+    const basePayload = {
+      id: 'discord' as const,
       enabled: parsed.data.enabled,
       webhookUrl: parsed.data.webhookUrl,
       botUsername: parsed.data.botUsername,
@@ -1791,7 +1700,12 @@ export async function saveDiscordConfig(params: {
       notifyApplicantStatusDm: Boolean(parsed.data.notifyApplicantStatusDm ?? true),
       updatedBy: caller.uid,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (existingSnap.exists()) {
+      await updateDoc(discordRef, basePayload);
+    } else {
+      await setDoc(discordRef, basePayload);
+    }
 
     void writeActivityLog({
       category: 'config',
@@ -3004,6 +2918,46 @@ export function mapAdminDoc(data: Record<string, unknown>): AdminRecord {
 }
 
 export function mapDiscordConfigDoc(data: Record<string, unknown>): DiscordNotificationConfig {
+  const rawPresence =
+    data.botPresence && typeof data.botPresence === 'object'
+      ? (data.botPresence as Record<string, unknown>)
+      : null;
+  const botPresence = rawPresence
+    ? {
+        autoConnect: Boolean(rawPresence.autoConnect ?? true),
+        status: (['online', 'idle', 'dnd', 'invisible'].includes(String(rawPresence.status || ''))
+          ? String(rawPresence.status)
+          : 'online') as DiscordBotPresenceConfig['status'],
+        activityType: (['playing', 'streaming', 'listening', 'watching', 'competing', 'custom'].includes(
+          String(rawPresence.activityType || '')
+        )
+          ? String(rawPresence.activityType)
+          : 'playing') as DiscordBotPresenceConfig['activityType'],
+        activityText: String(rawPresence.activityText || ''),
+        streamUrl: String(rawPresence.streamUrl || ''),
+        ...(typeof rawPresence.updatedAt === 'string' ? { updatedAt: rawPresence.updatedAt } : {}),
+      }
+    : undefined;
+
+  const previousBotStatuses: DiscordBotSavedStatus[] = Array.isArray(data.previousBotStatuses)
+    ? data.previousBotStatuses
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .slice(0, 8)
+        .map((item) => ({
+          status: (['online', 'idle', 'dnd', 'invisible'].includes(String(item.status || ''))
+            ? String(item.status)
+            : 'online') as DiscordBotPresenceConfig['status'],
+          activityType: (['playing', 'streaming', 'listening', 'watching', 'competing', 'custom'].includes(
+            String(item.activityType || '')
+          )
+            ? String(item.activityType)
+            : 'playing') as DiscordBotPresenceConfig['activityType'],
+          activityText: String(item.activityText || ''),
+          streamUrl: String(item.streamUrl || ''),
+          savedAt: String(item.savedAt || ''),
+        }))
+    : [];
+
   return {
     id: 'discord',
     enabled: Boolean(data.enabled ?? DEFAULT_DISCORD_CONFIG.enabled),
@@ -3031,6 +2985,8 @@ export function mapDiscordConfigDoc(data: Record<string, unknown>): DiscordNotif
     notifyApplicantStatusDm: Boolean(
       data.notifyApplicantStatusDm ?? DEFAULT_DISCORD_CONFIG.notifyApplicantStatusDm
     ),
+    ...(botPresence ? { botPresence } : {}),
+    previousBotStatuses,
     updatedBy: String(data.updatedBy || 'system'),
     updatedAt: toDate(data.updatedAt),
   };

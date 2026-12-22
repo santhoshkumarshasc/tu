@@ -7,11 +7,11 @@ Mutmiz is a full-stack operations website and responsive dark-mode admin dashboa
 - **Backend**: Express (`server.ts`) + WebSocket server (`/ws`) on port 3000 with Firebase ID token verification, Zod request validation, sliding-window rate limiting, and SSRF-guarded Discord Webhook dispatch
 - **Database & Auth**: Firebase Authentication (Google Sign-In) & Cloud Firestore with hardened `firestore.rules`
 
-## Environment Variables
-Configure variables in your deployment environment (see `.env.example`):
-- `GEMINI_API_KEY`: Runtime Gemini API key
-- `APP_URL`: Deployed application URL
-- `DISCORD_WEBHOOK_URL` *(optional)*: Default server-side Discord webhook URL fallback (`https://discord.com/api/webhooks/...`)
+## Admin Configuration
+No manual `.env` file editing is required:
+- **Discord Bot & Webhook**: Configure directly inside **Admin → Discord Bot**.
+- **Discord OAuth (`/verify`) & Guild Sync**: Configure Discord Client ID, Client Secret, and Server ID inside **Admin → QR & Verify** (live domain origin is auto-detected from request/deployment headers).
+- **Minecraft Plugin Secret**: Automatically generated and rotatable from **Admin → QR & Verify**.
 
 ## Development & Production Commands
 ```bash
