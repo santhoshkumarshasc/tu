@@ -12,6 +12,7 @@ import {
 import {
   applyRuntimeEnvUpdates,
   clearRuntimeEnvKey,
+  hasAdminRuntimeOverride,
   isAllowedEnvKey,
   listEnvVarStatuses,
   type AllowedEnvKey,
@@ -796,6 +797,61 @@ export function createApiApp(): express.Express {
     embedThumbnailUrl: '',
   };
 
+  function getEffectiveBotToken(opts?: {
+    inputToken?: string;
+    storedConfig?: DiscordRelayConfig | null;
+  }): { token: string; source: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset' } {
+    const input = normalizeDiscordBotToken(opts?.inputToken || '');
+    if (input) return { token: input, source: 'input' };
+
+    if (hasAdminRuntimeOverride('DISCORD_BOT_TOKEN')) {
+      const runtimeToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+      if (runtimeToken) return { token: runtimeToken, source: 'admin_runtime' };
+    }
+
+    const firestoreToken = normalizeDiscordBotToken(
+      opts?.storedConfig?.botToken || cachedDiscordRelay?.botToken || ''
+    );
+    if (firestoreToken) return { token: firestoreToken, source: 'firestore' };
+
+    const envToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+    if (envToken) return { token: envToken, source: 'host_env' };
+
+    return { token: '', source: 'unset' };
+  }
+
+  function getEffectiveWebhookUrl(opts?: {
+    inputUrl?: string;
+    storedConfig?: DiscordRelayConfig | null;
+    requireEnabled?: boolean;
+  }): { url: string; source: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset' } {
+    const input = (opts?.inputUrl || '').trim();
+    if (input && DISCORD_WEBHOOK_URL_REGEX.test(input)) {
+      return { url: input, source: 'input' };
+    }
+
+    if (hasAdminRuntimeOverride('DISCORD_WEBHOOK_URL')) {
+      const runtimeUrl = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+      if (runtimeUrl && DISCORD_WEBHOOK_URL_REGEX.test(runtimeUrl)) {
+        return { url: runtimeUrl, source: 'admin_runtime' };
+      }
+    }
+
+    const relay = opts?.storedConfig || cachedDiscordRelay;
+    const allowRelay = opts?.requireEnabled ? Boolean(relay?.enabled) : true;
+    const firestoreUrl = allowRelay ? (relay?.webhookUrl || '').trim() : '';
+    if (firestoreUrl && DISCORD_WEBHOOK_URL_REGEX.test(firestoreUrl)) {
+      return { url: firestoreUrl, source: 'firestore' };
+    }
+
+    const envUrl = (process.env.DISCORD_WEBHOOK_URL || '').trim();
+    if (envUrl && DISCORD_WEBHOOK_URL_REGEX.test(envUrl)) {
+      return { url: envUrl, source: 'host_env' };
+    }
+
+    return { url: '', source: 'unset' };
+  }
+
   const startupEnvBotToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
   if (startupEnvBotToken) {
     discordBotPresence.maybeAutoConnect(startupEnvBotToken);
@@ -954,9 +1010,13 @@ export function createApiApp(): express.Express {
       };
       const f = docJson.fields;
       if (!f) return null;
+      const firestoreBotToken = normalizeDiscordBotToken(String(parseFirestoreField(f.botToken) || ''));
+      const firestoreWebhookUrl = String(parseFirestoreField(f.webhookUrl) || '');
       const resolved: DiscordRelayConfig = {
         enabled: Boolean(parseFirestoreField(f.enabled) ?? DEFAULT_DISCORD_CONFIG.enabled),
-        webhookUrl: String(parseFirestoreField(f.webhookUrl) || ''),
+        webhookUrl: hasAdminRuntimeOverride('DISCORD_WEBHOOK_URL')
+          ? (process.env.DISCORD_WEBHOOK_URL || '').trim() || firestoreWebhookUrl
+          : firestoreWebhookUrl,
         botUsername: String(
           parseFirestoreField(f.botUsername) || DEFAULT_DISCORD_CONFIG.botUsername
         ),
@@ -975,7 +1035,9 @@ export function createApiApp(): express.Express {
         ),
         dmEnabled: Boolean(parseFirestoreField(f.dmEnabled) ?? DEFAULT_DISCORD_CONFIG.dmEnabled),
         dmRecipientUserIds: String(parseFirestoreField(f.dmRecipientUserIds) || ''),
-        botToken: normalizeDiscordBotToken(String(parseFirestoreField(f.botToken) || '')),
+        botToken: hasAdminRuntimeOverride('DISCORD_BOT_TOKEN')
+          ? normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '') || firestoreBotToken
+          : firestoreBotToken,
         notifyApplicantStatusDm: Boolean(
           parseFirestoreField(f.notifyApplicantStatusDm) ??
             DEFAULT_DISCORD_CONFIG.notifyApplicantStatusDm
@@ -1374,9 +1436,7 @@ export function createApiApp(): express.Express {
     fields?: Array<{ name: string; value: string; inline?: boolean }>;
     footerText: string;
   }): Promise<{ ok: boolean; sentCount: number; error?: string }> {
-    const botToken = normalizeDiscordBotToken(
-      params.botToken || cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
-    );
+    const botToken = getEffectiveBotToken({ inputToken: params.botToken }).token;
     if (!botToken) {
       return {
         ok: false,
@@ -1620,6 +1680,8 @@ export function createApiApp(): express.Express {
     const adminConfig = admin.permissions.manageDiscord
       ? await readDiscordConfigAsAdmin(admin.idToken)
       : null;
+    const botInfo = getEffectiveBotToken({ storedConfig: adminConfig });
+    const webhookInfo = getEffectiveWebhookUrl({ storedConfig: adminConfig });
     const envConfigured = Boolean(
       process.env.DISCORD_WEBHOOK_URL &&
         DISCORD_WEBHOOK_URL_REGEX.test(process.env.DISCORD_WEBHOOK_URL.trim())
@@ -1631,17 +1693,9 @@ export function createApiApp(): express.Express {
       adminConfig?.webhookUrl && DISCORD_WEBHOOK_URL_REGEX.test(adminConfig.webhookUrl.trim())
     );
     const firestoreBotTokenConfigured = Boolean(adminConfig?.botToken?.trim());
-    const dmBotConfigured = Boolean(
-      firestoreBotTokenConfigured || cachedDiscordRelay?.botToken?.trim() || dmBotEnvConfigured
-    );
-    const activeGatewayToken = normalizeDiscordBotToken(
-      adminConfig?.botToken ||
-        cachedDiscordRelay?.botToken ||
-        process.env.DISCORD_BOT_TOKEN ||
-        ''
-    );
-    if (activeGatewayToken) {
-      discordBotPresence.maybeAutoConnect(activeGatewayToken);
+    const dmBotConfigured = Boolean(botInfo.token);
+    if (botInfo.token) {
+      discordBotPresence.syncActiveTokenIfChanged(botInfo.token);
     }
     res.json({
       ok: true,
@@ -1650,7 +1704,11 @@ export function createApiApp(): express.Express {
       firestoreWebhookConfigured,
       firestoreBotTokenConfigured,
       dmBotConfigured,
-      relayWarm: Boolean(cachedDiscordRelay?.enabled && cachedDiscordRelay?.webhookUrl),
+      botTokenSource: botInfo.source,
+      webhookSource: webhookInfo.source,
+      relayWarm: Boolean(
+        (cachedDiscordRelay?.enabled && cachedDiscordRelay?.webhookUrl) || webhookInfo.url
+      ),
       dmRelayWarm: Boolean(
         cachedDiscordRelay?.dmEnabled &&
           parseSnowflakeIds(cachedDiscordRelay?.dmRecipientUserIds || '').length > 0 &&
@@ -1703,20 +1761,17 @@ export function createApiApp(): express.Express {
 
     const inputToken = normalizeDiscordBotToken(parsed.data.botToken || '');
     const storedConfig =
-      !inputToken && admin.permissions.manageDiscord
+      !inputToken && !hasAdminRuntimeOverride('DISCORD_BOT_TOKEN') && admin.permissions.manageDiscord
         ? await readDiscordConfigAsAdmin(admin.idToken)
         : null;
-    const savedToken = normalizeDiscordBotToken(
-      storedConfig?.botToken || cachedDiscordRelay?.botToken || ''
-    );
-    const envToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
-
-    const targetToken = inputToken || savedToken || envToken;
-    const tokenSource: 'input' | 'saved_admin' | 'server_env' = inputToken
-      ? 'input'
-      : savedToken
-      ? 'saved_admin'
-      : 'server_env';
+    const resolvedBot = getEffectiveBotToken({ inputToken, storedConfig });
+    const targetToken = resolvedBot.token;
+    const tokenSource: 'input' | 'saved_admin' | 'server_env' =
+      resolvedBot.source === 'input'
+        ? 'input'
+        : resolvedBot.source === 'firestore'
+        ? 'saved_admin'
+        : 'server_env';
 
     if (!targetToken) {
       res.status(400).json({
@@ -1837,16 +1892,15 @@ export function createApiApp(): express.Express {
     overrideToken?: string,
     canReadFirestore = false
   ): Promise<string> {
-    const input = normalizeDiscordBotToken(overrideToken || '');
-    if (input) return input;
-    const cached = normalizeDiscordBotToken(cachedDiscordRelay?.botToken || '');
-    if (cached) return cached;
+    const quick = getEffectiveBotToken({ inputToken: overrideToken });
+    if (quick.source === 'input' || quick.source === 'admin_runtime') {
+      return quick.token;
+    }
     if (canReadFirestore && adminIdToken) {
       const stored = await readDiscordConfigAsAdmin(adminIdToken);
-      const storedToken = normalizeDiscordBotToken(stored?.botToken || '');
-      if (storedToken) return storedToken;
+      return getEffectiveBotToken({ inputToken: overrideToken, storedConfig: stored }).token;
     }
-    return normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+    return quick.token;
   }
 
   app.get('/api/discord/bot-status', async (req, res) => {
@@ -2007,6 +2061,7 @@ export function createApiApp(): express.Express {
     }
 
     let botGateway = discordBotPresence.getState();
+    let botConnectError: string | null = null;
     const shouldReconnectBot =
       result.updatedKeys.includes('DISCORD_BOT_TOKEN') &&
       parsed.data.autoConnectBot !== false;
@@ -2018,6 +2073,9 @@ export function createApiApp(): express.Express {
           enableAutoConnect: true,
           waitForReady: true,
         });
+        if (botGateway.connectionState === 'error' && botGateway.lastError) {
+          botConnectError = botGateway.lastError;
+        }
       }
     }
 
@@ -2026,6 +2084,7 @@ export function createApiApp(): express.Express {
       updatedKeys: result.updatedKeys,
       vars: result.statuses,
       botGateway,
+      ...(botConnectError ? { botConnectError } : {}),
     });
   });
 
@@ -2035,12 +2094,22 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
+    const admin = authResult.caller;
     const rawKey = String(req.params.key || '').trim();
     if (!isAllowedEnvKey(rawKey)) {
       res.status(400).json({ ok: false, error: 'Unsupported environment variable key.' });
       return;
     }
     const vars = clearRuntimeEnvKey(rawKey);
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    if (rawKey === 'DISCORD_BOT_TOKEN') {
+      const fallbackToken = getEffectiveBotToken({ storedConfig }).token;
+      if (fallbackToken) {
+        discordBotPresence.syncActiveTokenIfChanged(fallbackToken);
+      } else {
+        discordBotPresence.disconnect({ disableAutoConnect: false });
+      }
+    }
     res.json({
       ok: true,
       clearedKey: rawKey,
@@ -2074,11 +2143,10 @@ export function createApiApp(): express.Express {
     }
 
     const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
-    const targetWebhook =
-      parsed.data.webhookUrl?.trim() ||
-      storedConfig?.webhookUrl ||
-      process.env.DISCORD_WEBHOOK_URL?.trim() ||
-      '';
+    const targetWebhook = getEffectiveWebhookUrl({
+      inputUrl: parsed.data.webhookUrl,
+      storedConfig,
+    }).url;
 
     if (!targetWebhook) {
       res.status(400).json({
@@ -2137,9 +2205,10 @@ export function createApiApp(): express.Express {
     const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
     const recipientIds =
       parsed.data.dmRecipientUserIds?.trim() || storedConfig?.dmRecipientUserIds || '';
-    const targetBotToken = normalizeDiscordBotToken(
-      parsed.data.botToken || storedConfig?.botToken || process.env.DISCORD_BOT_TOKEN || ''
-    );
+    const targetBotToken = getEffectiveBotToken({
+      inputToken: parsed.data.botToken,
+      storedConfig,
+    }).token;
 
     if (parseSnowflakeIds(recipientIds).length === 0) {
       res.status(400).json({
@@ -2213,12 +2282,7 @@ export function createApiApp(): express.Express {
     const storedConfig = admin.permissions.manageDiscord
       ? await readDiscordConfigAsAdmin(admin.idToken)
       : null;
-    const targetBotToken = normalizeDiscordBotToken(
-      storedConfig?.botToken ||
-        cachedDiscordRelay?.botToken ||
-        process.env.DISCORD_BOT_TOKEN ||
-        ''
-    );
+    const targetBotToken = getEffectiveBotToken({ storedConfig }).token;
 
     if (!targetBotToken) {
       res.status(400).json({
@@ -2298,9 +2362,7 @@ export function createApiApp(): express.Express {
       ? await readDiscordConfigAsAdmin(admin.idToken)
       : null;
     const activeRelay = storedConfig || cachedDiscordRelay;
-    const targetBotToken = normalizeDiscordBotToken(
-      storedConfig?.botToken || cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
-    );
+    const targetBotToken = getEffectiveBotToken({ storedConfig }).token;
 
     if (!targetBotToken) {
       res.status(400).json({
@@ -2405,13 +2467,8 @@ export function createApiApp(): express.Express {
       ? await readDiscordConfigAsAdmin(admin.idToken)
       : null;
     const activeRelay = storedConfig || cachedDiscordRelay;
-    const webhookUrl =
-      (activeRelay?.enabled ? activeRelay.webhookUrl : '') ||
-      process.env.DISCORD_WEBHOOK_URL?.trim() ||
-      '';
-    const resolvedBotToken = normalizeDiscordBotToken(
-      activeRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
-    );
+    const webhookUrl = getEffectiveWebhookUrl({ storedConfig, requireEnabled: true }).url;
+    const resolvedBotToken = getEffectiveBotToken({ storedConfig }).token;
     const canSendDm = Boolean(
       activeRelay?.dmEnabled && activeRelay?.dmRecipientUserIds && resolvedBotToken
     );
@@ -2517,14 +2574,11 @@ export function createApiApp(): express.Express {
     }
 
     const data = parsed.data;
-    const envWebhook = process.env.DISCORD_WEBHOOK_URL?.trim() || '';
     const activeRelay =
       cachedDiscordRelay?.enabled && cachedDiscordRelay.notifyOnSubmitted
         ? cachedDiscordRelay
         : null;
-    const resolvedBotToken = normalizeDiscordBotToken(
-      cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
-    );
+    const resolvedBotToken = getEffectiveBotToken().token;
     const canSendDm = Boolean(
       cachedDiscordRelay?.dmEnabled &&
         cachedDiscordRelay?.notifyOnSubmitted &&
@@ -2538,7 +2592,13 @@ export function createApiApp(): express.Express {
         cachedDiscordRelay?.notifyApplicantStatusDm !== false
     );
 
-    const webhookUrl = activeRelay?.webhookUrl || envWebhook;
+    const webhookUrl =
+      hasAdminRuntimeOverride('DISCORD_WEBHOOK_URL') || !cachedDiscordRelay || activeRelay
+        ? getEffectiveWebhookUrl({
+            storedConfig: activeRelay,
+            requireEnabled: Boolean(cachedDiscordRelay && !activeRelay),
+          }).url
+        : '';
     if (!webhookUrl && !canSendDm && !canSendApplicantSubmitDm) {
       res.json({ ok: true, skipped: true, reason: 'Discord webhook/DM not active on server.' });
       return;
@@ -2646,12 +2706,8 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const envWebhook = process.env.DISCORD_WEBHOOK_URL?.trim() || '';
-    const webhookUrl =
-      (cachedDiscordRelay?.enabled ? cachedDiscordRelay.webhookUrl : '') || envWebhook;
-    const resolvedBotToken = normalizeDiscordBotToken(
-      cachedDiscordRelay?.botToken || process.env.DISCORD_BOT_TOKEN || ''
-    );
+    const webhookUrl = getEffectiveWebhookUrl({ requireEnabled: true }).url;
+    const resolvedBotToken = getEffectiveBotToken().token;
     const canSendDm = Boolean(
       cachedDiscordRelay?.dmEnabled && cachedDiscordRelay?.dmRecipientUserIds && resolvedBotToken
     );
@@ -2838,14 +2894,7 @@ export function createApiApp(): express.Express {
   registerVerificationAndOAuthRoutes(app, {
     verifyAdminWithPermission,
     getDiscordBotToken: async (adminIdToken?: string) => {
-      const cachedToken = normalizeDiscordBotToken(cachedDiscordRelay?.botToken || '');
-      if (cachedToken) return cachedToken;
-      if (adminIdToken) {
-        const stored = await readDiscordConfigAsAdmin(adminIdToken);
-        const storedToken = normalizeDiscordBotToken(stored?.botToken || '');
-        if (storedToken) return storedToken;
-      }
-      return normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+      return resolveBotTokenForGateway(adminIdToken, undefined, Boolean(adminIdToken));
     },
     onPlayerVerifiedWebhook: async ({
       minecraftName,
@@ -2856,9 +2905,8 @@ export function createApiApp(): express.Express {
       discordSyncedNickname,
       profileUrl,
     }) => {
-      const envWebhook = process.env.DISCORD_WEBHOOK_URL?.trim() || '';
       const activeRelay = cachedDiscordRelay?.enabled ? cachedDiscordRelay : null;
-      const webhookUrl = activeRelay?.webhookUrl || envWebhook;
+      const webhookUrl = getEffectiveWebhookUrl({ requireEnabled: true }).url;
       if (!webhookUrl) return;
       await dispatchDiscordWebhook({
         webhookUrl,

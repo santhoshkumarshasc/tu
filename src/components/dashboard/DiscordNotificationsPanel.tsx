@@ -24,6 +24,7 @@ import {
   type DiscordBotGatewayState,
   type DiscordBotPresenceStatus,
   type DiscordNotificationConfig,
+  type RuntimeEnvKey,
 } from '../../types';
 import {
   bringDiscordBotOnline,
@@ -119,12 +120,6 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
     }
   }, []);
 
-  const handleEnvUpdated = useCallback((state?: DiscordBotGatewayState) => {
-    if (state) {
-      setGatewayState(state);
-    }
-  }, []);
-
   useEffect(() => {
     if (!discordConfig) return;
     const savedMedia = loadCustomPortalMedia();
@@ -209,6 +204,28 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
       }
     },
     []
+  );
+
+  const handleEnvUpdated = useCallback(
+    (state?: DiscordBotGatewayState, updatedKeys?: RuntimeEnvKey[]) => {
+      if (state) {
+        setGatewayState(state);
+      }
+      void warmDiscordServerRelay().then((info) => {
+        if (info) {
+          setRelayInfo(info);
+          if (info.botGateway) setGatewayState(info.botGateway);
+        }
+      });
+      if (updatedKeys?.includes('DISCORD_BOT_TOKEN')) {
+        void performBotInfoSync({
+          applyIdentity: false,
+          showSuccessBanner: false,
+          silentError: true,
+        });
+      }
+    },
+    [performBotInfoSync]
   );
 
   // Warm relay on mount / config update and sync saved or server-env bot info silently
@@ -318,7 +335,18 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         notifyApplicantStatusDm,
       });
       const status = await warmDiscordServerRelay();
-      if (status) setRelayInfo(status);
+      if (status) {
+        setRelayInfo(status);
+        if (status.botGateway) setGatewayState(status.botGateway);
+      }
+      if (normalizeDiscordBotToken(botToken)) {
+        void performBotInfoSync({
+          tokenOverride: normalizeDiscordBotToken(botToken),
+          applyIdentity: false,
+          showSuccessBanner: false,
+          silentError: true,
+        });
+      }
       setBanner({
         type: 'success',
         text: 'Discord webhook, custom embed images & DM notification settings saved securely.',
@@ -1282,20 +1310,46 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
             </p>
             <div className="space-y-2 text-zinc-700 dark:text-zinc-300">
               <p className="flex items-center justify-between gap-2">
-                <span>Admin `DISCORD_WEBHOOK_URL`:</span>
-                <strong className="font-mono">
-                  {enabled && webhookUrl ? 'Ready' : webhookUrl ? 'Saved (Off)' : 'Not Set'}
-                </strong>
-              </p>
-              <p className="flex items-center justify-between gap-2">
-                <span>Admin `DISCORD_BOT_TOKEN`:</span>
+                <span>Active `DISCORD_WEBHOOK_URL`:</span>
                 <strong className="font-mono flex items-center gap-1">
-                  {botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
+                  {relayInfo?.webhookSource === 'admin_runtime' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Admin Live Env
+                    </>
+                  ) : relayInfo?.webhookSource === 'firestore' ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
                     </>
+                  ) : relayInfo?.webhookSource === 'host_env' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
+                    </>
+                  ) : enabled && webhookUrl ? (
+                    'Ready'
+                  ) : webhookUrl ? (
+                    'Saved (Off)'
                   ) : (
-                    'Unset in Admin'
+                    'Not Set'
+                  )}
+                </strong>
+              </p>
+              <p className="flex items-center justify-between gap-2">
+                <span>Active `DISCORD_BOT_TOKEN`:</span>
+                <strong className="font-mono flex items-center gap-1">
+                  {relayInfo?.botTokenSource === 'admin_runtime' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Admin Live Env
+                    </>
+                  ) : relayInfo?.botTokenSource === 'firestore' || botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
+                    </>
+                  ) : relayInfo?.botTokenSource === 'host_env' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
+                    </>
+                  ) : (
+                    'Unset'
                   )}
                 </strong>
               </p>

@@ -24,7 +24,7 @@ import {
 } from '../../services/firestoreService';
 
 interface BotSecretEnvPanelProps {
-  onEnvUpdated?: (botGateway?: DiscordBotGatewayState) => void;
+  onEnvUpdated?: (botGateway?: DiscordBotGatewayState, updatedKeys?: RuntimeEnvKey[]) => void;
 }
 
 function generateSecurePluginSecret(): string {
@@ -98,16 +98,23 @@ export const BotSecretEnvPanel: React.FC<BotSecretEnvPanelProps> = ({ onEnvUpdat
       setDrafts({});
       setRevealed({});
       if (onEnvUpdated) {
-        onEnvUpdated(result.botGateway);
+        onEnvUpdated(result.botGateway, result.updatedKeys);
       }
-      setNotice({
-        type: 'success',
-        text: `Applied ${result.updatedKeys.join(', ')} live on the server.${
-          result.updatedKeys.includes('DISCORD_BOT_TOKEN') && result.botGateway?.connected
-            ? ' Discord Bot connected online.'
-            : ''
-        }`,
-      });
+      if (result.botConnectError) {
+        setNotice({
+          type: 'error',
+          text: `Saved ${result.updatedKeys.join(', ')}, but Discord Bot failed to connect: ${result.botConnectError}`,
+        });
+      } else {
+        setNotice({
+          type: 'success',
+          text: `Applied ${result.updatedKeys.join(', ')} live on the server.${
+            result.updatedKeys.includes('DISCORD_BOT_TOKEN') && result.botGateway?.connected
+              ? ' Discord Bot connected online.'
+              : ''
+          }`,
+        });
+      }
     } catch (err) {
       setNotice({
         type: 'error',
@@ -125,7 +132,7 @@ export const BotSecretEnvPanel: React.FC<BotSecretEnvPanelProps> = ({ onEnvUpdat
       const result = await resetAdminEnvConfigKey(key);
       setVars(result.vars);
       if (onEnvUpdated) {
-        onEnvUpdated(result.botGateway);
+        onEnvUpdated(result.botGateway, [key]);
       }
       setNotice({
         type: 'success',

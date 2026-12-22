@@ -274,6 +274,11 @@ export function applyRuntimeEnvUpdates(
   return { ok: true, updatedKeys, statuses: listEnvVarStatuses() };
 }
 
+export function hasAdminRuntimeOverride(key: AllowedEnvKey): boolean {
+  const state = getRuntimeEnvState();
+  return state.adminOverrides.has(key);
+}
+
 export function clearRuntimeEnvKey(key: AllowedEnvKey): EnvVarStatus[] {
   const state = getRuntimeEnvState();
   state.adminOverrides.delete(key);

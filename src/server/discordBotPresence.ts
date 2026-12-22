@@ -337,13 +337,13 @@ class DiscordBotPresenceManager {
     this.clearHeartbeat();
     this.heartbeatAcked = true;
     const safeInterval = Math.max(5_000, Math.min(intervalMs, 120_000));
-    const jitter = Math.floor(safeInterval * Math.max(0.1, Math.random()));
+    const quickInitialDelay = Math.min(2_500, Math.floor(safeInterval * 0.1));
     this.initialHeartbeatTimer = setTimeout(() => {
       this.sendHeartbeat();
       this.heartbeatTimer = setInterval(() => {
         this.sendHeartbeat();
       }, safeInterval);
-    }, jitter);
+    }, quickInitialDelay);
   }
 
   private sendIdentify(): void {
@@ -564,6 +564,10 @@ class DiscordBotPresenceManager {
         this.fatalError = true;
         this.connectionState = 'error';
         this.lastError = explainCloseCode(code);
+        if (code === 4004) {
+          this.botUser = null;
+          this.guildIds.clear();
+        }
         this.resolveReadyWaiters();
         return;
       }
@@ -668,10 +672,20 @@ class DiscordBotPresenceManager {
     return { state: this.getState(), liveUpdated: false };
   }
 
-  public maybeAutoConnect(token: string): void {
+  public syncActiveTokenIfChanged(token: string): void {
     const cleanToken = token.trim();
     if (!cleanToken || !this.presence.autoConnect) return;
-    if (this.manualDisconnect || this.fatalError) return;
+    if (this.manualDisconnect) return;
+
+    const tokenChanged = this.activeToken !== cleanToken;
+    if (tokenChanged) {
+      this.fatalError = false;
+      this.reconnectAttempts = 0;
+      void this.connect(cleanToken, { forceReconnect: true, waitForReady: false });
+      return;
+    }
+
+    if (this.fatalError) return;
     if (
       this.ws &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
@@ -680,6 +694,10 @@ class DiscordBotPresenceManager {
     }
     if (this.reconnectTimer) return;
     void this.connect(cleanToken, { waitForReady: false });
+  }
+
+  public maybeAutoConnect(token: string): void {
+    this.syncActiveTokenIfChanged(token);
   }
 }
 

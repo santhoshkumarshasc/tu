@@ -1405,6 +1405,8 @@ export interface DiscordRelayStatusInfo {
   firestoreWebhookConfigured: boolean;
   firestoreBotTokenConfigured: boolean;
   dmBotConfigured: boolean;
+  botTokenSource?: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset';
+  webhookSource?: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset';
   relayWarm: boolean;
   dmRelayWarm: boolean;
   firestoreEnabled: boolean;
@@ -1622,6 +1624,7 @@ export async function updateAdminEnvConfig(
   updatedKeys: RuntimeEnvKey[];
   vars: RuntimeEnvVarStatus[];
   botGateway?: DiscordBotGatewayState;
+  botConnectError?: string;
 }> {
   const caller = auth.currentUser;
   if (!caller) throw new Error('Administrator authentication required.');
@@ -1640,6 +1643,7 @@ export async function updateAdminEnvConfig(
     updatedKeys?: RuntimeEnvKey[];
     vars?: RuntimeEnvVarStatus[];
     botGateway?: DiscordBotGatewayState;
+    botConnectError?: string;
   }>(resp, 'Failed to apply bot secret environment config');
   if (!resp.ok || !data.ok || !Array.isArray(data.vars)) {
     throw new Error(data.error || 'Could not apply environment settings.');
@@ -1648,6 +1652,7 @@ export async function updateAdminEnvConfig(
     updatedKeys: data.updatedKeys || [],
     vars: data.vars,
     botGateway: data.botGateway,
+    botConnectError: data.botConnectError,
   };
 }
 
