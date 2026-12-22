@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
-import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import {
   auth,
   db,
@@ -19,6 +19,7 @@ import {
   type AdminInviteRecord,
   type AdminPermissions,
   type AdminRecord,
+  type CommunityPoll,
   type CustomAdminAccount,
   type DiscordNotificationConfig,
   type EmailDeliveryLog,
@@ -26,6 +27,8 @@ import {
   type RecruitmentConfig,
 } from './types';
 import {
+  castCommunityPollVote,
+  fetchUserPollVotesMap,
   getAdminSessionInfo,
   loadCachedRecruitmentConfig,
   mapActivityLogDoc,
@@ -34,6 +37,7 @@ import {
   mapAdminInviteDoc,
   mapCustomAdminDoc,
   mapDiscordConfigDoc,
+  mapPollDoc,
   mapRecruitmentConfigDoc,
   saveCachedRecruitmentConfig,
   warmDiscordServerRelay,
@@ -43,6 +47,7 @@ import { SiteLayout, type PublicPage } from './components/SiteLayout';
 import { HomePage } from './components/pages/HomePage';
 import { SmpHubPage } from './components/pages/SmpHubPage';
 import { LeaderboardPage } from './components/pages/LeaderboardPage';
+import { PollsPage } from './components/pages/PollsPage';
 import { TeamPage } from './components/pages/TeamPage';
 import { AboutPage } from './components/pages/AboutPage';
 import { RequirementsPage } from './components/pages/RequirementsPage';
@@ -58,6 +63,7 @@ function getInitialViewFromPath(pathname: string): ViewMode {
   if (clean === '/' || clean === '/home' || clean === '/apply' || clean === '/track') return 'home';
   if (clean === '/smp' || clean === '/hub' || clean === '/server') return 'smp';
   if (clean === '/leaderboard' || clean === '/rankings' || clean === '/top') return 'leaderboard';
+  if (clean === '/polls' || clean === '/poll' || clean === '/vote') return 'polls';
   if (clean === '/team' || clean === '/staff') return 'team';
   if (clean === '/about') return 'about';
   if (clean === '/requirements' || clean === '/rules') return 'requirements';
@@ -76,6 +82,8 @@ function getPathForView(view: ViewMode): string {
       return '/smp';
     case 'leaderboard':
       return '/leaderboard';
+    case 'polls':
+      return '/polls';
     case 'team':
       return '/team';
     case 'about':
@@ -159,6 +167,13 @@ function buildViewSeoMetadata(
       return {
         title: `Season 1 Leaderboard — ${channelName} SMP`,
         description: `Explore Season 1 player rankings across playtime, economy, PvP duels, community builds, and weekend events on ${channelName} SMP.`,
+        canonicalUrl,
+        robots: 'index, follow',
+      };
+    case 'polls':
+      return {
+        title: `Community Polls & Live Voting — ${channelName} SMP`,
+        description: `Vote on upcoming seasons, events, features, and community decisions across ${channelName} SMP live animated polls.`,
         canonicalUrl,
         robots: 'index, follow',
       };
@@ -262,6 +277,9 @@ export function App() {
   const [discordConfig, setDiscordConfig] = useState<DiscordNotificationConfig | null>(null);
   const [inviteConfig, setInviteConfig] = useState<AdminInviteConfig | null>(null);
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [publicPolls, setPublicPolls] = useState<CommunityPoll[]>([]);
+  const [adminPolls, setAdminPolls] = useState<CommunityPoll[]>([]);
+  const [userPollVotes, setUserPollVotes] = useState<Record<string, string>>({});
 
   // Apply live site customization tokens to document root
   useEffect(() => {
@@ -416,6 +434,8 @@ export function App() {
         setDiscordConfig(null);
         setInviteConfig(null);
         setAdminInvites([]);
+        setAdminPolls([]);
+        setUserPollVotes({});
         setAuthReady(true);
         return;
       }
@@ -571,10 +591,66 @@ export function App() {
       setDiscordConfig(null);
     }
 
+    if (adminPermissions.customizeSite || adminPermissions.managePrograms) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'polls'), orderBy('createdAt', 'desc'), limit(50)),
+          (snap) => setAdminPolls(snap.docs.map((d) => mapPollDoc(d.data(), d.id))),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'polls')
+        )
+      );
+    } else {
+      setAdminPolls([]);
+    }
+
     return () => {
       unsubs.forEach((fn) => fn());
     };
   }, [authReady, uid, isAdmin, adminPermissions]);
+
+  // Public real-time Community Polls listener (active + closed polls)
+  useEffect(() => {
+    const q = query(
+      collection(db, 'polls'),
+      where('status', 'in', ['active', 'closed']),
+      limit(30)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const mapped = snap.docs
+          .map((d) => mapPollDoc(d.data(), d.id))
+          .sort((a, b) => {
+            if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+            if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
+            return (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0);
+          });
+        setPublicPolls(mapped);
+      },
+      () => {
+        // Ignore transient offline errors on public poll listener
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // Load current signed-in user's votes across loaded polls
+  useEffect(() => {
+    if (!authReady || !uid || publicPolls.length === 0) {
+      if (!uid) setUserPollVotes({});
+      return;
+    }
+    let cancelled = false;
+    void fetchUserPollVotesMap(
+      publicPolls.map((p) => p.id),
+      uid
+    ).then((votesMap) => {
+      if (!cancelled) setUserPollVotes(votesMap);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, uid, publicPolls]);
 
   const navigateTo = (nextView: ViewMode) => {
     setAuthError(null);
@@ -641,8 +717,17 @@ export function App() {
       setUser(null);
       setIsAdmin(false);
       setAdminPermissions(null);
+      setAdmins([]);
+      setCustomAdmins([]);
+      setAdminPolls([]);
+      setUserPollVotes({});
       navigateTo('home');
     }
+  };
+
+  const handleVotePoll = async (pollId: string, optionId: string) => {
+    await castCommunityPollVote(pollId, optionId);
+    setUserPollVotes((prev) => ({ ...prev, [pollId]: optionId }));
   };
 
   return (
@@ -690,6 +775,7 @@ export function App() {
           discordConfig={discordConfig}
           inviteConfig={inviteConfig}
           adminInvites={adminInvites}
+          polls={adminPolls}
           inviteToken={inviteToken}
           onClearInviteToken={() => {
             setInviteToken(null);
@@ -718,7 +804,17 @@ export function App() {
           onSignOut={handleSignOut}
           onOpenLegal={(page) => navigateTo(page)}
         >
-          {view === 'home' && <HomePage config={config} onNavigate={navigateTo} />}
+          {view === 'home' && (
+            <HomePage
+              config={config}
+              polls={publicPolls}
+              userVotes={userPollVotes}
+              isSignedIn={Boolean(user)}
+              onVotePoll={handleVotePoll}
+              onRequireSignIn={() => void handleSignIn()}
+              onNavigate={navigateTo}
+            />
+          )}
           {view === 'smp' && (
             <SmpHubPage
               config={config}
@@ -728,6 +824,19 @@ export function App() {
           )}
           {view === 'leaderboard' && (
             <LeaderboardPage config={config} onNavigate={navigateTo} />
+          )}
+          {view === 'polls' && (
+            <PollsPage
+              config={config}
+              polls={publicPolls}
+              userVotes={userPollVotes}
+              isSignedIn={Boolean(user)}
+              isAdmin={isAdmin}
+              onVote={handleVotePoll}
+              onRequireSignIn={() => void handleSignIn()}
+              onNavigate={navigateTo}
+              onOpenAdmin={() => navigateTo('admin')}
+            />
           )}
           {view === 'team' && <TeamPage config={config} onNavigate={navigateTo} />}
           {view === 'about' && <AboutPage config={config} onNavigate={navigateTo} />}

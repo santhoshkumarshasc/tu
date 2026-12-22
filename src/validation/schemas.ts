@@ -554,9 +554,13 @@ export const siteCustomizationSchema = z.object({
   navRequirementsLabel: z.string().trim().max(32),
   navTrackLabel: z.string().trim().max(32),
   navVerifyLabel: z.string().trim().max(32).optional(),
+  navPollsLabel: z.string().trim().max(32).optional(),
   showSmpNav: z.boolean().optional(),
   showLeaderboardNav: z.boolean().optional(),
   showTeamNav: z.boolean().optional(),
+  showPollsNav: z.boolean().optional(),
+  showPollsSection: z.boolean().optional(),
+  pollsSectionTitle: z.string().trim().max(80).optional(),
   showAboutNav: z.boolean().optional(),
   showRulesNav: z.boolean().optional(),
   showVerifyNav: z.boolean().optional(),
@@ -993,6 +997,72 @@ export const sendApplicantStatusDmApiSchema = z.object({
   embedThumbnailUrl: optionalCustomImageSchema,
 });
 
+export const pollOptionSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1, 'Option ID is required.')
+    .max(32, 'Option ID must be 32 characters or fewer.')
+    .regex(/^[a-zA-Z0-9_-]+$/, 'Option ID may only contain letters, numbers, dashes, or underscores.'),
+  label: z
+    .string()
+    .trim()
+    .min(1, 'Each poll option must have a label.')
+    .max(100, 'Option label must be 100 characters or fewer.'),
+  subtitle: z.string().trim().max(120, 'Option subtitle must be 120 characters or fewer.').optional().default(''),
+  color: z
+    .string()
+    .trim()
+    .regex(HEX_COLOR_REGEX, 'Option color must be a valid 6-digit hex color.'),
+});
+
+export const pollDesignSchema = z.object({
+  cardStyle: z.enum(['poster', 'glass', 'neon_frame', 'minimal']),
+  optionRadius: z.enum(['sharp', 'rounded', 'pill']),
+  backgroundType: z.enum(['solid', 'gradient', 'mesh', 'pattern', 'image']),
+  bgColor1: z.string().trim().regex(HEX_COLOR_REGEX, 'Primary background color must be a valid hex code.'),
+  bgColor2: z.string().trim().regex(HEX_COLOR_REGEX, 'Secondary background color must be a valid hex code.'),
+  bgPattern: z.enum(['none', 'grid', 'diagonal', 'dots']),
+  bgImageUrl: z
+    .string()
+    .trim()
+    .max(220_000, 'Uploaded background image is too large.')
+    .refine(
+      (v) => isSafeSiteImageSource(v, true),
+      'Background image must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
+    ),
+  bgOverlayOpacity: z.number().int().min(20).max(90),
+  accentColor: z.string().trim().regex(HEX_COLOR_REGEX, 'Accent color must be a valid hex code.'),
+  textTone: z.enum(['auto', 'light', 'dark']),
+  buttonAnimation: z.enum(['sheen_sweep', 'pulse_glow', 'slide_fill', 'bounce_pop', 'lift_3d']),
+  animationSpeed: z.enum(['slow', 'normal', 'fast']),
+});
+
+export const communityPollSchema = z.object({
+  category: z.string().trim().max(40, 'Poll category must be 40 characters or fewer.'),
+  question: z
+    .string()
+    .trim()
+    .min(3, 'Poll question must be at least 3 characters.')
+    .max(160, 'Poll question must be 160 characters or fewer.'),
+  description: z.string().trim().max(400, 'Poll description must be 400 characters or fewer.'),
+  options: z
+    .array(pollOptionSchema)
+    .min(2, 'A poll needs at least 2 options.')
+    .max(6, 'A poll can have up to 6 options.')
+    .refine(
+      (opts) => new Set(opts.map((o) => o.id)).size === opts.length,
+      'Poll options must have unique IDs.'
+    ),
+  status: z.enum(['active', 'closed', 'draft']),
+  pinned: z.boolean(),
+  allowChangeVote: z.boolean(),
+  resultsVisibility: z.enum(['always', 'after_vote']),
+  closesAt: z.date().nullable(),
+  design: pollDesignSchema,
+});
+
 export function getFirstZodError(result: { error: { issues: Array<{ message: string }> } }): string {
   return result.error.issues[0]?.message || 'Validation failed.';
 }
+

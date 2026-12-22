@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  BarChart3,
   Bell,
   CheckCircle2,
   ClipboardList,
@@ -32,6 +33,7 @@ import {
   type AdminInviteRecord,
   type AdminPermissions,
   type AdminRecord,
+  type CommunityPoll,
   type CustomAdminAccount,
   type DiscordBotGatewayState,
   type DiscordNotificationConfig,
@@ -50,9 +52,11 @@ import { DiscordNotificationsPanel } from './dashboard/DiscordNotificationsPanel
 import { ActivityAndTeamPanel } from './dashboard/ActivityAndTeamPanel';
 import { AdvancedConfigPanel } from './dashboard/AdvancedConfigPanel';
 import { QrAndVerifyPanel } from './dashboard/QrAndVerifyPanel';
+import { PollsManagerPanel } from './dashboard/PollsManagerPanel';
 
 export type AdminTab =
   | 'customizer'
+  | 'polls'
   | 'qr_verify'
   | 'advanced'
   | 'discord'
@@ -77,6 +81,7 @@ interface DashboardWorkspaceProps {
   discordConfig: DiscordNotificationConfig | null;
   inviteConfig: AdminInviteConfig | null;
   adminInvites: AdminInviteRecord[];
+  polls?: CommunityPoll[];
   inviteToken: string | null;
   onClearInviteToken: () => void;
   onAdminPromoted: () => Promise<void>;
@@ -91,6 +96,12 @@ const TAB_META: Record<
     title: 'PUBLIC SITE CUSTOMIZER',
     subtitle:
       'Customize light green theme colors, hero poster layout, Season 1 launch countdown, Leaderboard entries, Team members, and SMP details in real time.',
+  },
+  polls: {
+    eyebrow: 'Custom Design, Backgrounds & Animated Voting',
+    title: 'COMMUNITY POLL STUDIO',
+    subtitle:
+      'Create interactive community polls with custom backgrounds, card styles, option colors, and live button animations.',
   },
   qr_verify: {
     eyebrow: 'QR Poster Studio & Minecraft Account Sync',
@@ -137,6 +148,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   discordConfig,
   inviteConfig,
   adminInvites,
+  polls = [],
   inviteToken,
   onClearInviteToken,
   onAdminPromoted,
@@ -219,6 +231,13 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       label: 'Site & SMP',
       icon: <Paintbrush className="w-4 h-4 shrink-0" />,
       allowed: permissions.customizeSite,
+    },
+    {
+      id: 'polls',
+      label: 'Polls',
+      count: polls.filter((p) => p.status === 'active').length,
+      icon: <BarChart3 className="w-4 h-4 shrink-0" />,
+      allowed: permissions.customizeSite || permissions.managePrograms,
     },
     {
       id: 'qr_verify',
@@ -772,6 +791,9 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             <div key={activeTab} className="admin-panel-enter">
               {activeTab === 'customizer' && permissions.customizeSite && (
                 <SiteCustomizerPanel config={config} />
+              )}
+              {activeTab === 'polls' && (permissions.customizeSite || permissions.managePrograms) && (
+                <PollsManagerPanel polls={polls} />
               )}
               {activeTab === 'qr_verify' && (
                 <QrAndVerifyPanel config={config} />

@@ -7,6 +7,7 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -29,6 +30,7 @@ import {
   DEFAULT_ADMIN_INVITE_CONFIG,
   DEFAULT_DISCORD_CONFIG,
   DEFAULT_LAUNCH_COUNTDOWN,
+  DEFAULT_POLL_DESIGN,
   DEFAULT_PROGRAMS,
   DEFAULT_RECRUITMENT_CONFIG,
   DEFAULT_REVIEWER_PERMISSIONS,
@@ -43,6 +45,7 @@ import {
   type AdminInviteRecord,
   type AdminInviteStatus,
   type AdminPermissions,
+  type CommunityPoll,
   type DiscordBotGatewayState,
   type DiscordBotPresenceConfig,
   type DiscordBotSavedStatus,
@@ -58,6 +61,9 @@ import {
   type EmailTemplateKey,
   type ModeratorApplication,
   type ModeratorApplicationInput,
+  type PollDesignConfig,
+  type PollOption,
+  type PollStatus,
   type PreferredContactMethod,
   type RecruitmentConfig,
   type SiteCustomization,
@@ -67,6 +73,7 @@ import {
   adminPermissionsSchema,
   adminReviewUpdateSchema,
   applicationSubmissionSchema,
+  communityPollSchema,
   createAdminInviteSchema,
   customAdminAccountSchema,
   directMessageSchema,
@@ -3047,3 +3054,481 @@ export function mapAdminInviteDoc(data: Record<string, unknown>): AdminInviteRec
     createdAt: toDate(data.createdAt),
   };
 }
+
+function normalizePollDesign(raw: unknown): PollDesignConfig {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const hexOr = (val: unknown, fallback: string) =>
+    typeof val === 'string' && /^#[0-9A-Fa-f]{6}$/.test(val.trim()) ? val.trim().toUpperCase() : fallback;
+  return {
+    cardStyle: (['poster', 'glass', 'neon_frame', 'minimal'].includes(String(src.cardStyle || ''))
+      ? String(src.cardStyle)
+      : DEFAULT_POLL_DESIGN.cardStyle) as PollDesignConfig['cardStyle'],
+    optionRadius: (['sharp', 'rounded', 'pill'].includes(String(src.optionRadius || ''))
+      ? String(src.optionRadius)
+      : DEFAULT_POLL_DESIGN.optionRadius) as PollDesignConfig['optionRadius'],
+    backgroundType: (['solid', 'gradient', 'mesh', 'pattern', 'image'].includes(
+      String(src.backgroundType || '')
+    )
+      ? String(src.backgroundType)
+      : DEFAULT_POLL_DESIGN.backgroundType) as PollDesignConfig['backgroundType'],
+    bgColor1: hexOr(src.bgColor1, DEFAULT_POLL_DESIGN.bgColor1),
+    bgColor2: hexOr(src.bgColor2, DEFAULT_POLL_DESIGN.bgColor2),
+    bgPattern: (['none', 'grid', 'diagonal', 'dots'].includes(String(src.bgPattern || ''))
+      ? String(src.bgPattern)
+      : DEFAULT_POLL_DESIGN.bgPattern) as PollDesignConfig['bgPattern'],
+    bgImageUrl: typeof src.bgImageUrl === 'string' ? src.bgImageUrl : '',
+    bgOverlayOpacity:
+      typeof src.bgOverlayOpacity === 'number' && Number.isFinite(src.bgOverlayOpacity)
+        ? Math.min(90, Math.max(20, Math.round(src.bgOverlayOpacity)))
+        : DEFAULT_POLL_DESIGN.bgOverlayOpacity,
+    accentColor: hexOr(src.accentColor, DEFAULT_POLL_DESIGN.accentColor),
+    textTone: (['auto', 'light', 'dark'].includes(String(src.textTone || ''))
+      ? String(src.textTone)
+      : DEFAULT_POLL_DESIGN.textTone) as PollDesignConfig['textTone'],
+    buttonAnimation: ([
+      'sheen_sweep',
+      'pulse_glow',
+      'slide_fill',
+      'bounce_pop',
+      'lift_3d',
+    ].includes(String(src.buttonAnimation || ''))
+      ? String(src.buttonAnimation)
+      : DEFAULT_POLL_DESIGN.buttonAnimation) as PollDesignConfig['buttonAnimation'],
+    animationSpeed: (['slow', 'normal', 'fast'].includes(String(src.animationSpeed || ''))
+      ? String(src.animationSpeed)
+      : DEFAULT_POLL_DESIGN.animationSpeed) as PollDesignConfig['animationSpeed'],
+  };
+}
+
+export function mapPollDoc(data: Record<string, unknown>, docId?: string): CommunityPoll {
+  const options: PollOption[] = Array.isArray(data.options)
+    ? data.options
+        .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+        .slice(0, 6)
+        .map((o, idx) => ({
+          id: String(o.id || `opt_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32),
+          label: String(o.label || `Option ${idx + 1}`),
+          subtitle: typeof o.subtitle === 'string' ? o.subtitle : '',
+          color:
+            typeof o.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(o.color.trim())
+              ? o.color.trim().toUpperCase()
+              : '#22C55E',
+        }))
+    : [];
+
+  const rawCounts =
+    data.optionCounts && typeof data.optionCounts === 'object'
+      ? (data.optionCounts as Record<string, unknown>)
+      : {};
+  const optionCounts: Record<string, number> = {};
+  for (const opt of options) {
+    const val = Number(rawCounts[opt.id] ?? 0);
+    optionCounts[opt.id] = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+  }
+  const computedTotal = Object.values(optionCounts).reduce((acc, n) => acc + n, 0);
+  const rawTotal = Number(data.totalVotes);
+  const totalVotes = Number.isFinite(rawTotal) && rawTotal >= 0 ? Math.floor(rawTotal) : computedTotal;
+
+  return {
+    id: String(data.id || docId || ''),
+    category: String(data.category || ''),
+    question: String(data.question || ''),
+    description: String(data.description || ''),
+    options,
+    optionCounts,
+    totalVotes,
+    status: (['active', 'closed', 'draft'].includes(String(data.status || ''))
+      ? String(data.status)
+      : 'active') as PollStatus,
+    pinned: Boolean(data.pinned),
+    allowChangeVote: data.allowChangeVote !== false,
+    resultsVisibility:
+      data.resultsVisibility === 'after_vote' ? 'after_vote' : 'always',
+    closesAt: toDate(data.closesAt),
+    design: normalizePollDesign(data.design),
+    createdBy: String(data.createdBy || ''),
+    updatedBy: String(data.updatedBy || ''),
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
+}
+
+export interface SaveCommunityPollInput {
+  category: string;
+  question: string;
+  description: string;
+  options: PollOption[];
+  status: PollStatus;
+  pinned: boolean;
+  allowChangeVote: boolean;
+  resultsVisibility: 'always' | 'after_vote';
+  closesAt: Date | null;
+  design: PollDesignConfig;
+}
+
+export async function createCommunityPoll(input: SaveCommunityPollInput): Promise<CommunityPoll> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required to create polls.');
+  }
+  const parsed = communityPollSchema.safeParse({
+    ...input,
+    design: normalizePollDesign(input.design),
+  });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const pollId = makeSafeId('poll');
+  const cleanOptions = parsed.data.options.map((opt, idx) => ({
+    id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
+    label: opt.label.trim().slice(0, 100),
+    subtitle: (opt.subtitle || '').trim().slice(0, 120),
+    color: opt.color.trim().toUpperCase(),
+  }));
+
+  const optionCounts: Record<string, number> = {};
+  for (const opt of cleanOptions) {
+    optionCounts[opt.id] = 0;
+  }
+
+  const payload = {
+    id: pollId,
+    category: parsed.data.category.trim().slice(0, 40),
+    question: parsed.data.question.trim().slice(0, 160),
+    description: parsed.data.description.trim().slice(0, 400),
+    options: cleanOptions,
+    optionCounts,
+    totalVotes: 0,
+    status: parsed.data.status,
+    pinned: parsed.data.pinned,
+    allowChangeVote: parsed.data.allowChangeVote,
+    resultsVisibility: parsed.data.resultsVisibility,
+    closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
+    design: parsed.data.design,
+    createdBy: caller.uid,
+    updatedBy: caller.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'polls', pollId), payload);
+    void writeActivityLog({
+      category: 'config',
+      action: 'Community Poll Created',
+      targetId: pollId,
+      summary: `Created poll "${payload.question}" (${payload.status}).`,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `polls/${pollId}`);
+  }
+
+  return {
+    id: pollId,
+    category: payload.category,
+    question: payload.question,
+    description: payload.description,
+    options: cleanOptions,
+    optionCounts,
+    totalVotes: 0,
+    status: payload.status,
+    pinned: payload.pinned,
+    allowChangeVote: payload.allowChangeVote,
+    resultsVisibility: payload.resultsVisibility,
+    closesAt: parsed.data.closesAt,
+    design: payload.design,
+    createdBy: caller.uid,
+    updatedBy: caller.uid,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+export async function updateCommunityPoll(
+  pollId: string,
+  input: SaveCommunityPollInput
+): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required to update polls.');
+  }
+  const parsed = communityPollSchema.safeParse({
+    ...input,
+    design: normalizePollDesign(input.design),
+  });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const pollRef = doc(db, 'polls', pollId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(pollRef);
+      if (!snap.exists()) {
+        throw new Error('Poll no longer exists.');
+      }
+      const existingData = snap.data() as Record<string, unknown>;
+      const existingCounts =
+        existingData.optionCounts && typeof existingData.optionCounts === 'object'
+          ? (existingData.optionCounts as Record<string, unknown>)
+          : {};
+
+      const cleanOptions = parsed.data.options.map((opt, idx) => ({
+        id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
+        label: opt.label.trim().slice(0, 100),
+        subtitle: (opt.subtitle || '').trim().slice(0, 120),
+        color: opt.color.trim().toUpperCase(),
+      }));
+
+      const nextCounts: Record<string, number> = {};
+      let nextTotal = 0;
+      for (const opt of cleanOptions) {
+        const countVal = Number(existingCounts[opt.id] ?? 0);
+        const safeCount = Number.isFinite(countVal) && countVal >= 0 ? Math.floor(countVal) : 0;
+        nextCounts[opt.id] = safeCount;
+        nextTotal += safeCount;
+      }
+
+      tx.update(pollRef, {
+        category: parsed.data.category.trim().slice(0, 40),
+        question: parsed.data.question.trim().slice(0, 160),
+        description: parsed.data.description.trim().slice(0, 400),
+        options: cleanOptions,
+        optionCounts: nextCounts,
+        totalVotes: nextTotal,
+        status: parsed.data.status,
+        pinned: parsed.data.pinned,
+        allowChangeVote: parsed.data.allowChangeVote,
+        resultsVisibility: parsed.data.resultsVisibility,
+        closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
+        design: parsed.data.design,
+        updatedBy: caller.uid,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    void writeActivityLog({
+      category: 'config',
+      action: 'Community Poll Updated',
+      targetId: pollId,
+      summary: `Updated poll "${parsed.data.question}".`,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
+  }
+}
+
+export async function setCommunityPollStatus(pollId: string, status: PollStatus): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  try {
+    await updateDoc(doc(db, 'polls', pollId), {
+      status,
+      updatedBy: caller.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
+  }
+}
+
+export async function toggleCommunityPollPinned(pollId: string, pinned: boolean): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  try {
+    await updateDoc(doc(db, 'polls', pollId), {
+      pinned,
+      updatedBy: caller.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
+  }
+}
+
+export async function resetCommunityPollVotes(pollId: string): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  try {
+    const pollRef = doc(db, 'polls', pollId);
+    const snap = await getDoc(pollRef);
+    if (!snap.exists()) throw new Error('Poll not found.');
+    const poll = mapPollDoc(snap.data(), snap.id);
+
+    const zeroCounts: Record<string, number> = {};
+    for (const opt of poll.options) {
+      zeroCounts[opt.id] = 0;
+    }
+
+    const votesSnap = await getDocs(collection(db, 'polls', pollId, 'votes'));
+    const voteDocs = votesSnap.docs;
+    for (let i = 0; i < voteDocs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const vd of voteDocs.slice(i, i + 400)) {
+        batch.delete(vd.ref);
+      }
+      await batch.commit();
+    }
+
+    await updateDoc(pollRef, {
+      optionCounts: zeroCounts,
+      totalVotes: 0,
+      updatedBy: caller.uid,
+      updatedAt: serverTimestamp(),
+    });
+
+    void writeActivityLog({
+      category: 'config',
+      action: 'Community Poll Votes Reset',
+      targetId: pollId,
+      summary: `Reset ${voteDocs.length} vote(s) on poll "${poll.question}".`,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `polls/${pollId}`);
+  }
+}
+
+export async function deleteCommunityPoll(pollId: string): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  try {
+    const votesSnap = await getDocs(collection(db, 'polls', pollId, 'votes'));
+    const voteDocs = votesSnap.docs;
+    for (let i = 0; i < voteDocs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const vd of voteDocs.slice(i, i + 400)) {
+        batch.delete(vd.ref);
+      }
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, 'polls', pollId));
+    void writeActivityLog({
+      category: 'config',
+      action: 'Community Poll Deleted',
+      targetId: pollId,
+      summary: `Deleted poll ${pollId}.`,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `polls/${pollId}`);
+  }
+}
+
+export async function castCommunityPollVote(pollId: string, optionId: string): Promise<void> {
+  const voter = auth.currentUser;
+  if (!voter) {
+    throw new Error('Please sign in with Google to vote in this poll.');
+  }
+  if (!voter.emailVerified) {
+    throw new Error('Your Google account email must be verified before voting.');
+  }
+
+  const pollRef = doc(db, 'polls', pollId);
+  const voteRef = doc(db, 'polls', pollId, 'votes', voter.uid);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [pollSnap, voteSnap] = await Promise.all([tx.get(pollRef), tx.get(voteRef)]);
+      if (!pollSnap.exists()) {
+        throw new Error('This poll is no longer available.');
+      }
+      const data = pollSnap.data() as Record<string, unknown>;
+      if (data.status !== 'active') {
+        throw new Error('Voting on this poll has closed.');
+      }
+      const closesAtDate = toDate(data.closesAt);
+      if (closesAtDate && closesAtDate.getTime() <= Date.now()) {
+        throw new Error('This poll has reached its closing time.');
+      }
+
+      const existingCounts =
+        data.optionCounts && typeof data.optionCounts === 'object'
+          ? (data.optionCounts as Record<string, unknown>)
+          : {};
+      if (!(optionId in existingCounts)) {
+        throw new Error('Selected option is no longer valid.');
+      }
+
+      const nextCounts: Record<string, number> = {};
+      for (const [key, val] of Object.entries(existingCounts)) {
+        const parsedCount = Number(val);
+        nextCounts[key] = Number.isFinite(parsedCount) && parsedCount >= 0 ? Math.floor(parsedCount) : 0;
+      }
+
+      const currentTotal = Math.max(0, Math.floor(Number(data.totalVotes) || 0));
+
+      if (!voteSnap.exists()) {
+        nextCounts[optionId] = (nextCounts[optionId] ?? 0) + 1;
+        tx.set(voteRef, {
+          pollId,
+          voterUid: voter.uid,
+          optionId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(pollRef, {
+          optionCounts: nextCounts,
+          totalVotes: currentTotal + 1,
+        });
+      } else {
+        const prevOptionId = String(voteSnap.data()?.optionId || '');
+        if (prevOptionId === optionId) {
+          throw new Error('You already voted for this option.');
+        }
+        if (data.allowChangeVote === false) {
+          throw new Error('Vote changes are locked for this poll.');
+        }
+        if (!(prevOptionId in nextCounts)) {
+          throw new Error('Your previous vote option is no longer present in this poll.');
+        }
+        nextCounts[prevOptionId] = Math.max(0, (nextCounts[prevOptionId] ?? 0) - 1);
+        nextCounts[optionId] = (nextCounts[optionId] ?? 0) + 1;
+        tx.update(voteRef, {
+          optionId,
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(pollRef, {
+          optionCounts: nextCounts,
+          totalVotes: currentTotal,
+        });
+      }
+    });
+  } catch (error) {
+    if (error instanceof Error && !isFirestorePermissionDenied(error)) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `polls/${pollId}/votes/${voter.uid}`);
+  }
+}
+
+export async function fetchUserPollVotesMap(
+  pollIds: string[],
+  voterUid: string
+): Promise<Record<string, string>> {
+  if (!voterUid || pollIds.length === 0) return {};
+  const uniqueIds = Array.from(new Set(pollIds.filter(Boolean))).slice(0, 30);
+  const results = await Promise.allSettled(
+    uniqueIds.map(async (pollId) => {
+      const snap = await getDoc(doc(db, 'polls', pollId, 'votes', voterUid));
+      if (!snap.exists()) return null;
+      const optionId = snap.data()?.optionId;
+      return typeof optionId === 'string' && optionId ? ([pollId, optionId] as const) : null;
+    })
+  );
+  const map: Record<string, string> = {};
+  for (const res of results) {
+    if (res.status === 'fulfilled' && res.value) {
+      map[res.value[0]] = res.value[1];
+    }
+  }
+  return map;
+}
+

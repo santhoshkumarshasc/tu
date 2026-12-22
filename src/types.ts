@@ -324,9 +324,13 @@ export interface SiteCustomization {
   navRequirementsLabel: string;
   navTrackLabel: string;
   navVerifyLabel?: string;
+  navPollsLabel?: string;
   showSmpNav?: boolean;
   showLeaderboardNav?: boolean;
   showTeamNav?: boolean;
+  showPollsNav?: boolean;
+  showPollsSection?: boolean;
+  pollsSectionTitle?: string;
   showAboutNav?: boolean;
   showRulesNav?: boolean;
   showVerifyNav?: boolean;
@@ -1460,9 +1464,13 @@ export const DEFAULT_SITE_CUSTOMIZATION: SiteCustomization = {
   navRequirementsLabel: 'Rules',
   navTrackLabel: 'Track Status',
   navVerifyLabel: 'Verify',
+  navPollsLabel: 'Polls',
   showSmpNav: true,
   showLeaderboardNav: true,
   showTeamNav: true,
+  showPollsNav: true,
+  showPollsSection: true,
+  pollsSectionTitle: 'COMMUNITY POLLS',
   showAboutNav: true,
   showRulesNav: true,
   showVerifyNav: false,
@@ -1851,3 +1859,206 @@ export function statusToTemplateKey(status: ApplicationStatus): EmailTemplateKey
       return 'rejected';
   }
 }
+
+export type PollStatus = 'active' | 'closed' | 'draft';
+export type PollCardStyle = 'poster' | 'glass' | 'neon_frame' | 'minimal';
+export type PollOptionRadius = 'sharp' | 'rounded' | 'pill';
+export type PollBackgroundType = 'solid' | 'gradient' | 'mesh' | 'pattern' | 'image';
+export type PollPatternType = 'none' | 'grid' | 'diagonal' | 'dots';
+export type PollButtonAnimation =
+  | 'sheen_sweep'
+  | 'pulse_glow'
+  | 'slide_fill'
+  | 'bounce_pop'
+  | 'lift_3d';
+export type PollAnimationSpeed = 'slow' | 'normal' | 'fast';
+export type PollTextTone = 'auto' | 'light' | 'dark';
+export type PollResultsVisibility = 'always' | 'after_vote';
+
+export interface PollOption {
+  id: string;
+  label: string;
+  subtitle?: string;
+  color: string;
+}
+
+export interface PollDesignConfig {
+  cardStyle: PollCardStyle;
+  optionRadius: PollOptionRadius;
+  backgroundType: PollBackgroundType;
+  bgColor1: string;
+  bgColor2: string;
+  bgPattern: PollPatternType;
+  bgImageUrl: string;
+  bgOverlayOpacity: number;
+  accentColor: string;
+  textTone: PollTextTone;
+  buttonAnimation: PollButtonAnimation;
+  animationSpeed: PollAnimationSpeed;
+}
+
+export interface CommunityPoll {
+  id: string;
+  category: string;
+  question: string;
+  description: string;
+  options: PollOption[];
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+  status: PollStatus;
+  pinned: boolean;
+  allowChangeVote: boolean;
+  resultsVisibility: PollResultsVisibility;
+  closesAt: Date | null;
+  design: PollDesignConfig;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface PollVoteRecord {
+  pollId: string;
+  voterUid: string;
+  optionId: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export const DEFAULT_POLL_DESIGN: PollDesignConfig = {
+  cardStyle: 'poster',
+  optionRadius: 'rounded',
+  backgroundType: 'gradient',
+  bgColor1: '#0B3B24',
+  bgColor2: '#15803D',
+  bgPattern: 'grid',
+  bgImageUrl: '',
+  bgOverlayOpacity: 55,
+  accentColor: '#22C55E',
+  textTone: 'light',
+  buttonAnimation: 'sheen_sweep',
+  animationSpeed: 'normal',
+};
+
+export const POLL_DESIGN_PRESETS: Array<{
+  id: string;
+  label: string;
+  subtitle: string;
+  design: PollDesignConfig;
+}> = [
+  {
+    id: 'emerald-poster',
+    label: 'Emerald Poster',
+    subtitle: 'Crisp SMP green gradient + sheen sweep',
+    design: {
+      cardStyle: 'poster',
+      optionRadius: 'rounded',
+      backgroundType: 'gradient',
+      bgColor1: '#0B3B24',
+      bgColor2: '#15803D',
+      bgPattern: 'grid',
+      bgImageUrl: '',
+      bgOverlayOpacity: 55,
+      accentColor: '#4ADE80',
+      textTone: 'light',
+      buttonAnimation: 'sheen_sweep',
+      animationSpeed: 'normal',
+    },
+  },
+  {
+    id: 'neon-arena',
+    label: 'Neon Arena',
+    subtitle: 'Dark cyber mesh + pulse glow buttons',
+    design: {
+      cardStyle: 'neon_frame',
+      optionRadius: 'pill',
+      backgroundType: 'mesh',
+      bgColor1: '#090D16',
+      bgColor2: '#0F766E',
+      bgPattern: 'dots',
+      bgImageUrl: '',
+      bgOverlayOpacity: 60,
+      accentColor: '#14B8A6',
+      textTone: 'light',
+      buttonAnimation: 'pulse_glow',
+      animationSpeed: 'normal',
+    },
+  },
+  {
+    id: 'sunset-arcade',
+    label: 'Sunset Arcade',
+    subtitle: 'Warm crimson-amber poster + 3D lift buttons',
+    design: {
+      cardStyle: 'poster',
+      optionRadius: 'rounded',
+      backgroundType: 'gradient',
+      bgColor1: '#7C2D12',
+      bgColor2: '#D97706',
+      bgPattern: 'diagonal',
+      bgImageUrl: '',
+      bgOverlayOpacity: 50,
+      accentColor: '#FACC15',
+      textTone: 'light',
+      buttonAnimation: 'lift_3d',
+      animationSpeed: 'fast',
+    },
+  },
+  {
+    id: 'frosted-aurora',
+    label: 'Frosted Aurora',
+    subtitle: 'Glass card + indigo-cyan mesh + slide fill',
+    design: {
+      cardStyle: 'glass',
+      optionRadius: 'pill',
+      backgroundType: 'mesh',
+      bgColor1: '#1E1B4B',
+      bgColor2: '#0284C7',
+      bgPattern: 'none',
+      bgImageUrl: '',
+      bgOverlayOpacity: 48,
+      accentColor: '#38BDF8',
+      textTone: 'light',
+      buttonAnimation: 'slide_fill',
+      animationSpeed: 'normal',
+    },
+  },
+  {
+    id: 'paper-minimal',
+    label: 'Clean Parchment',
+    subtitle: 'Light editorial surface + bounce pop',
+    design: {
+      cardStyle: 'minimal',
+      optionRadius: 'sharp',
+      backgroundType: 'pattern',
+      bgColor1: '#FFFFFF',
+      bgColor2: '#DCFCE7',
+      bgPattern: 'grid',
+      bgImageUrl: '',
+      bgOverlayOpacity: 25,
+      accentColor: '#15803D',
+      textTone: 'dark',
+      buttonAnimation: 'bounce_pop',
+      animationSpeed: 'normal',
+    },
+  },
+  {
+    id: 'obsidian-gold',
+    label: 'Obsidian Gold',
+    subtitle: 'Deep charcoal + gold accent + sheen sweep',
+    design: {
+      cardStyle: 'neon_frame',
+      optionRadius: 'rounded',
+      backgroundType: 'solid',
+      bgColor1: '#111827',
+      bgColor2: '#B45309',
+      bgPattern: 'diagonal',
+      bgImageUrl: '',
+      bgOverlayOpacity: 65,
+      accentColor: '#F59E0B',
+      textTone: 'light',
+      buttonAnimation: 'sheen_sweep',
+      animationSpeed: 'slow',
+    },
+  },
+];
+

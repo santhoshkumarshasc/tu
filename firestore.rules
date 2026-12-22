@@ -433,6 +433,101 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isPollAdmin() {
+      return hasAdminPermission('customizeSite') || hasAdminPermission('managePrograms');
+    }
+
+    function isValidPollOption(opt) {
+      return opt is map &&
+        opt.keys().hasAll(['id', 'label', 'color']) &&
+        opt.keys().hasOnly(['id', 'label', 'subtitle', 'color']) &&
+        opt.id is string && opt.id.size() >= 1 && opt.id.size() <= 32 && opt.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 100 &&
+        (!opt.keys().hasAny(['subtitle']) || (opt.subtitle is string && opt.subtitle.size() <= 120)) &&
+        opt.color is string && opt.color.size() == 7;
+    }
+
+    function isValidPollOptionsList(arr) {
+      return arr is list &&
+        arr.size() >= 2 &&
+        arr.size() <= 6 &&
+        isValidPollOption(arr[0]) &&
+        isValidPollOption(arr[1]);
+    }
+
+    function isValidPollDesign(d) {
+      return d is map &&
+        d.keys().hasAll(['cardStyle', 'optionRadius', 'backgroundType', 'bgColor1', 'bgColor2', 'bgPattern', 'bgImageUrl', 'bgOverlayOpacity', 'accentColor', 'textTone', 'buttonAnimation', 'animationSpeed']) &&
+        d.keys().hasOnly(['cardStyle', 'optionRadius', 'backgroundType', 'bgColor1', 'bgColor2', 'bgPattern', 'bgImageUrl', 'bgOverlayOpacity', 'accentColor', 'textTone', 'buttonAnimation', 'animationSpeed']) &&
+        d.cardStyle in ['poster', 'glass', 'neon_frame', 'minimal'] &&
+        d.optionRadius in ['sharp', 'rounded', 'pill'] &&
+        d.backgroundType in ['solid', 'gradient', 'mesh', 'pattern', 'image'] &&
+        d.bgColor1 is string && d.bgColor1.size() == 7 &&
+        d.bgColor2 is string && d.bgColor2.size() == 7 &&
+        d.bgPattern in ['none', 'grid', 'diagonal', 'dots'] &&
+        d.bgImageUrl is string && d.bgImageUrl.size() <= 220000 &&
+        d.bgOverlayOpacity is number && d.bgOverlayOpacity >= 20 && d.bgOverlayOpacity <= 90 &&
+        d.accentColor is string && d.accentColor.size() == 7 &&
+        d.textTone in ['auto', 'light', 'dark'] &&
+        d.buttonAnimation in ['sheen_sweep', 'pulse_glow', 'slide_fill', 'bounce_pop', 'lift_3d'] &&
+        d.animationSpeed in ['slow', 'normal', 'fast'];
+    }
+
+    function isValidPoll(data, pollId) {
+      return data.keys().hasAll(['id', 'category', 'question', 'description', 'options', 'optionCounts', 'totalVotes', 'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'category', 'question', 'description', 'options', 'optionCounts', 'totalVotes', 'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'closesAt', 'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == pollId &&
+        data.category is string && data.category.size() <= 40 &&
+        data.question is string && data.question.size() >= 3 && data.question.size() <= 160 &&
+        data.description is string && data.description.size() <= 400 &&
+        isValidPollOptionsList(data.options) &&
+        data.optionCounts is map &&
+        data.optionCounts.size() >= 2 &&
+        data.optionCounts.size() <= 6 &&
+        data.totalVotes is number && data.totalVotes >= 0 &&
+        data.status in ['active', 'closed', 'draft'] &&
+        data.pinned is bool &&
+        data.allowChangeVote is bool &&
+        data.resultsVisibility in ['always', 'after_vote'] &&
+        (!data.keys().hasAny(['closesAt']) || data.closesAt == null || data.closesAt is timestamp) &&
+        isValidPollDesign(data.design) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPollVoteDoc(data, pollId, voterId) {
+      return data.keys().hasAll(['pollId', 'voterUid', 'optionId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['pollId', 'voterUid', 'optionId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.pollId) &&
+        data.pollId == pollId &&
+        data.voterUid is string &&
+        data.voterUid == voterId &&
+        data.optionId is string && data.optionId.size() >= 1 && data.optionId.size() <= 32 && data.optionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFirstPollVoteUpdate(newOpt) {
+      return newOpt in existing().optionCounts &&
+        incoming().optionCounts.diff(existing().optionCounts).affectedKeys().hasOnly([newOpt]) &&
+        incoming().optionCounts[newOpt] == existing().optionCounts[newOpt] + 1 &&
+        incoming().totalVotes == existing().totalVotes + 1;
+    }
+
+    function isValidChangePollVoteUpdate(oldOpt, newOpt) {
+      return oldOpt != newOpt &&
+        oldOpt in existing().optionCounts &&
+        newOpt in existing().optionCounts &&
+        incoming().optionCounts.diff(existing().optionCounts).affectedKeys().hasOnly([oldOpt, newOpt]) &&
+        existing().optionCounts[oldOpt] >= 1 &&
+        incoming().optionCounts[oldOpt] == existing().optionCounts[oldOpt] - 1 &&
+        incoming().optionCounts[newOpt] == existing().optionCounts[newOpt] + 1 &&
+        incoming().totalVotes == existing().totalVotes;
+    }
+
     // 1. Admins & Managing Team Registry (Permission-Scoped RBAC + Atomic Invite Redemption)
     // Custom Email-Based Admin Accounts (Pre-approved Google Sign-In)
     match /custom_admins/{emailId} {
@@ -810,6 +905,102 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidInviteId(inviteId) && hasAdminPermission('manageTeam');
+    }
+
+    // 9. Community Polls (Custom Design, Background & Button Animations; Atomic Verified Voting)
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId) && (
+        isPollAdmin() ||
+        (resource != null && resource.data.status in ['active', 'closed'])
+      );
+      allow list: if isPollAdmin() || resource.data.status in ['active', 'closed'];
+      allow create: if isPollAdmin() &&
+        isValidId(pollId) &&
+        isValidPoll(incoming(), pollId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().totalVotes == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(pollId) &&
+        isValidPoll(incoming(), pollId) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isPollAdmin() &&
+            incoming().updatedBy == request.auth.uid &&
+            incoming().updatedAt == request.time
+          ) ||
+          (
+            isVerified() &&
+            existing().status == 'active' &&
+            (!existing().keys().hasAny(['closesAt']) || existing().closesAt == null || existing().closesAt > request.time) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['optionCounts', 'totalVotes']) &&
+            incoming().optionCounts.keys() == existing().optionCounts.keys() &&
+            existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
+            (
+              (
+                !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
+                isValidFirstPollVoteUpdate(
+                  getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId
+                )
+              ) ||
+              (
+                exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
+                existing().allowChangeVote == true &&
+                isValidChangePollVoteUpdate(
+                  get(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId,
+                  getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId
+                )
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(pollId) && isPollAdmin();
+
+      match /votes/{voterId} {
+        allow get: if isValidId(pollId) && isValidId(voterId) && (
+          isPollAdmin() ||
+          (isVerified() && request.auth.uid == voterId)
+        );
+        allow list: if isValidId(pollId) && isPollAdmin();
+        allow create: if isVerified() &&
+          isValidId(pollId) &&
+          isValidId(voterId) &&
+          request.auth.uid == voterId &&
+          isValidPollVoteDoc(incoming(), pollId, voterId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/polls/$(pollId)) &&
+          get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'active' &&
+          (!get(/databases/$(database)/documents/polls/$(pollId)).data.keys().hasAny(['closesAt']) ||
+            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt == null ||
+            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt > request.time) &&
+          incoming().optionId in get(/databases/$(database)/documents/polls/$(pollId)).data.optionCounts &&
+          getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes ==
+            get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes + 1;
+        allow update: if isVerified() &&
+          isValidId(pollId) &&
+          isValidId(voterId) &&
+          request.auth.uid == voterId &&
+          isValidPollVoteDoc(incoming(), pollId, voterId) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['optionId', 'updatedAt']) &&
+          exists(/databases/$(database)/documents/polls/$(pollId)) &&
+          get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'active' &&
+          (!get(/databases/$(database)/documents/polls/$(pollId)).data.keys().hasAny(['closesAt']) ||
+            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt == null ||
+            get(/databases/$(database)/documents/polls/$(pollId)).data.closesAt > request.time) &&
+          get(/databases/$(database)/documents/polls/$(pollId)).data.allowChangeVote == true &&
+          incoming().optionId != existing().optionId &&
+          incoming().optionId in get(/databases/$(database)/documents/polls/$(pollId)).data.optionCounts &&
+          getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes ==
+            get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes;
+        allow delete: if isValidId(pollId) && isValidId(voterId) && isPollAdmin();
+      }
     }
   }
 }

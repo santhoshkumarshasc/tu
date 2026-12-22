@@ -262,6 +262,44 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "values", "updatedBy", "updatedAt"]
+    },
+    "CommunityPoll": {
+      "title": "CommunityPoll",
+      "description": "Custom-designed community poll with background, card style, and button animation settings plus real-time aggregate vote counts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "maxLength": 40 },
+        "question": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "options": { "type": "array" },
+        "optionCounts": { "type": "object" },
+        "totalVotes": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "closed", "draft"] },
+        "pinned": { "type": "boolean" },
+        "allowChangeVote": { "type": "boolean" },
+        "resultsVisibility": { "type": "string", "enum": ["always", "after_vote"] },
+        "closesAt": { "type": "string", "format": "date-time" },
+        "design": { "type": "object" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "question", "description", "options", "optionCounts", "totalVotes", "status", "pinned", "allowChangeVote", "resultsVisibility", "design", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Verified single voter receipt keyed by voterUid under /polls/{pollId}/votes/{voterId}.",
+      "type": "object",
+      "properties": {
+        "pollId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "optionId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pollId", "voterUid", "optionId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -304,6 +342,14 @@
     "/admin_invites/{inviteId}": {
       "schema": { "$ref": "#/entities/AdminInviteRecord" },
       "description": "Email-bound reviewer invitation tokens redeemable atomically into /admins."
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/CommunityPoll" },
+      "description": "Publicly readable active/closed polls (drafts admin-only) with custom design, background, and button animation settings."
+    },
+    "/polls/{pollId}/votes/{voterId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Per-user verified vote receipt preventing duplicate voting while keeping voter UIDs private from the public."
     }
   }
 }
