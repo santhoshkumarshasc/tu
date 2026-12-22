@@ -60,12 +60,25 @@ import { installDevToolsGuard } from './utils/devToolsGuard';
 
 type ViewMode = PublicPage | 'admin' | 'privacy' | 'terms' | 'not_found';
 
+function getFocusedPollKeyFromPath(pathname: string): string | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const match = clean.match(/^\/(?:polls|poll|vote)\/([a-zA-Z0-9_-]{1,128})$/);
+  return match?.[1] ? match[1].toLowerCase() : null;
+}
+
 function getInitialViewFromPath(pathname: string): ViewMode {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/' || clean === '/home' || clean === '/apply' || clean === '/track') return 'home';
   if (clean === '/smp' || clean === '/hub' || clean === '/server') return 'smp';
   if (clean === '/leaderboard' || clean === '/rankings' || clean === '/top') return 'leaderboard';
-  if (clean === '/polls' || clean === '/poll' || clean === '/vote') return 'polls';
+  if (
+    clean === '/polls' ||
+    clean === '/poll' ||
+    clean === '/vote' ||
+    /^\/(?:polls|poll|vote)\/[a-zA-Z0-9_-]{1,128}$/.test(clean)
+  ) {
+    return 'polls';
+  }
   if (clean === '/team' || clean === '/staff') return 'team';
   if (clean === '/about') return 'about';
   if (clean === '/requirements' || clean === '/rules') return 'requirements';
@@ -256,6 +269,9 @@ export function App() {
     if (params.get('invite')) return 'admin';
     return getInitialViewFromPath(window.location.pathname);
   });
+  const [focusedPollKey, setFocusedPollKey] = useState<string | null>(() =>
+    getFocusedPollKeyFromPath(window.location.pathname)
+  );
   const [darkMode, setDarkMode] = useState<boolean>(false);
 
   const [authReady, setAuthReady] = useState(false);
@@ -320,7 +336,26 @@ export function App() {
 
   // Dynamic SEO & OpenGraph meta tag manager per view
   useEffect(() => {
-    const seo = buildViewSeoMetadata(view, config.channelName);
+    const baseSeo = buildViewSeoMetadata(view, config.channelName);
+    const activeFocusedPoll =
+      view === 'polls' && focusedPollKey
+        ? publicPolls.find(
+            (p) =>
+              (p.customSlug && p.customSlug.toLowerCase() === focusedPollKey) ||
+              p.id.toLowerCase() === focusedPollKey
+          )
+        : null;
+    const seo: PageSeoMetadata = activeFocusedPoll
+      ? {
+          title: `${activeFocusedPoll.question.replace(/\s+/g, ' ').slice(0, 70)} — ${config.channelName}`,
+          description:
+            activeFocusedPoll.description.replace(/\s+/g, ' ').slice(0, 155) || baseSeo.description,
+          canonicalUrl: `${window.location.origin}/polls/${encodeURIComponent(
+            activeFocusedPoll.customSlug?.trim() || activeFocusedPoll.id
+          )}`,
+          robots: 'index, follow',
+        }
+      : baseSeo;
 
     document.title = seo.title;
     upsertCanonicalLink(seo.canonicalUrl);
@@ -352,7 +387,7 @@ export function App() {
       url: seo.canonicalUrl,
       description: seo.description,
     });
-  }, [view, config.channelName, config.siteCustomization.logoUrl]);
+  }, [view, config.channelName, config.siteCustomization.logoUrl, focusedPollKey, publicPolls]);
 
   // Sync dark mode class for Admin Panel
   useEffect(() => {
@@ -389,8 +424,10 @@ export function App() {
       const inv = params.get('invite');
       setInviteToken(inv || null);
       if (inv) {
+        setFocusedPollKey(null);
         setView('admin');
       } else {
+        setFocusedPollKey(getFocusedPollKeyFromPath(window.location.pathname));
         setView(getInitialViewFromPath(window.location.pathname));
       }
     };
@@ -657,6 +694,7 @@ export function App() {
 
   const navigateTo = (nextView: ViewMode) => {
     setAuthError(null);
+    setFocusedPollKey(null);
     const targetUrl = getPathForView(nextView);
     if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
       window.history.pushState({}, '', targetUrl);
@@ -843,6 +881,8 @@ export function App() {
               userVotes={userPollVotes}
               onVote={handleVotePoll}
               onNavigate={navigateTo}
+              focusedPollKey={focusedPollKey}
+              onClearFocus={() => navigateTo('polls')}
             />
           )}
           {view === 'team' && <TeamPage config={config} onNavigate={navigateTo} />}

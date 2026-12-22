@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   BarChart3,
+  Check,
   CheckCircle2,
   Copy,
   Edit3,
+  ExternalLink,
   Eye,
   Image as ImageIcon,
-  Layers,
+  Link2,
   Lock,
   Palette,
   Pin,
@@ -43,6 +45,8 @@ import {
   toggleCommunityPollPinned,
   updateCommunityPoll,
 } from '../../services/firestoreService';
+import { normalizePollCustomSlug } from '../../validation/schemas';
+import { EmojiPickerButton } from '../EmojiPickerButton';
 import { ImageUploadField } from '../ImageUploadField';
 import { PollCard } from '../PollCard';
 
@@ -53,9 +57,12 @@ interface PollsManagerPanelProps {
 
 interface PollDraftState {
   editingId: string | null;
+  customSlug: string;
   category: string;
   question: string;
   description: string;
+  actionLinkLabel: string;
+  actionLinkUrl: string;
   options: PollOption[];
   status: PollStatus;
   pinned: boolean;
@@ -73,6 +80,8 @@ function makeDefaultOption(index: number): PollOption {
     id: `opt_${Date.now().toString(36)}_${safeIdx + 1}`,
     label: safeIdx === 0 ? 'Option A' : safeIdx === 1 ? 'Option B' : `Option ${safeIdx + 1}`,
     subtitle: '',
+    emoji: '',
+    imageUrl: '',
     color: DEFAULT_OPTION_PALETTE[safeIdx % DEFAULT_OPTION_PALETTE.length],
   };
 }
@@ -88,12 +97,15 @@ function toDatetimeLocalValue(date: Date | null): string {
 function createEmptyDraft(): PollDraftState {
   return {
     editingId: null,
+    customSlug: '',
     category: 'Community Poll',
     question: '',
     description: '',
+    actionLinkLabel: '',
+    actionLinkUrl: '',
     options: [
-      { id: 'opt_1', label: 'Yes, add it!', subtitle: 'Sounds awesome for Season 1', color: '#22C55E' },
-      { id: 'opt_2', label: 'Keep it classic', subtitle: 'Prefer current survival balance', color: '#38BDF8' },
+      { id: 'opt_1', label: 'Yes, add it!', subtitle: 'Sounds awesome for Season 1', emoji: '🔥', imageUrl: '', color: '#22C55E' },
+      { id: 'opt_2', label: 'Keep it classic', subtitle: 'Prefer current survival balance', emoji: '🛡️', imageUrl: '', color: '#38BDF8' },
     ],
     status: 'active',
     pinned: true,
@@ -126,12 +138,26 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
   const [draft, setDraft] = useState<PollDraftState>(createEmptyDraft);
   const [saving, setSaving] = useState(false);
   const [busyPollId, setBusyPollId] = useState<string | null>(null);
+  const [expandedOptImageId, setExpandedOptImageId] = useState<string | null>(null);
+  const [copiedPollKey, setCopiedPollKey] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     pollId: string;
     type: 'reset' | 'delete';
   } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const copyShareUrl = (slugOrId: string) => {
+    const cleanKey = (slugOrId || '').trim();
+    if (!cleanKey) return;
+    const url = `${window.location.origin}/polls/${encodeURIComponent(cleanKey)}`;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(url).then(() => {
+        setCopiedPollKey(cleanKey);
+        window.setTimeout(() => setCopiedPollKey((prev) => (prev === cleanKey ? null : prev)), 1800);
+      });
+    }
+  };
 
   const stats = useMemo(() => {
     let active = 0;
@@ -171,11 +197,14 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     }
     return {
       id: draft.editingId || 'preview_poll',
+      customSlug: normalizePollCustomSlug(draft.customSlug),
       category: draft.category.trim() || 'Community Poll',
       question: draft.question.trim() || 'Which event should we host this weekend?',
       description:
         draft.description.trim() ||
         'Vote below — 1 vote per IP address. Results update in real time.',
+      actionLinkLabel: draft.actionLinkLabel.trim(),
+      actionLinkUrl: draft.actionLinkUrl.trim(),
       options: draft.options.map((o, idx) => ({
         ...o,
         label: o.label.trim() || `Option ${idx + 1}`,
@@ -205,17 +234,26 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
   const openEditEditor = (poll: CommunityPoll) => {
     setDraft({
       editingId: poll.id,
+      customSlug: poll.customSlug || '',
       category: poll.category,
       question: poll.question,
       description: poll.description,
-      options: poll.options.map((o) => ({ ...o, subtitle: o.subtitle || '' })),
+      actionLinkLabel: poll.actionLinkLabel || '',
+      actionLinkUrl: poll.actionLinkUrl || '',
+      options: poll.options.map((o) => ({
+        ...o,
+        subtitle: o.subtitle || '',
+        emoji: o.emoji || '',
+        imageUrl: o.imageUrl || '',
+      })),
       status: poll.status,
       pinned: poll.pinned,
       allowChangeVote: poll.allowChangeVote,
       resultsVisibility: poll.resultsVisibility,
       closesAtLocal: toDatetimeLocalValue(poll.closesAt),
-      design: { ...poll.design },
+      design: { ...DEFAULT_POLL_DESIGN, ...poll.design },
     });
+    setExpandedOptImageId(null);
     setErrorMessage(null);
     setStatusMessage(null);
     setEditorOpen(true);
@@ -224,13 +262,18 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
   const duplicatePollToEditor = (poll: CommunityPoll) => {
     setDraft({
       editingId: null,
+      customSlug: poll.customSlug ? `${poll.customSlug}-copy`.slice(0, 48) : '',
       category: poll.category,
-      question: `${poll.question} (Copy)`.slice(0, 160),
+      question: `${poll.question} (Copy)`.slice(0, 240),
       description: poll.description,
+      actionLinkLabel: poll.actionLinkLabel || '',
+      actionLinkUrl: poll.actionLinkUrl || '',
       options: poll.options.map((o, idx) => ({
         id: `opt_${Date.now().toString(36)}_${idx + 1}`,
         label: o.label,
         subtitle: o.subtitle || '',
+        emoji: o.emoji || '',
+        imageUrl: o.imageUrl || '',
         color: o.color,
       })),
       status: 'active',
@@ -238,8 +281,9 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
       allowChangeVote: poll.allowChangeVote,
       resultsVisibility: poll.resultsVisibility,
       closesAtLocal: '',
-      design: { ...poll.design },
+      design: { ...DEFAULT_POLL_DESIGN, ...poll.design },
     });
+    setExpandedOptImageId(null);
     setErrorMessage(null);
     setStatusMessage('Loaded a duplicate poll into the studio. Customize and click Publish Poll.');
     setEditorOpen(true);
@@ -286,9 +330,12 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
         closesAtDate && !Number.isNaN(closesAtDate.getTime()) ? closesAtDate : null;
 
       const payload = {
+        customSlug: normalizePollCustomSlug(draft.customSlug),
         category: draft.category,
         question: draft.question,
         description: draft.description,
+        actionLinkLabel: draft.actionLinkLabel.trim(),
+        actionLinkUrl: draft.actionLinkUrl.trim(),
         options: draft.options,
         status: draft.status,
         pinned: draft.pinned,
@@ -306,6 +353,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
         setStatusMessage(`Published new poll "${draft.question.trim()}" to the public portal.`);
       }
       setEditorOpen(false);
+      setExpandedOptImageId(null);
       setDraft(createEmptyDraft());
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Unable to save poll.');
@@ -487,27 +535,149 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className={labelClass}>Poll Question</label>
-                  <input
-                    type="text"
-                    maxLength={160}
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+                      Poll Question (Press Enter for next line)
+                    </label>
+                    <EmojiPickerButton
+                      title="Add emoji to poll question"
+                      onSelect={(emoji) =>
+                        setDraft((p) => ({
+                          ...p,
+                          question: `${p.question}${p.question ? ' ' : ''}${emoji}`.slice(0, 240),
+                        }))
+                      }
+                    />
+                  </div>
+                  <textarea
+                    rows={2}
+                    maxLength={240}
                     required
                     value={draft.question}
                     onChange={(e) => setDraft((p) => ({ ...p, question: e.target.value }))}
-                    placeholder="What should we add next in Tamil Ulagam SMP Season 1?"
-                    className={inputClass}
+                    placeholder={'What should we add next\nin Tamil Ulagam SMP Season 1?'}
+                    className={`${inputClass} resize-y leading-snug`}
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className={labelClass}>Description (Optional)</label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+                      Description (Optional · Enter for next line)
+                    </label>
+                    <EmojiPickerButton
+                      title="Add emoji to description"
+                      onSelect={(emoji) =>
+                        setDraft((p) => ({
+                          ...p,
+                          description: `${p.description}${p.description ? ' ' : ''}${emoji}`.slice(0, 600),
+                        }))
+                      }
+                    />
+                  </div>
                   <textarea
-                    rows={2}
-                    maxLength={400}
+                    rows={3}
+                    maxLength={600}
                     value={draft.description}
                     onChange={(e) => setDraft((p) => ({ ...p, description: e.target.value }))}
-                    placeholder="Add context or rules for voters."
-                    className={inputClass}
+                    placeholder={'Add context or rules for voters.\nPress Enter to move to a new line.'}
+                    className={`${inputClass} resize-y leading-relaxed`}
                   />
+                </div>
+
+                {/* Custom Poll Link Slug & Optional Action Link */}
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-900/15 dark:border-zinc-700">
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 inline-flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 site-accent-text" />
+                        Custom Poll Link (Optional)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            customSlug: normalizePollCustomSlug(p.question || p.category || 'community-poll'),
+                          }))
+                        }
+                        className="text-[11px] font-bold site-accent-text hover:underline cursor-pointer"
+                      >
+                        Auto-generate from question
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 flex items-center site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] overflow-hidden">
+                        <span className="px-3 py-2 text-xs font-mono font-bold text-zinc-500 dark:text-zinc-400 border-r border-zinc-900/15 dark:border-zinc-700 shrink-0">
+                          /polls/
+                        </span>
+                        <input
+                          type="text"
+                          maxLength={48}
+                          value={draft.customSlug}
+                          onChange={(e) =>
+                            setDraft((p) => ({
+                              ...p,
+                              customSlug: e.target.value
+                                .toLowerCase()
+                                .replace(/[^a-z0-9-]/g, '-'),
+                            }))
+                          }
+                          onBlur={() =>
+                            setDraft((p) => ({
+                              ...p,
+                              customSlug: normalizePollCustomSlug(p.customSlug),
+                            }))
+                          }
+                          placeholder="weekend-event-vote"
+                          className="w-full bg-transparent px-3 py-2 text-xs font-mono font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none"
+                        />
+                      </div>
+                      {(normalizePollCustomSlug(draft.customSlug) || draft.editingId) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyShareUrl(normalizePollCustomSlug(draft.customSlug) || draft.editingId || '')
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-2 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[11px] font-extrabold uppercase text-zinc-800 dark:text-zinc-100 cursor-pointer shrink-0"
+                        >
+                          {copiedPollKey === (normalizePollCustomSlug(draft.customSlug) || draft.editingId) ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Custom Button Link Label (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={draft.actionLinkLabel}
+                      onChange={(e) => setDraft((p) => ({ ...p, actionLinkLabel: e.target.value }))}
+                      placeholder="e.g. Join Event Discord"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Custom Button Link URL (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={draft.actionLinkUrl}
+                      onChange={(e) => setDraft((p) => ({ ...p, actionLinkUrl: e.target.value }))}
+                      placeholder="https://... or /smp"
+                      className={inputClass}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -515,69 +685,124 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
               <div className="space-y-3 pt-2 border-t border-zinc-900/15 dark:border-zinc-700">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-extrabold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
-                    Voting Choices &amp; Colors
+                    Voting Choices, Emojis &amp; Custom Images
                   </label>
                   <button
                     type="button"
                     disabled={draft.options.length >= 6}
                     onClick={addOption}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius site-accent-bg border border-black/30 text-[11px] font-extrabold uppercase text-white disabled:opacity-40"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius site-accent-bg border border-black/30 text-[11px] font-extrabold uppercase text-white disabled:opacity-40 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Option
                   </button>
                 </div>
 
                 <div className="space-y-2.5">
-                  {draft.options.map((opt, idx) => (
-                    <div
-                      key={opt.id}
-                      className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
-                    >
-                      <div className="sm:col-span-5">
-                        <input
-                          type="text"
-                          maxLength={100}
-                          value={opt.label}
-                          onChange={(e) => updateOption(idx, { label: e.target.value })}
-                          placeholder={`Option ${idx + 1} label`}
-                          className="w-full site-btn-radius border border-zinc-900/20 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-1.5 text-xs font-bold text-zinc-900 dark:text-zinc-100"
-                        />
+                  {draft.options.map((opt, idx) => {
+                    const imgOpen = expandedOptImageId === opt.id;
+                    return (
+                      <div
+                        key={opt.id}
+                        className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-3 space-y-2.5"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
+                          <div className="sm:col-span-5 space-y-1">
+                            <textarea
+                              rows={1}
+                              maxLength={140}
+                              value={opt.label}
+                              onChange={(e) => updateOption(idx, { label: e.target.value })}
+                              placeholder={`Option ${idx + 1} label (Enter for new line)`}
+                              className="w-full site-btn-radius border border-zinc-900/20 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-1.5 text-xs font-bold text-zinc-900 dark:text-zinc-100 resize-y leading-snug"
+                            />
+                          </div>
+                          <div className="sm:col-span-4 space-y-1">
+                            <textarea
+                              rows={1}
+                              maxLength={200}
+                              value={opt.subtitle || ''}
+                              onChange={(e) => updateOption(idx, { subtitle: e.target.value })}
+                              placeholder="Subtitle (optional · Enter for new line)"
+                              className="w-full site-btn-radius border border-zinc-900/20 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-1.5 text-xs text-zinc-800 dark:text-zinc-200 resize-y leading-snug"
+                            />
+                          </div>
+                          <div className="sm:col-span-3 flex items-center justify-end gap-1.5 pt-0.5">
+                            <EmojiPickerButton
+                              mode="badge"
+                              selectedEmoji={opt.emoji || ''}
+                              title="Pick option emoji icon"
+                              onSelect={(emoji) => updateOption(idx, { emoji })}
+                              onClear={() => updateOption(idx, { emoji: '' })}
+                              buttonClassName="w-8 h-8 site-btn-radius border border-zinc-900/25 dark:border-zinc-600 bg-white dark:bg-[#1B1317] flex items-center justify-center hover:opacity-85 cursor-pointer shrink-0"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setExpandedOptImageId(imgOpen ? null : opt.id)}
+                              title="Upload or link custom option image"
+                              className={`w-8 h-8 site-btn-radius border flex items-center justify-center cursor-pointer shrink-0 overflow-hidden ${
+                                opt.imageUrl
+                                  ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60'
+                                  : 'border-zinc-900/25 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-zinc-600 dark:text-zinc-300'
+                              }`}
+                            >
+                              {opt.imageUrl ? (
+                                <img
+                                  src={opt.imageUrl}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <ImageIcon className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <label
+                              className="w-8 h-8 site-btn-radius border-2 site-ink-border shrink-0 cursor-pointer relative overflow-hidden"
+                              style={{ backgroundColor: opt.color }}
+                              title="Option accent color"
+                            >
+                              <input
+                                type="color"
+                                value={opt.color}
+                                onChange={(e) =>
+                                  updateOption(idx, { color: e.target.value.toUpperCase() })
+                                }
+                                className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={draft.options.length <= 2}
+                              onClick={() => removeOption(idx)}
+                              aria-label="Remove option"
+                              className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded disabled:opacity-30 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {imgOpen && (
+                          <div className="pt-2 border-t border-zinc-900/10 dark:border-zinc-700">
+                            <ImageUploadField
+                              label={`Option ${idx + 1} Custom Image (Overrides Emoji Icon)`}
+                              value={opt.imageUrl || ''}
+                              onChange={(url) => updateOption(idx, { imageUrl: url })}
+                              placeholder="https://... or upload small icon PNG/JPG/WEBP"
+                              previewShape="square"
+                              compact
+                              compressOptions={{
+                                maxWidth: 160,
+                                maxHeight: 160,
+                                quality: 0.72,
+                                maxDataUrlLength: 42_000,
+                              }}
+                              localHintText="Auto-compressed icon stored directly on this option"
+                            />
+                          </div>
+                        )}
                       </div>
-                      <div className="sm:col-span-5">
-                        <input
-                          type="text"
-                          maxLength={120}
-                          value={opt.subtitle || ''}
-                          onChange={(e) => updateOption(idx, { subtitle: e.target.value })}
-                          placeholder="Short subtitle (optional)"
-                          className="w-full site-btn-radius border border-zinc-900/20 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-1.5 text-xs text-zinc-800 dark:text-zinc-200"
-                        />
-                      </div>
-                      <div className="sm:col-span-2 flex items-center justify-end gap-2">
-                        <label
-                          className="w-8 h-8 site-btn-radius border-2 site-ink-border shrink-0 cursor-pointer relative overflow-hidden"
-                          style={{ backgroundColor: opt.color }}
-                          title="Option accent color"
-                        >
-                          <input
-                            type="color"
-                            value={opt.color}
-                            onChange={(e) => updateOption(idx, { color: e.target.value.toUpperCase() })}
-                            className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          disabled={draft.options.length <= 2}
-                          onClick={() => removeOption(idx)}
-                          aria-label="Remove option"
-                          className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded disabled:opacity-30"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -656,6 +881,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                         design: {
                           ...preset.design,
                           bgImageUrl: prev.design.bgImageUrl,
+                          bannerImageUrl: prev.design.bannerImageUrl || '',
                         },
                       }))
                     }
@@ -850,6 +1076,24 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                     />
                   </div>
                 </div>
+              </div>
+
+              <div className="pt-2 border-t border-zinc-900/15 dark:border-zinc-700">
+                <ImageUploadField
+                  label="Custom Header / Banner Image (Optional — Displayed Above Question)"
+                  value={draft.design.bannerImageUrl || ''}
+                  onChange={(url) => updateDesign('bannerImageUrl', url)}
+                  placeholder="https://... or upload PNG/JPG/WEBP banner"
+                  previewShape="banner"
+                  compact
+                  compressOptions={{
+                    maxWidth: 960,
+                    maxHeight: 540,
+                    quality: 0.76,
+                    maxDataUrlLength: 150_000,
+                  }}
+                  localHintText="Displayed inside the poll card above the question"
+                />
               </div>
 
               {draft.design.backgroundType === 'image' && (
@@ -1105,13 +1349,46 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                     </div>
 
                     <div>
-                      <h4 className="font-poster text-xl sm:text-2xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-tight">
+                      <h4 className="font-poster text-xl sm:text-2xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-tight whitespace-pre-line break-words">
                         {poll.question}
                       </h4>
-                      <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 mt-1">
-                        Style: {poll.design.cardStyle} · BG: {poll.design.backgroundType} · Anim:{' '}
-                        {poll.design.buttonAnimation}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                        <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                          Style: {poll.design.cardStyle} · BG: {poll.design.backgroundType} · Anim:{' '}
+                          {poll.design.buttonAnimation}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 mt-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                          <Link2 className="w-3 h-3" />
+                          /polls/{poll.customSlug?.trim() || poll.id}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyShareUrl(poll.customSlug?.trim() || poll.id)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                        >
+                          {copiedPollKey === (poll.customSlug?.trim() || poll.id) ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              Copy Link
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={`/polls/${encodeURIComponent(poll.customSlug?.trim() || poll.id)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase site-accent-text hover:underline"
+                        >
+                          Open <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
                     </div>
 
                     {/* Mini Option Counts */}
@@ -1124,11 +1401,21 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                           <div key={opt.id} className="space-y-1">
                             <div className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200">
                               <span className="truncate flex items-center gap-1.5">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                                  style={{ backgroundColor: opt.color }}
-                                />
-                                {opt.label}
+                                {opt.imageUrl ? (
+                                  <img
+                                    src={opt.imageUrl}
+                                    alt=""
+                                    className="w-4 h-4 rounded object-cover shrink-0"
+                                  />
+                                ) : opt.emoji ? (
+                                  <span className="leading-none shrink-0">{opt.emoji}</span>
+                                ) : (
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: opt.color }}
+                                  />
+                                )}
+                                <span className="whitespace-pre-line break-words">{opt.label}</span>
                               </span>
                               <span className="font-mono tabular-nums shrink-0 ml-2">
                                 {cnt} ({pct}%)

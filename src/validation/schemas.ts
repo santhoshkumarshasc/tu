@@ -997,6 +997,32 @@ export const sendApplicantStatusDmApiSchema = z.object({
   embedThumbnailUrl: optionalCustomImageSchema,
 });
 
+const RESERVED_POLL_SLUGS = new Set(['all', 'live', 'closed', 'draft', 'new', 'create', 'admin']);
+
+export function normalizePollCustomSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
+export function isSafePollActionLinkUrl(raw: string): boolean {
+  const val = raw.trim();
+  if (!val) return true;
+  if (val.startsWith('/') && !val.startsWith('//')) {
+    return val.length <= 300;
+  }
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export const pollOptionSchema = z.object({
   id: z
     .string()
@@ -1008,12 +1034,23 @@ export const pollOptionSchema = z.object({
     .string()
     .trim()
     .min(1, 'Each poll option must have a label.')
-    .max(100, 'Option label must be 100 characters or fewer.'),
-  subtitle: z.string().trim().max(120, 'Option subtitle must be 120 characters or fewer.').optional().default(''),
+    .max(140, 'Option label must be 140 characters or fewer.'),
+  subtitle: z.string().trim().max(200, 'Option subtitle must be 200 characters or fewer.').optional().default(''),
   color: z
     .string()
     .trim()
     .regex(HEX_COLOR_REGEX, 'Option color must be a valid 6-digit hex color.'),
+  emoji: z.string().trim().max(24, 'Option emoji is too long.').optional().default(''),
+  imageUrl: z
+    .string()
+    .trim()
+    .max(45_000, 'Option custom image is too large (keep under 45 KB or paste a link).')
+    .refine(
+      (v) => !v || (isSafeSiteImageSource(v, true) && v.length <= 45_000),
+      'Option image must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
+    )
+    .optional()
+    .default(''),
 });
 
 export const pollDesignSchema = z.object({
@@ -1031,6 +1068,16 @@ export const pollDesignSchema = z.object({
       (v) => isSafeSiteImageSource(v, true),
       'Background image must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
     ),
+  bannerImageUrl: z
+    .string()
+    .trim()
+    .max(180_000, 'Uploaded poll header image is too large.')
+    .refine(
+      (v) => !v || (isSafeSiteImageSource(v, true) && v.length <= 180_000),
+      'Poll header image must be an uploaded PNG/JPG/WEBP/GIF, https:// URL, or /assets/ path.'
+    )
+    .optional()
+    .default(''),
   bgOverlayOpacity: z.number().int().min(20).max(90),
   accentColor: z.string().trim().regex(HEX_COLOR_REGEX, 'Accent color must be a valid hex code.'),
   textTone: z.enum(['auto', 'light', 'dark']),
@@ -1039,13 +1086,39 @@ export const pollDesignSchema = z.object({
 });
 
 export const communityPollSchema = z.object({
+  customSlug: z
+    .string()
+    .trim()
+    .max(48, 'Custom poll link slug must be 48 characters or fewer.')
+    .refine(
+      (v) => !v || (/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(v) && !RESERVED_POLL_SLUGS.has(v)),
+      'Custom poll link may only use lowercase letters, numbers, and hyphens (e.g. weekend-event-vote).'
+    )
+    .optional()
+    .default(''),
   category: z.string().trim().max(40, 'Poll category must be 40 characters or fewer.'),
   question: z
     .string()
     .trim()
     .min(3, 'Poll question must be at least 3 characters.')
-    .max(160, 'Poll question must be 160 characters or fewer.'),
-  description: z.string().trim().max(400, 'Poll description must be 400 characters or fewer.'),
+    .max(240, 'Poll question must be 240 characters or fewer.'),
+  description: z.string().trim().max(600, 'Poll description must be 600 characters or fewer.'),
+  actionLinkLabel: z
+    .string()
+    .trim()
+    .max(40, 'Custom button link label must be 40 characters or fewer.')
+    .optional()
+    .default(''),
+  actionLinkUrl: z
+    .string()
+    .trim()
+    .max(300, 'Custom link URL must be 300 characters or fewer.')
+    .refine(
+      (v) => isSafePollActionLinkUrl(v),
+      'Custom link URL must start with https://, http://, or a /site-path.'
+    )
+    .optional()
+    .default(''),
   options: z
     .array(pollOptionSchema)
     .min(2, 'A poll needs at least 2 options.')

@@ -1,7 +1,17 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Check, Clock, Lock, Loader2, Pin, Sparkles } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  ExternalLink,
+  Link2,
+  Loader2,
+  Lock,
+  Pin,
+  Sparkles,
+} from 'lucide-react';
 import type { CommunityPoll } from '../types';
+import { isSafePollActionLinkUrl } from '../validation/schemas';
 
 interface PollCardProps {
   poll: CommunityPoll;
@@ -55,6 +65,28 @@ export const PollCard: React.FC<PollCardProps> = ({
   const [submittingOptionId, setSubmittingOptionId] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [bannerFailed, setBannerFailed] = useState(false);
+  const [failedOptImgs, setFailedOptImgs] = useState<Record<string, boolean>>({});
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const pollSharePath = `/polls/${encodeURIComponent(poll.customSlug?.trim() || poll.id)}`;
+  const safeActionUrl = (() => {
+    const raw = (poll.actionLinkUrl || '').trim();
+    if (!raw || !isSafePollActionLinkUrl(raw)) return '';
+    return raw;
+  })();
+  const isExternalAction = /^https?:\/\//i.test(safeActionUrl);
+
+  const handleCopyLink = () => {
+    if (previewMode) return;
+    const url = `${window.location.origin}${pollSharePath}`;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(url).then(() => {
+        setCopiedLink(true);
+        window.setTimeout(() => setCopiedLink(false), 1800);
+      });
+    }
+  };
 
   const { design } = poll;
   const anim = getAnimationTiming(design.animationSpeed);
@@ -292,14 +324,26 @@ export const PollCard: React.FC<PollCardProps> = ({
             </span>
           </div>
 
+          {design.bannerImageUrl && !bannerFailed && (
+            <div className="overflow-hidden rounded-2xl border border-white/20 bg-black/15">
+              <img
+                src={design.bannerImageUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setBannerFailed(true)}
+                className="w-full max-h-48 object-cover block"
+              />
+            </div>
+          )}
+
           <h3
-            className={`font-poster text-2xl sm:text-3xl font-extrabold uppercase leading-[1.02] tracking-tight ${primaryTextClass}`}
+            className={`font-poster text-2xl sm:text-3xl font-extrabold uppercase leading-[1.06] tracking-tight whitespace-pre-line break-words ${primaryTextClass}`}
           >
             {poll.question}
           </h3>
 
           {poll.description && (
-            <p className={`text-xs sm:text-sm leading-relaxed ${mutedTextClass}`}>
+            <p className={`text-xs sm:text-sm leading-relaxed whitespace-pre-line break-words ${mutedTextClass}`}>
               {poll.description}
             </p>
           )}
@@ -420,19 +464,38 @@ export const PollCard: React.FC<PollCardProps> = ({
                 {/* Option Foreground Content */}
                 <div className="relative z-10 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      aria-hidden="true"
-                      className="w-3 h-3 rounded-full shrink-0 border border-black/20"
-                      style={{ backgroundColor: opt.color }}
-                    />
+                    {opt.imageUrl && !failedOptImgs[opt.id] ? (
+                      <img
+                        src={opt.imageUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedOptImgs((prev) => ({ ...prev, [opt.id]: true }))
+                        }
+                        className="w-9 h-9 rounded-lg object-cover border border-white/30 bg-black/20 shrink-0"
+                      />
+                    ) : opt.emoji ? (
+                      <span
+                        aria-hidden="true"
+                        className="text-lg leading-none shrink-0 w-7 text-center select-none"
+                      >
+                        {opt.emoji}
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="w-3 h-3 rounded-full shrink-0 border border-black/20"
+                        style={{ backgroundColor: opt.color }}
+                      />
+                    )}
                     <div className="min-w-0">
                       <p
-                        className={`text-sm font-extrabold leading-snug truncate ${primaryTextClass}`}
+                        className={`text-sm font-extrabold leading-snug whitespace-pre-line break-words ${primaryTextClass}`}
                       >
                         {opt.label}
                       </p>
                       {opt.subtitle && (
-                        <p className={`text-[11px] truncate ${mutedTextClass}`}>
+                        <p className={`text-[11px] leading-snug whitespace-pre-line break-words mt-0.5 ${mutedTextClass}`}>
                           {opt.subtitle}
                         </p>
                       )}
@@ -466,7 +529,26 @@ export const PollCard: React.FC<PollCardProps> = ({
           })}
         </div>
 
-        {/* Footer Hints & Sign-In / Error Prompt */}
+        {/* Optional Custom Poll Action Link */}
+        {safeActionUrl && (
+          <div>
+            <a
+              href={safeActionUrl}
+              target={isExternalAction ? '_blank' : undefined}
+              rel={isExternalAction ? 'noopener noreferrer' : undefined}
+              style={{
+                backgroundColor: design.accentColor,
+                color: getRelativeLuminance(design.accentColor) > 0.45 ? '#052E16' : '#FFFFFF',
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider shadow-sm hover:opacity-90 transition-opacity"
+            >
+              <span>{poll.actionLinkLabel?.trim() || 'Open Link'}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        )}
+
+        {/* Footer Hints & Error Prompt */}
         <div className="space-y-2 pt-1">
           {localError && (
             <p className="text-xs font-bold text-rose-300 bg-rose-950/75 rounded-xl px-3 py-2">
@@ -505,12 +587,35 @@ export const PollCard: React.FC<PollCardProps> = ({
               )}
             </div>
 
-            {poll.closesAt && !isExpired && (
-              <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                <Clock className="w-3 h-3" />
-                Ends {formatCloseTime(poll.closesAt)}
-              </span>
-            )}
+            <div className="flex items-center gap-3">
+              {!previewMode && (
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className={`inline-flex items-center gap-1 hover:opacity-100 opacity-85 transition-opacity cursor-pointer ${mutedTextClass}`}
+                  title={`Copy link: ${pollSharePath}`}
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-3 h-3" />
+                      Copied link
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3 h-3" />
+                      Copy link
+                    </>
+                  )}
+                </button>
+              )}
+
+              {poll.closesAt && !isExpired && (
+                <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                  <Clock className="w-3 h-3" />
+                  Ends {formatCloseTime(poll.closesAt)}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </div>

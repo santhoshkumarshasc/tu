@@ -440,10 +440,12 @@ service cloud.firestore {
     function isValidPollOption(opt) {
       return opt is map &&
         opt.keys().hasAll(['id', 'label', 'color']) &&
-        opt.keys().hasOnly(['id', 'label', 'subtitle', 'color']) &&
+        opt.keys().hasOnly(['id', 'label', 'subtitle', 'color', 'emoji', 'imageUrl']) &&
         opt.id is string && opt.id.size() >= 1 && opt.id.size() <= 32 && opt.id.matches('^[a-zA-Z0-9_\\-]+$') &&
-        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 100 &&
-        (!opt.keys().hasAny(['subtitle']) || (opt.subtitle is string && opt.subtitle.size() <= 120)) &&
+        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 140 &&
+        (!opt.keys().hasAny(['subtitle']) || (opt.subtitle is string && opt.subtitle.size() <= 200)) &&
+        (!opt.keys().hasAny(['emoji']) || (opt.emoji is string && opt.emoji.size() <= 24)) &&
+        (!opt.keys().hasAny(['imageUrl']) || (opt.imageUrl is string && opt.imageUrl.size() <= 45000)) &&
         opt.color is string && opt.color.size() == 7;
     }
 
@@ -458,7 +460,7 @@ service cloud.firestore {
     function isValidPollDesign(d) {
       return d is map &&
         d.keys().hasAll(['cardStyle', 'optionRadius', 'backgroundType', 'bgColor1', 'bgColor2', 'bgPattern', 'bgImageUrl', 'bgOverlayOpacity', 'accentColor', 'textTone', 'buttonAnimation', 'animationSpeed']) &&
-        d.keys().hasOnly(['cardStyle', 'optionRadius', 'backgroundType', 'bgColor1', 'bgColor2', 'bgPattern', 'bgImageUrl', 'bgOverlayOpacity', 'accentColor', 'textTone', 'buttonAnimation', 'animationSpeed']) &&
+        d.keys().hasOnly(['cardStyle', 'optionRadius', 'backgroundType', 'bgColor1', 'bgColor2', 'bgPattern', 'bgImageUrl', 'bannerImageUrl', 'bgOverlayOpacity', 'accentColor', 'textTone', 'buttonAnimation', 'animationSpeed']) &&
         d.cardStyle in ['poster', 'glass', 'neon_frame', 'minimal'] &&
         d.optionRadius in ['sharp', 'rounded', 'pill'] &&
         d.backgroundType in ['solid', 'gradient', 'mesh', 'pattern', 'image'] &&
@@ -466,6 +468,7 @@ service cloud.firestore {
         d.bgColor2 is string && d.bgColor2.size() == 7 &&
         d.bgPattern in ['none', 'grid', 'diagonal', 'dots'] &&
         d.bgImageUrl is string && d.bgImageUrl.size() <= 220000 &&
+        (!d.keys().hasAny(['bannerImageUrl']) || (d.bannerImageUrl is string && d.bannerImageUrl.size() <= 180000)) &&
         d.bgOverlayOpacity is number && d.bgOverlayOpacity >= 20 && d.bgOverlayOpacity <= 90 &&
         d.accentColor is string && d.accentColor.size() == 7 &&
         d.textTone in ['auto', 'light', 'dark'] &&
@@ -475,12 +478,15 @@ service cloud.firestore {
 
     function isValidPoll(data, pollId) {
       return data.keys().hasAll(['id', 'category', 'question', 'description', 'options', 'optionCounts', 'totalVotes', 'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'category', 'question', 'description', 'options', 'optionCounts', 'totalVotes', 'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'closesAt', 'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'customSlug', 'category', 'question', 'description', 'actionLinkLabel', 'actionLinkUrl', 'options', 'optionCounts', 'totalVotes', 'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'closesAt', 'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         data.id == pollId &&
+        (!data.keys().hasAny(['customSlug']) || (data.customSlug is string && data.customSlug.size() <= 48 && data.customSlug.matches('^[a-z0-9\\-]*$'))) &&
         data.category is string && data.category.size() <= 40 &&
-        data.question is string && data.question.size() >= 3 && data.question.size() <= 160 &&
-        data.description is string && data.description.size() <= 400 &&
+        data.question is string && data.question.size() >= 3 && data.question.size() <= 240 &&
+        data.description is string && data.description.size() <= 600 &&
+        (!data.keys().hasAny(['actionLinkLabel']) || (data.actionLinkLabel is string && data.actionLinkLabel.size() <= 40)) &&
+        (!data.keys().hasAny(['actionLinkUrl']) || (data.actionLinkUrl is string && data.actionLinkUrl.size() <= 300)) &&
         isValidPollOptionsList(data.options) &&
         data.optionCounts is map &&
         data.optionCounts.size() >= 2 &&

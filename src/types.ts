@@ -1880,6 +1880,8 @@ export interface PollOption {
   label: string;
   subtitle?: string;
   color: string;
+  emoji?: string;
+  imageUrl?: string;
 }
 
 export interface PollDesignConfig {
@@ -1890,6 +1892,7 @@ export interface PollDesignConfig {
   bgColor2: string;
   bgPattern: PollPatternType;
   bgImageUrl: string;
+  bannerImageUrl?: string;
   bgOverlayOpacity: number;
   accentColor: string;
   textTone: PollTextTone;
@@ -1899,9 +1902,12 @@ export interface PollDesignConfig {
 
 export interface CommunityPoll {
   id: string;
+  customSlug?: string;
   category: string;
   question: string;
   description: string;
+  actionLinkLabel?: string;
+  actionLinkUrl?: string;
   options: PollOption[];
   optionCounts: Record<string, number>;
   totalVotes: number;
@@ -1933,6 +1939,7 @@ export const DEFAULT_POLL_DESIGN: PollDesignConfig = {
   bgColor2: '#15803D',
   bgPattern: 'grid',
   bgImageUrl: '',
+  bannerImageUrl: '',
   bgOverlayOpacity: 55,
   accentColor: '#22C55E',
   textTone: 'light',

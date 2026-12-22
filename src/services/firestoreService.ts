@@ -3077,6 +3077,7 @@ function normalizePollDesign(raw: unknown): PollDesignConfig {
       ? String(src.bgPattern)
       : DEFAULT_POLL_DESIGN.bgPattern) as PollDesignConfig['bgPattern'],
     bgImageUrl: typeof src.bgImageUrl === 'string' ? src.bgImageUrl : '',
+    bannerImageUrl: typeof src.bannerImageUrl === 'string' ? src.bannerImageUrl : '',
     bgOverlayOpacity:
       typeof src.bgOverlayOpacity === 'number' && Number.isFinite(src.bgOverlayOpacity)
         ? Math.min(90, Math.max(20, Math.round(src.bgOverlayOpacity)))
@@ -3109,6 +3110,8 @@ export function mapPollDoc(data: Record<string, unknown>, docId?: string): Commu
           id: String(o.id || `opt_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32),
           label: String(o.label || `Option ${idx + 1}`),
           subtitle: typeof o.subtitle === 'string' ? o.subtitle : '',
+          emoji: typeof o.emoji === 'string' ? o.emoji : '',
+          imageUrl: typeof o.imageUrl === 'string' ? o.imageUrl : '',
           color:
             typeof o.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(o.color.trim())
               ? o.color.trim().toUpperCase()
@@ -3131,9 +3134,12 @@ export function mapPollDoc(data: Record<string, unknown>, docId?: string): Commu
 
   return {
     id: String(data.id || docId || ''),
+    customSlug: typeof data.customSlug === 'string' ? data.customSlug.trim().toLowerCase() : '',
     category: String(data.category || ''),
     question: String(data.question || ''),
     description: String(data.description || ''),
+    actionLinkLabel: typeof data.actionLinkLabel === 'string' ? data.actionLinkLabel : '',
+    actionLinkUrl: typeof data.actionLinkUrl === 'string' ? data.actionLinkUrl : '',
     options,
     optionCounts,
     totalVotes,
@@ -3154,9 +3160,12 @@ export function mapPollDoc(data: Record<string, unknown>, docId?: string): Commu
 }
 
 export interface SaveCommunityPollInput {
+  customSlug?: string;
   category: string;
   question: string;
   description: string;
+  actionLinkLabel?: string;
+  actionLinkUrl?: string;
   options: PollOption[];
   status: PollStatus;
   pinned: boolean;
@@ -3173,6 +3182,9 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
   }
   const parsed = communityPollSchema.safeParse({
     ...input,
+    customSlug: (input.customSlug || '').trim().toLowerCase(),
+    actionLinkLabel: (input.actionLinkLabel || '').trim(),
+    actionLinkUrl: (input.actionLinkUrl || '').trim(),
     design: normalizePollDesign(input.design),
   });
   if (!parsed.success) {
@@ -3182,8 +3194,10 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
   const pollId = makeSafeId('poll');
   const cleanOptions = parsed.data.options.map((opt, idx) => ({
     id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
-    label: opt.label.trim().slice(0, 100),
-    subtitle: (opt.subtitle || '').trim().slice(0, 120),
+    label: opt.label.trim().slice(0, 140),
+    subtitle: (opt.subtitle || '').trim().slice(0, 200),
+    emoji: (opt.emoji || '').trim().slice(0, 24),
+    imageUrl: (opt.imageUrl || '').trim().slice(0, 45_000),
     color: opt.color.trim().toUpperCase(),
   }));
 
@@ -3194,9 +3208,12 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
 
   const payload = {
     id: pollId,
+    customSlug: (parsed.data.customSlug || '').trim().toLowerCase().slice(0, 48),
     category: parsed.data.category.trim().slice(0, 40),
-    question: parsed.data.question.trim().slice(0, 160),
-    description: parsed.data.description.trim().slice(0, 400),
+    question: parsed.data.question.trim().slice(0, 240),
+    description: parsed.data.description.trim().slice(0, 600),
+    actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
+    actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
     options: cleanOptions,
     optionCounts,
     totalVotes: 0,
@@ -3205,7 +3222,10 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
     allowChangeVote: parsed.data.allowChangeVote,
     resultsVisibility: parsed.data.resultsVisibility,
     closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
-    design: parsed.data.design,
+    design: {
+      ...parsed.data.design,
+      bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim().slice(0, 180_000),
+    },
     createdBy: caller.uid,
     updatedBy: caller.uid,
     createdAt: serverTimestamp(),
@@ -3218,7 +3238,7 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
       category: 'config',
       action: 'Community Poll Created',
       targetId: pollId,
-      summary: `Created poll "${payload.question}" (${payload.status}).`,
+      summary: `Created poll "${payload.question.slice(0, 90)}" (${payload.status}).`,
     }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `polls/${pollId}`);
@@ -3226,9 +3246,12 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
 
   return {
     id: pollId,
+    customSlug: payload.customSlug,
     category: payload.category,
     question: payload.question,
     description: payload.description,
+    actionLinkLabel: payload.actionLinkLabel,
+    actionLinkUrl: payload.actionLinkUrl,
     options: cleanOptions,
     optionCounts,
     totalVotes: 0,
@@ -3255,6 +3278,9 @@ export async function updateCommunityPoll(
   }
   const parsed = communityPollSchema.safeParse({
     ...input,
+    customSlug: (input.customSlug || '').trim().toLowerCase(),
+    actionLinkLabel: (input.actionLinkLabel || '').trim(),
+    actionLinkUrl: (input.actionLinkUrl || '').trim(),
     design: normalizePollDesign(input.design),
   });
   if (!parsed.success) {
@@ -3276,8 +3302,10 @@ export async function updateCommunityPoll(
 
       const cleanOptions = parsed.data.options.map((opt, idx) => ({
         id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
-        label: opt.label.trim().slice(0, 100),
-        subtitle: (opt.subtitle || '').trim().slice(0, 120),
+        label: opt.label.trim().slice(0, 140),
+        subtitle: (opt.subtitle || '').trim().slice(0, 200),
+        emoji: (opt.emoji || '').trim().slice(0, 24),
+        imageUrl: (opt.imageUrl || '').trim().slice(0, 45_000),
         color: opt.color.trim().toUpperCase(),
       }));
 
@@ -3291,9 +3319,12 @@ export async function updateCommunityPoll(
       }
 
       tx.update(pollRef, {
+        customSlug: (parsed.data.customSlug || '').trim().toLowerCase().slice(0, 48),
         category: parsed.data.category.trim().slice(0, 40),
-        question: parsed.data.question.trim().slice(0, 160),
-        description: parsed.data.description.trim().slice(0, 400),
+        question: parsed.data.question.trim().slice(0, 240),
+        description: parsed.data.description.trim().slice(0, 600),
+        actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
+        actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
         options: cleanOptions,
         optionCounts: nextCounts,
         totalVotes: nextTotal,
@@ -3302,7 +3333,10 @@ export async function updateCommunityPoll(
         allowChangeVote: parsed.data.allowChangeVote,
         resultsVisibility: parsed.data.resultsVisibility,
         closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
-        design: parsed.data.design,
+        design: {
+          ...parsed.data.design,
+          bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim().slice(0, 180_000),
+        },
         updatedBy: caller.uid,
         updatedAt: serverTimestamp(),
       });
