@@ -59,6 +59,8 @@ import {
   type ModeratorApplicationInput,
   type PreferredContactMethod,
   type RecruitmentConfig,
+  type RuntimeEnvKey,
+  type RuntimeEnvVarStatus,
   type SiteCustomization,
 } from '../types';
 import {
@@ -1606,6 +1608,122 @@ export async function updateDiscordBotPresence(
     throw new Error(data.error || 'Could not update Discord bot status.');
   }
   return { botGateway: data.botGateway, liveUpdated: Boolean(data.liveUpdated) };
+}
+
+export interface AdminEnvConfigResponse {
+  ok: boolean;
+  vars: RuntimeEnvVarStatus[];
+  botGateway?: DiscordBotGatewayState;
+  botTokenSource?: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset';
+  webhookSource?: 'input' | 'admin_runtime' | 'firestore' | 'host_env' | 'unset';
+  effectiveGuildId?: string;
+  updatedKeys?: RuntimeEnvKey[];
+  clearedKey?: RuntimeEnvKey;
+  botConnectError?: string;
+}
+
+export async function fetchAdminEnvConfig(): Promise<AdminEnvConfigResponse> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/admin/env-config', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    vars?: RuntimeEnvVarStatus[];
+    botGateway?: DiscordBotGatewayState;
+    botTokenSource?: AdminEnvConfigResponse['botTokenSource'];
+    webhookSource?: AdminEnvConfigResponse['webhookSource'];
+    effectiveGuildId?: string;
+  }>(resp, 'Failed to load live environment configuration');
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Could not load environment configuration.');
+  }
+  return {
+    ok: true,
+    vars: data.vars ?? [],
+    botGateway: data.botGateway,
+    botTokenSource: data.botTokenSource,
+    webhookSource: data.webhookSource,
+    effectiveGuildId: data.effectiveGuildId,
+  };
+}
+
+export async function applyAdminEnvConfig(
+  updates: Partial<Record<RuntimeEnvKey, string>>,
+  autoConnectBot = true
+): Promise<AdminEnvConfigResponse> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/admin/env-config', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ updates, autoConnectBot }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    vars?: RuntimeEnvVarStatus[];
+    botGateway?: DiscordBotGatewayState;
+    botTokenSource?: AdminEnvConfigResponse['botTokenSource'];
+    webhookSource?: AdminEnvConfigResponse['webhookSource'];
+    effectiveGuildId?: string;
+    updatedKeys?: RuntimeEnvKey[];
+    botConnectError?: string;
+  }>(resp, 'Failed to apply environment configuration');
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Could not apply environment variable update.');
+  }
+  return {
+    ok: true,
+    vars: data.vars ?? [],
+    botGateway: data.botGateway,
+    botTokenSource: data.botTokenSource,
+    webhookSource: data.webhookSource,
+    effectiveGuildId: data.effectiveGuildId,
+    updatedKeys: data.updatedKeys,
+    botConnectError: data.botConnectError,
+  };
+}
+
+export async function clearAdminEnvConfigKey(
+  key: RuntimeEnvKey
+): Promise<AdminEnvConfigResponse> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch(`/api/admin/env-config/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    error?: string;
+    vars?: RuntimeEnvVarStatus[];
+    botGateway?: DiscordBotGatewayState;
+    botTokenSource?: AdminEnvConfigResponse['botTokenSource'];
+    webhookSource?: AdminEnvConfigResponse['webhookSource'];
+    effectiveGuildId?: string;
+    clearedKey?: RuntimeEnvKey;
+  }>(resp, 'Failed to reset environment override');
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Could not reset environment variable override.');
+  }
+  return {
+    ok: true,
+    vars: data.vars ?? [],
+    botGateway: data.botGateway,
+    botTokenSource: data.botTokenSource,
+    webhookSource: data.webhookSource,
+    effectiveGuildId: data.effectiveGuildId,
+    clearedKey: data.clearedKey,
+  };
 }
 
 export async function saveDiscordConfig(params: {

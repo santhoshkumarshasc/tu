@@ -555,15 +555,13 @@ export function App() {
           doc(db, 'admin_integrations', 'discord'),
           (snap) => {
             setDiscordConfig(snap.exists() ? mapDiscordConfigDoc(snap.data()) : null);
-            if (snap.exists()) {
-              const now = Date.now();
-              if (
-                !snap.metadata.fromCache &&
-                now - lastDiscordWarmRef.current > 3000
-              ) {
-                lastDiscordWarmRef.current = now;
-                void warmDiscordServerRelay();
-              }
+            const now = Date.now();
+            if (
+              (!snap.exists() || !snap.metadata.fromCache) &&
+              now - lastDiscordWarmRef.current > 3000
+            ) {
+              lastDiscordWarmRef.current = now;
+              void warmDiscordServerRelay();
             }
           },
           (err) => handleFirestoreError(err, OperationType.GET, 'admin_integrations/discord')

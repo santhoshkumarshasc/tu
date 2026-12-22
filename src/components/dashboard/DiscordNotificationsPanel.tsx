@@ -42,6 +42,7 @@ import {
 import { normalizeDiscordBotToken } from '../../validation/schemas';
 import { loadCustomPortalMedia, saveCustomPortalMedia } from '../../utils/imageUpload';
 import { ImageUploadField } from '../ImageUploadField';
+import { LiveEnvConfigCard } from './LiveEnvConfigCard';
 
 interface DiscordNotificationsPanelProps {
   channelName: string;
@@ -658,7 +659,9 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
                 {isGatewayOnline
                   ? `Online${gatewayState?.pingMs ? ` · ${gatewayState.pingMs}ms` : ''}`
                   : isGatewayConnecting
-                  ? 'Connecting…'
+                  ? gatewayState?.lastError
+                    ? 'Reconnecting…'
+                    : 'Connecting…'
                   : gatewayState?.connectionState === 'error'
                   ? 'Connection Error'
                   : 'Offline'}
@@ -702,7 +705,13 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         </div>
 
         {gatewayState?.lastError && (
-          <div className="site-btn-radius border-2 border-rose-600 bg-rose-50 dark:bg-rose-950/50 px-3.5 py-2.5 text-xs font-bold text-rose-900 dark:text-rose-200">
+          <div
+            className={`site-btn-radius border-2 px-3.5 py-2.5 text-xs font-bold ${
+              isGatewayConnecting
+                ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200'
+                : 'border-rose-600 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200'
+            }`}
+          >
             {gatewayState.lastError}
           </div>
         )}
@@ -818,6 +827,30 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
           </div>
         </div>
       </section>
+
+      <LiveEnvConfigCard
+        onEnvUpdated={(res) => {
+          if (res.botGateway) {
+            setGatewayState(res.botGateway);
+            setAutoConnect(res.botGateway.presence.autoConnect);
+          }
+          void warmDiscordServerRelay().then((info) => {
+            if (info) {
+              setRelayInfo(info);
+              if (info.botGateway) {
+                setGatewayState(info.botGateway);
+              }
+              if (info.dmBotConfigured && res.updatedKeys?.includes('DISCORD_BOT_TOKEN')) {
+                void performBotInfoSync({
+                  applyIdentity: false,
+                  showSuccessBanner: false,
+                  silentError: true,
+                });
+              }
+            }
+          });
+        }}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Configuration Form */}
@@ -1382,13 +1415,17 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               <p className="flex items-center justify-between gap-2">
                 <span>Active `DISCORD_WEBHOOK_URL`:</span>
                 <strong className="font-mono flex items-center gap-1">
-                  {relayInfo?.webhookSource === 'firestore' ? (
+                  {relayInfo?.webhookSource === 'admin_runtime' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" /> Live Admin Override
+                    </>
+                  ) : relayInfo?.webhookSource === 'firestore' ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
                     </>
                   ) : relayInfo?.webhookSource === 'host_env' ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Configured
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
                     </>
                   ) : enabled && webhookUrl ? (
                     'Ready'
@@ -1402,13 +1439,17 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               <p className="flex items-center justify-between gap-2">
                 <span>Active `DISCORD_BOT_TOKEN`:</span>
                 <strong className="font-mono flex items-center gap-1">
-                  {relayInfo?.botTokenSource === 'firestore' || botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
+                  {relayInfo?.botTokenSource === 'admin_runtime' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" /> Live Admin Override
+                    </>
+                  ) : relayInfo?.botTokenSource === 'firestore' || botToken.trim() || relayInfo?.firestoreBotTokenConfigured ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Saved in Admin
                     </>
                   ) : relayInfo?.botTokenSource === 'host_env' ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Configured
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Host Env
                     </>
                   ) : (
                     'Unset'

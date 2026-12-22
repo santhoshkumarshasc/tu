@@ -1937,14 +1937,18 @@ export function createApiApp(): express.Express {
     }
     const admin = authResult.caller;
     const current = discordBotPresence.getState();
-    if (current.connectionState === 'offline' && current.presence.autoConnect) {
+    if (
+      current.presence.autoConnect &&
+      current.connectionState !== 'online' &&
+      current.connectionState !== 'connecting'
+    ) {
       const token = await resolveBotTokenForGateway(
         admin.idToken,
         undefined,
         Boolean(admin.permissions.manageDiscord)
       );
       if (token) {
-        discordBotPresence.maybeAutoConnect(token);
+        discordBotPresence.syncActiveTokenIfChanged(token);
       }
     }
     res.json({ ok: true, botGateway: discordBotPresence.getState() });
@@ -2036,10 +2040,17 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
+    const admin = authResult.caller;
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const botInfo = getEffectiveBotToken({ storedConfig });
+    const webhookInfo = getEffectiveWebhookUrl({ storedConfig });
     res.json({
       ok: true,
       vars: listEnvVarStatuses(),
       botGateway: discordBotPresence.getState(),
+      botTokenSource: botInfo.source,
+      webhookSource: webhookInfo.source,
+      effectiveGuildId: (process.env.DISCORD_GUILD_ID || '').trim(),
     });
   });
 
@@ -2049,6 +2060,7 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
+    const admin = authResult.caller;
     const parsed = adminEnvUpdateSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
@@ -2071,19 +2083,36 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    if (cachedDiscordRelay) {
-      if (result.updatedKeys.includes('DISCORD_BOT_TOKEN')) {
-        cachedDiscordRelay = {
-          ...cachedDiscordRelay,
-          botToken: normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || ''),
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    if (
+      result.updatedKeys.includes('DISCORD_BOT_TOKEN') ||
+      result.updatedKeys.includes('DISCORD_WEBHOOK_URL')
+    ) {
+      const baseRelay: DiscordRelayConfig = cachedDiscordRelay ||
+        storedConfig || {
+          enabled: Boolean((process.env.DISCORD_WEBHOOK_URL || '').trim()),
+          webhookUrl: '',
+          botUsername: 'Tamil Ulagam SMP Bot',
+          avatarUrl: '',
+          mentionRoleId: '',
+          embedColor: '#047857',
+          notifyOnSubmitted: true,
+          notifyOnStatusChange: true,
+          notifyOnAdminInvite: true,
+          dmEnabled: false,
+          dmRecipientUserIds: '',
+          botToken: '',
+          notifyApplicantStatusDm: true,
         };
-      }
-      if (result.updatedKeys.includes('DISCORD_WEBHOOK_URL')) {
-        cachedDiscordRelay = {
-          ...cachedDiscordRelay,
-          webhookUrl: (process.env.DISCORD_WEBHOOK_URL || '').trim(),
-        };
-      }
+      cachedDiscordRelay = {
+        ...baseRelay,
+        ...(result.updatedKeys.includes('DISCORD_BOT_TOKEN')
+          ? { botToken: normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '') }
+          : {}),
+        ...(result.updatedKeys.includes('DISCORD_WEBHOOK_URL')
+          ? { webhookUrl: (process.env.DISCORD_WEBHOOK_URL || '').trim(), enabled: true }
+          : {}),
+      };
     }
 
     let botGateway = discordBotPresence.getState();
@@ -2105,11 +2134,16 @@ export function createApiApp(): express.Express {
       }
     }
 
+    const botInfo = getEffectiveBotToken({ storedConfig });
+    const webhookInfo = getEffectiveWebhookUrl({ storedConfig });
     res.json({
       ok: true,
       updatedKeys: result.updatedKeys,
       vars: result.statuses,
       botGateway,
+      botTokenSource: botInfo.source,
+      webhookSource: webhookInfo.source,
+      effectiveGuildId: (process.env.DISCORD_GUILD_ID || '').trim(),
       ...(botConnectError ? { botConnectError } : {}),
     });
   });
@@ -2130,17 +2164,29 @@ export function createApiApp(): express.Express {
     const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
     if (rawKey === 'DISCORD_BOT_TOKEN') {
       const fallbackToken = getEffectiveBotToken({ storedConfig }).token;
+      if (cachedDiscordRelay) {
+        cachedDiscordRelay = { ...cachedDiscordRelay, botToken: fallbackToken };
+      }
       if (fallbackToken) {
         discordBotPresence.syncActiveTokenIfChanged(fallbackToken);
       } else {
         discordBotPresence.disconnect({ disableAutoConnect: false });
       }
     }
+    if (rawKey === 'DISCORD_WEBHOOK_URL' && cachedDiscordRelay) {
+      const fallbackWebhook = getEffectiveWebhookUrl({ storedConfig }).url;
+      cachedDiscordRelay = { ...cachedDiscordRelay, webhookUrl: fallbackWebhook };
+    }
+    const botInfo = getEffectiveBotToken({ storedConfig });
+    const webhookInfo = getEffectiveWebhookUrl({ storedConfig });
     res.json({
       ok: true,
       clearedKey: rawKey,
       vars,
       botGateway: discordBotPresence.getState(),
+      botTokenSource: botInfo.source,
+      webhookSource: webhookInfo.source,
+      effectiveGuildId: (process.env.DISCORD_GUILD_ID || '').trim(),
     });
   });
 

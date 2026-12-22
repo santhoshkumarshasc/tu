@@ -14,7 +14,11 @@
       "destination": "/api/index"
     },
     {
-      "source": "/((?!api/|assets/|src/|.*\\..*).*)",
+      "source": "/auth/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/((?!api/|auth/|assets/|src/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]

@@ -253,7 +253,12 @@ export function updateVerificationSettings(patch: {
     store.settings.verifiedWebhookEnabled = patch.verifiedWebhookEnabled;
   }
   if (typeof patch.serverCommandHint === 'string') {
-    store.settings.serverCommandHint = patch.serverCommandHint.trim().slice(0, 64) || '/verify';
+    const rawCmd = patch.serverCommandHint.trim().slice(0, 64);
+    store.settings.serverCommandHint = rawCmd
+      ? rawCmd.startsWith('/')
+        ? rawCmd
+        : `/${rawCmd}`
+      : '/verify';
   }
   if (typeof patch.discordGuildId === 'string') {
     const cleanGuild = patch.discordGuildId.trim();
@@ -509,6 +514,8 @@ export function findProfileByDiscordId(discordId: string): PlayerProfile | null 
 export function findProfileByIdentifier(identifier: string): PlayerProfile | null {
   const clean = identifier.trim().toLowerCase();
   if (!clean) return null;
+  const cleanHex = clean.replace(/-/g, '');
+  const isUuidLike = /^[0-9a-f]{32}$/.test(cleanHex);
   const store = getStore();
   return (
     store.profiles.find(
@@ -517,6 +524,7 @@ export function findProfileByIdentifier(identifier: string): PlayerProfile | nul
         p.discordId.toLowerCase() === clean ||
         p.minecraftName.toLowerCase() === clean ||
         p.minecraftUuid.toLowerCase() === clean ||
+        (isUuidLike && p.minecraftUuid.toLowerCase().replace(/-/g, '') === cleanHex) ||
         p.discordUsername.toLowerCase() === clean
     ) || null
   );

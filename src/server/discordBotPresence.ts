@@ -232,6 +232,7 @@ class DiscordBotPresenceManager {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private initialHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatAcked = true;
   private lastHeartbeatSentAt = 0;
   private reconnectAttempts = 0;
@@ -248,6 +249,31 @@ class DiscordBotPresenceManager {
 
   constructor() {
     this.presence = loadPresenceConfigFromDisk();
+    this.ensureWatchdog();
+  }
+
+  private ensureWatchdog(): void {
+    if (this.watchdogTimer || process.env.VERCEL) return;
+    this.watchdogTimer = setInterval(() => {
+      if (
+        this.manualDisconnect ||
+        this.fatalError ||
+        !this.presence.autoConnect ||
+        !this.activeToken ||
+        this.reconnectTimer
+      ) {
+        return;
+      }
+      const socketActive =
+        this.ws &&
+        (this.ws.readyState === WS_OPEN || this.ws.readyState === WS_CONNECTING);
+      if (!socketActive) {
+        this.openSocket();
+      }
+    }, 30_000);
+    if (typeof this.watchdogTimer.unref === 'function') {
+      this.watchdogTimer.unref();
+    }
   }
 
   public getPresenceConfig(): DiscordBotPresenceConfig {
@@ -592,8 +618,8 @@ class DiscordBotPresenceManager {
         return;
       }
 
-      this.connectionState = 'error';
-      this.lastError = explainCloseCode(code);
+      this.connectionState = 'connecting';
+      this.lastError = `${explainCloseCode(code)} Reconnecting automatically…`;
       this.resolveReadyWaiters();
       this.scheduleReconnect();
     });
@@ -632,6 +658,7 @@ class DiscordBotPresenceManager {
     this.manualDisconnect = false;
     this.fatalError = false;
     this.reconnectAttempts = 0;
+    this.ensureWatchdog();
     this.openSocket();
 
     if (options?.waitForReady === false) {
@@ -679,13 +706,18 @@ class DiscordBotPresenceManager {
     this.presence = nextConfig;
     savePresenceConfigToDisk(nextConfig);
 
+    if (patch.autoConnect === true && this.manualDisconnect) {
+      this.manualDisconnect = false;
+    }
+
     if (this.connectionState === 'online') {
       const liveUpdated = this.sendPresenceUpdate();
       return { state: this.getState(), liveUpdated };
     }
 
-    if (tokenIfOffline && tokenIfOffline.trim() && nextConfig.autoConnect) {
-      const state = await this.connect(tokenIfOffline, { waitForReady: true });
+    const effectiveToken = tokenIfOffline?.trim() || this.activeToken;
+    if (effectiveToken && nextConfig.autoConnect && !this.manualDisconnect) {
+      const state = await this.connect(effectiveToken, { waitForReady: true });
       return { state, liveUpdated: state.connected };
     }
 

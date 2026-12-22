@@ -962,12 +962,18 @@ export function registerVerificationAndOAuthRoutes(
     res.json({
       ok: true,
       showTitleOnJoin: settings.showTitleOnJoin,
+      codeTtlMinutes: settings.codeTtlMinutes,
+      verifiedWebhookEnabled: settings.verifiedWebhookEnabled,
       serverCommandHint: settings.serverCommandHint,
+      discordAutoNickname: settings.discordAutoNickname,
       discordNicknamePrefix: settings.discordNicknamePrefix,
+      discordGuildId: settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim(),
+      discordVerifiedRoleId: settings.discordVerifiedRoleId,
       titleGradientStart: settings.titleGradientStart,
       titleGradientEnd: settings.titleGradientEnd,
       titleHeadline: settings.titleHeadline,
       titleSubtitleTemplate: settings.titleSubtitleTemplate,
+      bedrockPrefix: '.',
       verifyUrl,
     });
   });
@@ -989,7 +995,9 @@ export function registerVerificationAndOAuthRoutes(
     const settings = getVerificationSettings();
     const appUrl = getConfiguredAppUrl();
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
-    const existingProfile = findProfileByIdentifier(parsed.data.minecraftName);
+    const existingProfile =
+      findProfileByIdentifier(parsed.data.minecraftName) ||
+      (parsed.data.minecraftUuid ? findProfileByIdentifier(parsed.data.minecraftUuid) : null);
 
     if (existingProfile && !parsed.data.forceNew) {
       res.json({
@@ -999,7 +1007,9 @@ export function registerVerificationAndOAuthRoutes(
         minecraftName: existingProfile.minecraftName,
         edition: existingProfile.edition,
         verifyUrl,
+        directVerifyUrl: `${verifyUrl}?player=${encodeURIComponent(existingProfile.minecraftName)}`,
         showTitleOnJoin: settings.showTitleOnJoin,
+        codeTtlMinutes: settings.codeTtlMinutes,
         profile: existingProfile,
       });
       return;
@@ -1027,6 +1037,7 @@ export function registerVerificationAndOAuthRoutes(
       code: pending.code,
       minecraftName: pending.minecraftName,
       edition: pending.edition,
+      codeTtlMinutes: settings.codeTtlMinutes,
       expiresAt: pending.expiresAt,
       expiresInSeconds,
       verifyUrl,
@@ -1088,12 +1099,13 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const { missingEnv } = getDiscordOAuthCredentials();
+    const { missingEnv, appUrl } = getDiscordOAuthCredentials();
     const { secret, fromEnv } = getEffectivePluginSecret();
     const settings = getVerificationSettings();
     const botToken = await resolveActiveBotToken(authResult.caller.idToken);
     const pendingCodes = listPendingCodes();
     const profiles = listPublicProfiles('', 200);
+    const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
 
     res.json({
       ok: true,
@@ -1102,6 +1114,7 @@ export function registerVerificationAndOAuthRoutes(
       missingEnv,
       pluginSecret: secret,
       secretFromEnv: fromEnv,
+      verifyUrl,
       settings: {
         codeTtlMinutes: settings.codeTtlMinutes,
         verifiedWebhookEnabled: settings.verifiedWebhookEnabled,

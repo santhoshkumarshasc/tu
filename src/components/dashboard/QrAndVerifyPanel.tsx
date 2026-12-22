@@ -52,6 +52,7 @@ interface AdminVerificationSummary {
   missingEnv: string[];
   pluginSecret: string;
   secretFromEnv: boolean;
+  verifyUrl?: string;
   settings: {
     codeTtlMinutes: number;
     verifiedWebhookEnabled: boolean;
@@ -136,7 +137,9 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [simulatedCode, setSimulatedCode] = useState<PendingCodeRow | null>(null);
   const [simulatedGradient, setSimulatedGradient] = useState<TitleGradientPayload | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [snippetTab, setSnippetTab] = useState<'skript' | 'paper' | 'curl'>('skript');
+  const [snippetTab, setSnippetTab] = useState<
+    'skript' | 'paper' | 'config_yml' | 'plugin_yml' | 'curl'
+  >('skript');
 
   const quickLinks = useMemo(() => {
     const list: Array<{ label: string; url: string }> = [
@@ -620,158 +623,597 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
     .replace(/\{CODE\}/gi, simulatedCode?.code || 'K7M9P2')
     .replace(/\{URL\}/gi, (origin || 'https://tamilulagam.in').replace(/^https?:\/\//i, '') + '/verify');
 
+  const effectiveSiteUrl = useMemo(() => {
+    const fromSummary = (summary?.verifyUrl || '').trim().replace(/\/verify\/?$/i, '');
+    return fromSummary || origin || 'https://tamilulagam.in';
+  }, [summary?.verifyUrl, origin]);
+
+  const snippetFileMeta = useMemo(() => {
+    switch (snippetTab) {
+      case 'skript':
+        return { filename: 'tamilulagam-verify.sk', buttonLabel: '.sk File' };
+      case 'paper':
+        return { filename: 'TamilUlagamVerify.java', buttonLabel: '.java File' };
+      case 'config_yml':
+        return { filename: 'config.yml', buttonLabel: 'config.yml' };
+      case 'plugin_yml':
+        return { filename: 'plugin.yml', buttonLabel: 'plugin.yml' };
+      default:
+        return null;
+    }
+  }, [snippetTab]);
+
   const integrationSnippet = useMemo(() => {
-    const cleanCmd = (serverCommandHint || '/verify').replace(/^\//, '').split(' ')[0] || 'verify';
-    const siteUrl = origin || 'https://tamilulagam.in';
+    const cleanCmd =
+      (serverCommandHint || '/verify').replace(/^\//, '').split(/\s+/)[0]?.replace(/[^a-zA-Z0-9_-]/g, '') ||
+      'verify';
+    const siteUrl = effectiveSiteUrl;
+    const aliasesList = ['tuverify', 'linkdiscord'].filter(
+      (a) => a.toLowerCase() !== cleanCmd.toLowerCase()
+    );
 
     if (snippetTab === 'skript') {
+      const cmdAliasesLine = aliasesList.length > 0 ? `\n  aliases: ${aliasesList.map((a) => `/${a}`).join(', ')}` : '';
       return `# ================================================================
-# Tamil Ulagam SMP — Advanced Verification Script (PaperMC Skript)
-# Requirements: Skript 2.7+ & reqn (or Skript-Reflect)
+# Tamil Ulagam SMP — Verification Skript v2.0 (Paper / Purpur)
+# Requirements: Skript 2.7+ with reqn AND SkJson (or SkBee)
 # Features:
-#   - Auto-checks verification status when player joins server
-#   - Displays TRUE RGB Title Gradient code on join (uses /minecraft:title JSON)
-#   - Clickable /verify link to website + Discord Bot nickname sync
-#   - /verify & /verify check commands + level-up sound on verify
+#   - Syncs live join-title, expiry & URL config from Website Admin Panel
+#   - Auto-detects Java & Bedrock/Geyser (.) editions cleanly
+#   - Renders true RGB gradient Title + Subtitle without console spam
+#   - Safe JSON escaping, HTTP error checks, & clickable verification link
+#   - Commands: /${cleanCmd}, /${cleanCmd} check, /${cleanCmd} relink, /${cleanCmd} sync
 # ================================================================
 
 options:
   api_base: ${siteUrl}
   api_secret: ${pluginSecretForSnippet}
   auto_title_on_join: ${showTitleOnJoin ? 'true' : 'false'}
+  respect_remote_config: true
+  bedrock_prefix: .
+  # "skript" uses Skript native hex (<#RRGGBB>); change to "vanilla" for /minecraft:title JSON
+  title_method: skript
+  perm_admin: tamilulagam.verify.admin
 
-function tuSendVerifyCode(p: player, forceNew: boolean):
-  set {_body} to "{""minecraftName"":""%name of {_p}%"",""minecraftUuid"":""%uuid of {_p}%"",""edition"":""java"",""forceNew"":%{_forceNew}%}"
+function tuEscapeJson(t: text) :: text:
+  replace all "\\" in {_t} with "\\\\"
+  replace all """" in {_t} with "\\"""
+  return {_t}
+
+function tuSyncRemoteConfig():
+  send a "GET" request to "{@api_base}/api/minecraft/config" with headers "Authorization: Bearer {@api_secret}"
+  set {_res} to last http response
+  set {_code} to status code of {_res}
+  if {_code} is not 200:
+    send "&c[TamilUlagamVerify] Config sync failed (HTTP %{_code}%). Check api_base & api_secret." to console
+    stop
+  map json {_res}'s body to {_cfg::*}
+  if {_cfg::ok} is true:
+    set {tu::cfg::showTitleOnJoin} to {_cfg::showTitleOnJoin}
+    set {tu::cfg::codeTtlMinutes} to {_cfg::codeTtlMinutes}
+    set {tu::cfg::verifyUrl} to {_cfg::verifyUrl}
+
+function tuShouldShowJoinTitle() :: boolean:
+  if {@respect_remote_config} is true:
+    if {tu::cfg::showTitleOnJoin} is set:
+      return {tu::cfg::showTitleOnJoin}
+  return {@auto_title_on_join}
+
+function tuAnnounceVerified(p: player, discordUser: text, syncedNick: text):
+  delete {tu::unverified::%uuid of {_p}%}
+  set {_displayNick} to {_syncedNick}
+  if {_displayNick} is not set:
+    set {_displayNick} to "@%{_discordUser}%"
+  if {_displayNick} is "<none>":
+    set {_displayNick} to "@%{_discordUser}%"
+  send title "&a&lVERIFIED!" with subtitle "&fLinked to Discord &b@%{_discordUser}%" to {_p} for 4 seconds with fadein 10 ticks and fadeout 15 ticks
+  play sound "entity.player.levelup" with volume 1 and pitch 1.1 to {_p}
+  send "" to {_p}
+  send "&a&l[VERIFY] &fAccount verified with Discord &b@%{_discordUser}%&f!" to {_p}
+  if {_syncedNick} is set:
+    if {_syncedNick} is not "<none>":
+      send "&7Discord server nickname synced to: &e%{_syncedNick}%" to {_p}
+  send "" to {_p}
+
+function tuSendVerifyCode(p: player, forceNew: boolean, notifyAlready: boolean):
+  set {_edition} to "java"
+  if "%name of {_p}%" starts with "{@bedrock_prefix}":
+    set {_edition} to "bedrock"
+  set {_safeName} to tuEscapeJson("%name of {_p}%")
+  set {_safeUuid} to tuEscapeJson("%uuid of {_p}%")
+  set {_body} to "{""minecraftName"":""%{_safeName}%"",""minecraftUuid"":""%{_safeUuid}%"",""edition"":""%{_edition}%"",""forceNew"":%{_forceNew}%}"
   send a "POST" request to "{@api_base}/api/minecraft/code" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
   set {_res} to last http response
-  set {_json} to {_res}'s body
-  map json {_json} to {_data::*}
+  set {_httpCode} to status code of {_res}
+  if {_httpCode} is 401:
+    send "&c[TamilUlagamVerify] Invalid api_secret (HTTP 401). Update config from Admin -> QR & Verify." to console
+    if {_notifyAlready} is true:
+      send "&c[VERIFY] Verification service secret mismatch. Please contact staff." to {_p}
+    stop
+  if {_httpCode} is not 200:
+    if {_notifyAlready} is true:
+      send "&c[VERIFY] Could not reach verification portal (HTTP %{_httpCode}%). Try again shortly." to {_p}
+    stop
+  map json {_res}'s body to {_data::*}
+  if {_data::ok} is not true:
+    if {_notifyAlready} is true:
+      send "&c[VERIFY] Verification error: %{_data::error}%" to {_p}
+    stop
   if {_data::alreadyVerified} is true:
     delete {tu::unverified::%uuid of {_p}%}
+    if {_notifyAlready} is true:
+      set {_dUser} to {_data::profile::discordUsername}
+      set {_dNick} to {_data::profile::discordSyncedNickname}
+      send "" to {_p}
+      send "&a&l[VERIFY] &fYour account is already linked to Discord &b@%{_dUser}%&f." to {_p}
+      if {_dNick} is set:
+        if {_dNick} is not "<none>":
+          send "&7Discord Nickname: &e%{_dNick}%" to {_p}
+      send "&7Want to link a different Discord account? Run &e/${cleanCmd} relink" to {_p}
+      send "" to {_p}
     stop
   set {_code} to {_data::code}
   set {_url} to {_data::directVerifyUrl}
-  set {_rawTitle} to {_data::titleGradient::rawJsonTitle}
-  set {_rawSub} to {_data::titleGradient::rawJsonSubtitle}
+  if {_url} is not set:
+    set {_url} to "{@api_base}/verify"
+  set {_ttl} to {_data::codeTtlMinutes}
+  if {_ttl} is not set:
+    set {_ttl} to 10
   if {_code} is set:
     set {tu::unverified::%uuid of {_p}%} to true
-    execute console command "minecraft:title %name of {_p}% times 10 160 20"
-    execute console command "minecraft:title %name of {_p}% subtitle %{_rawSub}%"
-    execute console command "minecraft:title %name of {_p}% title %{_rawTitle}%"
+    if "{@title_method}" is "vanilla":
+      set {_rawTitle} to {_data::titleGradient::rawJsonTitle}
+      set {_rawSub} to {_data::titleGradient::rawJsonSubtitle}
+      execute console command "minecraft:title %name of {_p}% times 10 160 20"
+      execute console command "minecraft:title %name of {_p}% subtitle %{_rawSub}%"
+      execute console command "minecraft:title %name of {_p}% title %{_rawTitle}%"
+    else:
+      set {_skTitle} to {_data::titleGradient::skriptTitle}
+      set {_skSub} to {_data::titleGradient::skriptSubtitle}
+      send title (colored {_skTitle}) with subtitle (colored {_skSub}) to {_p} for 8 seconds with fadein 10 ticks and fadeout 20 ticks
     play sound "block.note_block.chime" with volume 1 and pitch 1.2 to {_p}
     send "" to {_p}
-    send "&a&l[VERIFY] &fYour one-time code is &e&l%{_code}%&f." to {_p}
-    send formatted "<link:%{_url}%>&b&nClick here to verify on website &7(%{_url}%)" to {_p}
-    send "&7Then run &f/${cleanCmd} check &7after verifying on the website!" to {_p}
+    send "&a&l[VERIFY] &fYour one-time code is &e&l%{_code}% &7(expires in %{_ttl}% min)." to {_p}
+    send formatted "<tooltip:&aClick to open verification page><url:%{_url}%>&b&nClick here to verify with Discord &7(%{_url}%)<reset>" to {_p}
+    send "&7Run &f/${cleanCmd} check &7after completing Discord login on the site." to {_p}
     send "" to {_p}
 
+on load:
+  tuSyncRemoteConfig()
+
 on join:
-  if {@auto_title_on_join} is true:
-    wait 1 second
-    if player is online:
-      tuSendVerifyCode(player, false)
+  delete {tu::unverified::%uuid of player%}
+  wait 1 second
+  if player is online:
+    if tuShouldShowJoinTitle() is true:
+      tuSendVerifyCode(player, false, false)
+
+on quit:
+  delete {tu::unverified::%uuid of player%}
 
 every 20 seconds:
   loop all players:
     if {tu::unverified::%uuid of loop-player%} is true:
-      send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of loop-player%" with headers "Authorization: Bearer {@api_secret}"
+      send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of loop-player%&uuid=%uuid of loop-player%" with headers "Authorization: Bearer {@api_secret}"
       set {_res} to last http response
+      if status code of {_res} is 200:
+        map json {_res}'s body to {_st::*}
+        if {_st::verified} is true:
+          tuAnnounceVerified(loop-player, "%{_st::profile::discordUsername}%", "%{_st::profile::discordSyncedNickname}%")
+
+command /${cleanCmd} [<text>]:${cmdAliasesLine}
+  trigger:
+    if arg-1 is "help" or "?":
+      send "&a&l[VERIFY] &fCommands:" to player
+      send " &e/${cleanCmd} &7- View status or get your verification code" to player
+      send " &e/${cleanCmd} check &7- Check Discord verification status now" to player
+      send " &e/${cleanCmd} relink &7- Generate a fresh code to re-link Discord" to player
+      if player has permission "{@perm_admin}":
+        send " &e/${cleanCmd} sync &7- Sync live config from Website Admin Panel" to player
+      stop
+    if arg-1 is "sync" or "reload":
+      if player does not have permission "{@perm_admin}":
+        send "&cYou do not have permission to sync verification config." to player
+        stop
+      tuSyncRemoteConfig()
+      send "&a[VERIFY] Synced remote verification settings from {@api_base}." to player
+      stop
+    if arg-1 is "check" or "status":
+      send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of player%&uuid=%uuid of player%" with headers "Authorization: Bearer {@api_secret}"
+      set {_res} to last http response
+      if status code of {_res} is not 200:
+        send "&c[VERIFY] Unable to check verification status right now (HTTP %status code of {_res}%)." to player
+        stop
       map json {_res}'s body to {_st::*}
       if {_st::verified} is true:
-        delete {tu::unverified::%uuid of loop-player%}
-        send title "&a&lVERIFIED!" with subtitle "&fLinked to Discord &b@%{_st::profile::discordUsername}%" to loop-player for 4 seconds
-        play sound "entity.player.levelup" with volume 1 and pitch 1.1 to loop-player
-        send "&a&l[VERIFY] &fDiscord linked! Nickname updated to &e%{_st::profile::discordSyncedNickname}%" to loop-player
-
-command /${cleanCmd} [<text>]:
-  trigger:
-    if arg-1 is "check":
-      send a "GET" request to "{@api_base}/api/minecraft/status?player=%player%" with headers "Authorization: Bearer {@api_secret}"
-      map json last http response's body to {_st::*}
-      if {_st::verified} is true:
-        delete {tu::unverified::%uuid of player%}
-        send title "&a&lVERIFIED!" with subtitle "&fWelcome &e%player%" to player for 4 seconds
-        play sound "entity.player.levelup" with volume 1 and pitch 1 to player
+        tuAnnounceVerified(player, "%{_st::profile::discordUsername}%", "%{_st::profile::discordSyncedNickname}%")
       else:
-        send "&cNot verified yet! Open &b{@api_base}/verify &cto enter your code." to player
+        send "&cNot verified yet! Open &b{@api_base}/verify &cor run &e/${cleanCmd} new&c." to player
       stop
-    tuSendVerifyCode(player, true)`;
+    if arg-1 is "new" or "relink":
+      tuSendVerifyCode(player, true, true)
+      stop
+    tuSendVerifyCode(player, false, true)`;
     }
 
     if (snippetTab === 'paper') {
-      return `// TamilUlagamVerify.java — Paper / Purpur 1.20+ (Native Adventure MiniMessage Title Gradient)
+      return `// TamilUlagamVerify.java — Paper / Purpur 1.20.4–1.21.x (Config + Adventure MiniMessage)
 package in.tamilulagam.verify;
 
 import com.google.gson.*;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
-import org.bukkit.*;
+import org.bukkit.Sound;
 import org.bukkit.command.*;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
 import java.net.URI;
-import java.net.http.*;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
-public final class TamilUlagamVerify extends JavaPlugin implements Listener, CommandExecutor {
-  private static final String API_BASE = "${siteUrl}";
-  private static final String SECRET = "${pluginSecretForSnippet}";
-  private final HttpClient http = HttpClient.newHttpClient();
+public final class TamilUlagamVerify extends JavaPlugin implements Listener, TabExecutor {
+  private final HttpClient http = HttpClient.newBuilder()
+      .connectTimeout(Duration.ofSeconds(8))
+      .build();
   private final MiniMessage mm = MiniMessage.miniMessage();
+  private final Set<UUID> pendingPlayers = ConcurrentHashMap.newKeySet();
 
-  @Override public void onEnable() {
+  private String apiBase;
+  private String apiSecret;
+  private String commandName;
+  private String bedrockPrefix;
+  private boolean autoTitleOnJoin;
+  private boolean respectRemoteConfig;
+  private int pollIntervalSeconds;
+  private int requestTimeoutSeconds;
+
+  private volatile Boolean remoteShowTitleOnJoin = null;
+  private BukkitTask pollTask;
+
+  @Override
+  public void onEnable() {
+    saveDefaultConfig();
+    loadLocalConfig();
+
     getServer().getPluginManager().registerEvents(this, this);
-    if (getCommand("${cleanCmd}") != null) getCommand("${cleanCmd}").setExecutor(this);
+    PluginCommand cmd = getCommand(commandName);
+    if (cmd != null) {
+      cmd.setExecutor(this);
+      cmd.setTabCompleter(this);
+    } else {
+      getLogger().warning("Command '/" + commandName + "' is missing from plugin.yml!");
+    }
+
+    syncRemoteConfigAsync(null);
+    startPollingTask();
+    getLogger().info("TamilUlagamVerify enabled -> " + apiBase);
   }
 
-  @EventHandler public void onJoin(PlayerJoinEvent e) {
-    if (${showTitleOnJoin ? 'true' : 'false'}) {
-      getServer().getScheduler().runTaskLaterAsynchronously(this, () -> requestAndShowGradient(e.getPlayer(), false), 20L);
-    }
+  @Override
+  public void onDisable() {
+    if (pollTask != null) pollTask.cancel();
+    pendingPlayers.clear();
   }
 
-  @Override public boolean onCommand(CommandSender s, Command c, String l, String[] a) {
-    if (s instanceof Player p) {
-      getServer().getScheduler().runTaskAsynchronously(this, () -> requestAndShowGradient(p, true));
+  private void loadLocalConfig() {
+    reloadConfig();
+    apiBase = getConfig().getString("api-base", "${siteUrl}").replaceAll("/+$", "");
+    apiSecret = getConfig().getString("api-secret", "${pluginSecretForSnippet}").trim();
+    commandName = getConfig().getString("command-name", "${cleanCmd}").replaceFirst("^/", "").trim();
+    bedrockPrefix = getConfig().getString("bedrock-prefix", ".");
+    autoTitleOnJoin = getConfig().getBoolean("auto-title-on-join", ${showTitleOnJoin ? 'true' : 'false'});
+    respectRemoteConfig = getConfig().getBoolean("respect-remote-config", true);
+    pollIntervalSeconds = Math.max(0, getConfig().getInt("poll-interval-seconds", 20));
+    requestTimeoutSeconds = Math.max(3, getConfig().getInt("request-timeout-seconds", 8));
+  }
+
+  private void startPollingTask() {
+    if (pollTask != null) {
+      pollTask.cancel();
+      pollTask = null;
     }
+    if (pollIntervalSeconds <= 0) return;
+    long ticks = pollIntervalSeconds * 20L;
+    pollTask = getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
+      for (UUID uuid : Set.copyOf(pendingPlayers)) {
+        Player p = getServer().getPlayer(uuid);
+        if (p == null || !p.isOnline()) {
+          pendingPlayers.remove(uuid);
+          continue;
+        }
+        checkPlayerStatus(p, false);
+      }
+    }, ticks, ticks);
+  }
+
+  private void syncRemoteConfigAsync(CommandSender notifyTarget) {
+    getServer().getScheduler().runTaskAsynchronously(this, () -> {
+      try {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/config"))
+            .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+            .header("Authorization", "Bearer " + apiSecret)
+            .GET().build();
+        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+        if (resp.statusCode() != 200) {
+          getLogger().warning("Remote config sync returned HTTP " + resp.statusCode() + ". Check api-secret.");
+          if (notifyTarget != null) {
+            getServer().getScheduler().runTask(this, () ->
+                notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Config sync failed (HTTP " + resp.statusCode() + ").")));
+          }
+          return;
+        }
+        JsonObject obj = JsonParser.parseString(resp.body()).getAsJsonObject();
+        if (obj.has("ok") && obj.get("ok").getAsBoolean() && obj.has("showTitleOnJoin")) {
+          remoteShowTitleOnJoin = obj.get("showTitleOnJoin").getAsBoolean();
+        }
+        if (notifyTarget != null) {
+          getServer().getScheduler().runTask(this, () ->
+              notifyTarget.sendMessage(mm.deserialize("<green>[VERIFY] Reloaded config.yml & synced live settings from portal.")));
+        }
+      } catch (Exception ex) {
+        getLogger().warning("Remote config sync error: " + ex.getMessage());
+      }
+    });
+  }
+
+  @EventHandler
+  public void onJoin(PlayerJoinEvent e) {
+    Player p = e.getPlayer();
+    pendingPlayers.remove(p.getUniqueId());
+    boolean showOnJoin = (respectRemoteConfig && remoteShowTitleOnJoin != null)
+        ? remoteShowTitleOnJoin
+        : autoTitleOnJoin;
+    if (!showOnJoin) return;
+    getServer().getScheduler().runTaskLaterAsynchronously(this, () -> {
+      if (p.isOnline()) requestCode(p, false, false);
+    }, 20L);
+  }
+
+  @EventHandler
+  public void onQuit(PlayerQuitEvent e) {
+    pendingPlayers.remove(e.getPlayer().getUniqueId());
+  }
+
+  @Override
+  public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+    String sub = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : "";
+    if (sub.equals("reload") || sub.equals("sync")) {
+      if (!sender.hasPermission("tamilulagam.verify.admin")) {
+        sender.sendMessage(mm.deserialize("<red>You do not have permission to reload verification config."));
+        return true;
+      }
+      loadLocalConfig();
+      startPollingTask();
+      syncRemoteConfigAsync(sender);
+      return true;
+    }
+
+    if (!(sender instanceof Player p)) {
+      sender.sendMessage("This command can only be run in-game. Use /" + commandName + " reload from console.");
+      return true;
+    }
+
+    if (sub.equals("help") || sub.equals("?")) {
+      p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Usage: <yellow>/" + commandName + " <gray>[check|relink|help]"));
+      return true;
+    }
+
+    if (sub.equals("check") || sub.equals("status")) {
+      getServer().getScheduler().runTaskAsynchronously(this, () -> checkPlayerStatus(p, true));
+      return true;
+    }
+
+    boolean forceNew = sub.equals("new") || sub.equals("relink");
+    getServer().getScheduler().runTaskAsynchronously(this, () -> requestCode(p, forceNew, true));
     return true;
   }
 
-  private void requestAndShowGradient(Player p, boolean forceNew) {
+  @Override
+  public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
+    if (args.length != 1) return List.of();
+    List<String> opts = new ArrayList<>(List.of("check", "relink", "help"));
+    if (sender.hasPermission("tamilulagam.verify.admin")) opts.add("reload");
+    String prefix = args[0].toLowerCase(Locale.ROOT);
+    return opts.stream().filter(o -> o.startsWith(prefix)).toList();
+  }
+
+  private void requestCode(Player p, boolean forceNew, boolean notifyAlready) {
     try {
-      String jsonBody = String.format("{\\"minecraftName\\":\\"%s\\",\\"minecraftUuid\\":\\"%s\\",\\"edition\\":\\"java\\",\\"forceNew\\":%s}",
-          p.getName(), p.getUniqueId(), forceNew);
-      HttpRequest req = HttpRequest.newBuilder(URI.create(API_BASE + "/api/minecraft/code"))
+      String edition = (!bedrockPrefix.isEmpty() && p.getName().startsWith(bedrockPrefix)) ? "bedrock" : "java";
+      JsonObject body = new JsonObject();
+      body.addProperty("minecraftName", p.getName());
+      body.addProperty("minecraftUuid", p.getUniqueId().toString());
+      body.addProperty("edition", edition);
+      body.addProperty("forceNew", forceNew);
+
+      HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/code"))
+          .timeout(Duration.ofSeconds(requestTimeoutSeconds))
           .header("Content-Type", "application/json")
-          .header("Authorization", "Bearer " + SECRET)
-          .POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build();
+          .header("Authorization", "Bearer " + apiSecret)
+          .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+          .build();
+
       HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+      if (resp.statusCode() != 200) {
+        if (resp.statusCode() == 401) {
+          getLogger().warning("API returned 401 Unauthorized. Check api-secret in config.yml!");
+        }
+        if (notifyAlready) {
+          getServer().getScheduler().runTask(this, () -> p.sendMessage(
+              mm.deserialize("<red>[VERIFY] Verification portal returned HTTP " + resp.statusCode() + ".")));
+        }
+        return;
+      }
+
       JsonObject obj = JsonParser.parseString(resp.body()).getAsJsonObject();
-      if (!obj.get("ok").getAsBoolean() || obj.get("alreadyVerified").getAsBoolean()) return;
+      if (!obj.has("ok") || !obj.get("ok").getAsBoolean()) return;
+
+      if (obj.has("alreadyVerified") && obj.get("alreadyVerified").getAsBoolean()) {
+        pendingPlayers.remove(p.getUniqueId());
+        if (notifyAlready) {
+          JsonObject profile = obj.has("profile") && obj.get("profile").isJsonObject()
+              ? obj.getAsJsonObject("profile") : null;
+          String dUser = profile != null && profile.has("discordUsername")
+              ? profile.get("discordUsername").getAsString() : "Discord";
+          String dNick = profile != null && profile.has("discordSyncedNickname") && !profile.get("discordSyncedNickname").isJsonNull()
+              ? profile.get("discordSyncedNickname").getAsString() : "";
+          getServer().getScheduler().runTask(this, () -> {
+            if (!p.isOnline()) return;
+            p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Already linked with Discord <aqua>@" + mm.escapeTags(dUser) + "</aqua>."));
+            if (!dNick.isEmpty()) {
+              p.sendMessage(mm.deserialize("<gray>Discord Nickname: <yellow>" + mm.escapeTags(dNick)));
+            }
+            p.sendMessage(mm.deserialize("<gray>Run <yellow>/" + commandName + " relink</yellow> to link another Discord account."));
+          });
+        }
+        return;
+      }
 
       JsonObject grad = obj.getAsJsonObject("titleGradient");
       Component title = mm.deserialize(grad.get("miniMessageTitle").getAsString());
       Component subtitle = mm.deserialize(grad.get("miniMessageSubtitle").getAsString());
       String directUrl = obj.get("directVerifyUrl").getAsString();
       String code = obj.get("code").getAsString();
+      int ttlMin = obj.has("codeTtlMinutes") ? obj.get("codeTtlMinutes").getAsInt() : 10;
 
+      pendingPlayers.add(p.getUniqueId());
       getServer().getScheduler().runTask(this, () -> {
         if (!p.isOnline()) return;
-        p.showTitle(Title.title(title, subtitle, Title.Times.times(Duration.ofMillis(400), Duration.ofSeconds(8), Duration.ofSeconds(1))));
+        p.showTitle(Title.title(title, subtitle,
+            Title.Times.times(Duration.ofMillis(400), Duration.ofSeconds(8), Duration.ofSeconds(1))));
         p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 1f, 1.2f);
-        p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Code: <yellow><bold>" + code + "</bold> ")
-            .append(Component.text("[Click Here to Verify]").clickEvent(ClickEvent.openUrl(directUrl))));
+        Component linkBtn = mm.deserialize("<aqua><underlined>[Click Here to Verify with Discord]</underlined></aqua>")
+            .clickEvent(ClickEvent.openUrl(directUrl))
+            .hoverEvent(HoverEvent.showText(mm.deserialize("<green>Open " + mm.escapeTags(directUrl))));
+        p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Code: <yellow><bold>" + mm.escapeTags(code) + "</bold> <gray>(" + ttlMin + " min) ")
+            .append(linkBtn));
+        p.sendMessage(mm.deserialize("<gray>Run <white>/" + commandName + " check</white> after logging in on the website."));
       });
-    } catch (Exception ignored) {}
+    } catch (Exception ex) {
+      getLogger().warning("Code request failed for " + p.getName() + ": " + ex.getMessage());
+    }
+  }
+
+  private void checkPlayerStatus(Player p, boolean notifyIfPending) {
+    try {
+      String qPlayer = URLEncoder.encode(p.getName(), StandardCharsets.UTF_8);
+      String qUuid = URLEncoder.encode(p.getUniqueId().toString(), StandardCharsets.UTF_8);
+      HttpRequest req = HttpRequest.newBuilder(
+              URI.create(apiBase + "/api/minecraft/status?player=" + qPlayer + "&uuid=" + qUuid))
+          .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+          .header("Authorization", "Bearer " + apiSecret)
+          .GET().build();
+      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+      if (resp.statusCode() != 200) return;
+
+      JsonObject obj = JsonParser.parseString(resp.body()).getAsJsonObject();
+      if (obj.has("verified") && obj.get("verified").getAsBoolean()) {
+        pendingPlayers.remove(p.getUniqueId());
+        JsonObject profile = obj.getAsJsonObject("profile");
+        String dUser = profile != null && profile.has("discordUsername")
+            ? profile.get("discordUsername").getAsString() : "Discord";
+        String dNick = profile != null && profile.has("discordSyncedNickname") && !profile.get("discordSyncedNickname").isJsonNull()
+            ? profile.get("discordSyncedNickname").getAsString() : "";
+
+        getServer().getScheduler().runTask(this, () -> {
+          if (!p.isOnline()) return;
+          p.showTitle(Title.title(
+              mm.deserialize("<green><bold>VERIFIED!</bold></green>"),
+              mm.deserialize("<white>Linked to Discord <aqua>@" + mm.escapeTags(dUser) + "</aqua>"),
+              Title.Times.times(Duration.ofMillis(300), Duration.ofSeconds(4), Duration.ofMillis(700))));
+          p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.1f);
+          p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Verified! Linked with Discord <aqua>@" + mm.escapeTags(dUser) + "</aqua>."));
+          if (!dNick.isEmpty()) {
+            p.sendMessage(mm.deserialize("<gray>Discord nickname synced to: <yellow>" + mm.escapeTags(dNick)));
+          }
+        });
+      } else if (notifyIfPending) {
+        getServer().getScheduler().runTask(this, () -> {
+          if (!p.isOnline()) return;
+          p.sendMessage(mm.deserialize("<red>Not verified yet! Open <aqua>" + mm.escapeTags(apiBase) + "/verify</aqua> or run <yellow>/" + commandName + " relink</yellow>."));
+        });
+      }
+    } catch (Exception ex) {
+      getLogger().warning("Status check failed for " + p.getName() + ": " + ex.getMessage());
+    }
   }
 }`;
     }
 
-    return `# 1. Fetch server config (join title settings, prefix, colors)
+    if (snippetTab === 'config_yml') {
+      return `# ================================================================
+# Tamil Ulagam SMP — Paper Plugin Configuration (config.yml)
+# Save to: plugins/TamilUlagamVerify/config.yml
+# Synced with Website Admin Panel -> QR & Verify settings
+# ================================================================
+
+api-base: "${siteUrl}"
+api-secret: "${pluginSecretForSnippet}"
+
+# In-game command name (must match commands.<name> in plugin.yml)
+command-name: "${cleanCmd}"
+
+# Show RGB gradient verification title automatically when unverified players join
+auto-title-on-join: ${showTitleOnJoin ? 'true' : 'false'}
+
+# Pull live showTitleOnJoin & expiry updates from /api/minecraft/config
+respect-remote-config: true
+
+# How often (seconds) to poll online unverified players for completion (0 = off)
+poll-interval-seconds: 20
+
+# Username prefix used by Geyser/Floodgate for Bedrock accounts
+bedrock-prefix: "."
+
+# HTTP client timeout in seconds
+request-timeout-seconds: 8`;
+    }
+
+    if (snippetTab === 'plugin_yml') {
+      const aliasesYaml = aliasesList.length > 0 ? `\n    aliases: [${aliasesList.join(', ')}]` : '';
+      return `# ================================================================
+# Tamil Ulagam SMP — Paper Plugin Manifest (plugin.yml)
+# Place inside: src/main/resources/plugin.yml
+# ================================================================
+
+name: TamilUlagamVerify
+version: 2.0.0
+main: in.tamilulagam.verify.TamilUlagamVerify
+api-version: '1.21'
+author: TamilUlagam
+description: Links Minecraft Java & Bedrock accounts with Discord via Tamil Ulagam SMP portal.
+website: ${siteUrl}/verify
+
+commands:
+  ${cleanCmd}:
+    description: Verify your Minecraft account with Discord or check verification status.
+    usage: /${cleanCmd} [check|relink|reload|help]${aliasesYaml}
+    permission: tamilulagam.verify.use
+
+permissions:
+  tamilulagam.verify.use:
+    description: Allows players to use /${cleanCmd}
+    default: true
+  tamilulagam.verify.admin:
+    description: Allows reloading config.yml and syncing remote portal settings
+    default: op`;
+    }
+
+    return `# 1. Fetch live server verification config (title settings, TTL, prefix, colors)
 curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
   "${siteUrl}/api/minecraft/config"
 
@@ -783,8 +1225,12 @@ curl -X POST "${siteUrl}/api/minecraft/code" \\
 
 # 3. Check player link status & Discord synced nickname
 curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
-  "${siteUrl}/api/minecraft/status?player=KarthikMC"`;
-  }, [snippetTab, origin, pluginSecretForSnippet, serverCommandHint, showTitleOnJoin]);
+  "${siteUrl}/api/minecraft/status?player=KarthikMC"
+
+# 4. List all verified profiles synced with Discord
+curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
+  "${siteUrl}/api/minecraft/profiles"`;
+  }, [snippetTab, effectiveSiteUrl, pluginSecretForSnippet, serverCommandHint, showTitleOnJoin]);
 
   return (
     <div className="space-y-8">
@@ -1463,11 +1909,13 @@ curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
                 <Code2 className="w-4 h-4" />
                 Advanced Verification Script Studio
               </span>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {(
                   [
-                    ['skript', 'Advanced Skript (.sk)'],
+                    ['skript', 'Skript (.sk)'],
                     ['paper', 'Paper Plugin (.java)'],
+                    ['config_yml', 'config.yml'],
+                    ['plugin_yml', 'plugin.yml'],
                     ['curl', 'cURL / API'],
                   ] as const
                 ).map(([id, label]) => (
@@ -1502,22 +1950,17 @@ curl -H "Authorization: Bearer ${pluginSecretForSnippet}" \\
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                {copiedKey === 'snippet' ? 'Copied Script' : 'Copy Full Script'}
+                {copiedKey === 'snippet' ? 'Copied File' : 'Copy Full File'}
               </button>
 
-              {snippetTab !== 'curl' && (
+              {snippetFileMeta && (
                 <button
                   type="button"
-                  onClick={() =>
-                    downloadTextFile(
-                      snippetTab === 'skript' ? 'tamilulagam-verify.sk' : 'TamilUlagamVerify.java',
-                      integrationSnippet
-                    )
-                  }
+                  onClick={() => downloadTextFile(snippetFileMeta.filename, integrationSnippet)}
                   className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 site-btn-radius bg-white dark:bg-[#1B1317] border-2 site-ink-border text-xs font-extrabold uppercase"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Download {snippetTab === 'skript' ? '.sk File' : '.java File'}
+                  Download {snippetFileMeta.buttonLabel}
                 </button>
               )}
             </div>

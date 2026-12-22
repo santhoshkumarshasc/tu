@@ -33,6 +33,7 @@ import {
   type AdminPermissions,
   type AdminRecord,
   type CustomAdminAccount,
+  type DiscordBotGatewayState,
   type DiscordNotificationConfig,
   type EmailDeliveryLog,
   type ModeratorApplication,
@@ -41,6 +42,7 @@ import {
 import {
   acceptAdminInvite,
   fetchAdminInviteForAcceptance,
+  fetchDiscordBotGatewayStatus,
 } from '../services/firestoreService';
 import { BrandLogo } from './BrandLogo';
 import { SiteCustomizerPanel } from './dashboard/SiteCustomizerPanel';
@@ -103,10 +105,10 @@ const TAB_META: Record<
       'Manage availability & programs, edit raw Zod-validated JSON configs, import/export bulk CSV datasets, monitor storage footprint, and restore backups.',
   },
   discord: {
-    eyebrow: 'Webhook Automation',
-    title: 'DISCORD NOTIFICATIONS',
+    eyebrow: 'Keep-Online Bot, Webhooks & Live Env',
+    title: 'DISCORD BOT & LIVE ENV',
     subtitle:
-      'Configure verified Discord webhook alerts and staff invitation notices.',
+      'Keep your Discord Bot online 24/7, manage live environment variables without restarting, and configure webhook & DM alerts.',
   },
   activity: {
     eyebrow: 'Security & Governance',
@@ -147,9 +149,29 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   const [inviteRecord, setInviteRecord] = useState<AdminInviteRecord | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [acceptingInvite, setAcceptingInvite] = useState(false);
+  const [liveBotState, setLiveBotState] = useState<DiscordBotGatewayState | null>(null);
 
   const custom = config.siteCustomization;
   const permissions = resolveAdminPermissions(adminPermissions, true);
+
+  useEffect(() => {
+    if (!authReady || !user || !isAdmin || !permissions.manageDiscord) {
+      setLiveBotState(null);
+      return;
+    }
+    let mounted = true;
+    const checkStatus = () => {
+      void fetchDiscordBotGatewayStatus().then((state) => {
+        if (mounted && state) setLiveBotState(state);
+      });
+    };
+    checkStatus();
+    const timer = window.setInterval(checkStatus, 15000);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+    };
+  }, [authReady, user, isAdmin, permissions.manageDiscord]);
 
   useEffect(() => {
     if (!authReady || !user || isAdmin || !inviteToken) {
@@ -220,7 +242,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     },
     {
       id: 'discord',
-      label: 'Discord',
+      label: 'Bot & Env',
       icon: <Bell className="w-4 h-4 shrink-0" />,
       allowed: permissions.manageDiscord,
     },
@@ -676,6 +698,37 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
             <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-3 shrink-0">
               <div className="flex flex-wrap items-center gap-4 text-xs font-extrabold uppercase tracking-wider text-emerald-100/85">
+                {permissions.manageDiscord && liveBotState && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('discord')}
+                    className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+                    title="Open Discord Bot & Live Env controls"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        liveBotState.connectionState === 'online'
+                          ? 'bg-emerald-400'
+                          : liveBotState.connectionState === 'connecting'
+                          ? 'bg-amber-300 animate-pulse'
+                          : liveBotState.connectionState === 'error'
+                          ? 'bg-rose-400'
+                          : 'bg-zinc-400'
+                      }`}
+                    />
+                    <span>
+                      Bot{' '}
+                      {liveBotState.connectionState === 'online'
+                        ? `Online${liveBotState.pingMs ? ` · ${liveBotState.pingMs}ms` : ''}`
+                        : liveBotState.connectionState === 'connecting'
+                        ? 'Reconnecting'
+                        : liveBotState.connectionState === 'error'
+                        ? 'Error'
+                        : 'Offline'}
+                    </span>
+                  </button>
+                )}
+                {permissions.manageDiscord && liveBotState && <span aria-hidden="true">·</span>}
                 <span className="font-mono tabular-nums">
                   {grantedPermCount}/7 Permissions
                 </span>
