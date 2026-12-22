@@ -59,6 +59,7 @@ const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 declare global {
   var __tuVerificationStore: VerificationStoreData | undefined;
+  var __tuVerificationStoreMtimeMs: number | undefined;
 }
 
 function createInitialSettings(): VerificationSettings {
@@ -278,6 +279,27 @@ function loadStoreFromDisk(): VerificationStoreData {
 function getStore(): VerificationStoreData {
   if (!globalThis.__tuVerificationStore) {
     globalThis.__tuVerificationStore = loadStoreFromDisk();
+    try {
+      globalThis.__tuVerificationStoreMtimeMs = fs.existsSync(STORE_FILE)
+        ? fs.statSync(STORE_FILE).mtimeMs
+        : 0;
+    } catch {
+      globalThis.__tuVerificationStoreMtimeMs = 0;
+    }
+    return globalThis.__tuVerificationStore;
+  }
+
+  // Reload if the backing file changed externally on disk, without wiping in-memory state if missing.
+  try {
+    if (fs.existsSync(STORE_FILE)) {
+      const mtimeMs = fs.statSync(STORE_FILE).mtimeMs;
+      if (mtimeMs > (globalThis.__tuVerificationStoreMtimeMs ?? 0)) {
+        globalThis.__tuVerificationStore = loadStoreFromDisk();
+        globalThis.__tuVerificationStoreMtimeMs = mtimeMs;
+      }
+    }
+  } catch {
+    // Keep active in-memory store on transient stat/read failures
   }
   return globalThis.__tuVerificationStore;
 }
@@ -288,6 +310,7 @@ function persistStore(store: VerificationStoreData): void {
     const tmpFile = `${STORE_FILE}.tmp`;
     fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
     fs.renameSync(tmpFile, STORE_FILE);
+    globalThis.__tuVerificationStoreMtimeMs = fs.statSync(STORE_FILE).mtimeMs;
   } catch {
     // Non-fatal in read-only or ephemeral filesystem environments; in-memory store stays active
   }

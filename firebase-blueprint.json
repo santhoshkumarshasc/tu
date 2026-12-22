@@ -34,10 +34,24 @@
         "dmRecipientUserIds": { "type": "string", "maxLength": 300 },
         "botToken": { "type": "string", "maxLength": 200 },
         "notifyApplicantStatusDm": { "type": "boolean" },
+        "botPresence": { "type": "object" },
+        "previousBotStatuses": { "type": "array" },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "enabled", "webhookUrl", "botUsername", "avatarUrl", "mentionRoleId", "embedColor", "notifyOnSubmitted", "notifyOnStatusChange", "notifyOnAdminInvite", "updatedBy", "updatedAt"]
+    },
+    "AdminEnvConfig": {
+      "title": "AdminEnvConfig",
+      "description": "Admin-only persisted runtime integration environment values (Discord OAuth Client ID/Secret, Bot Token, Guild ID, Webhook URL, Minecraft Plugin Secret, App URL).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["env_config"] },
+        "values": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "values", "updatedBy", "updatedAt"]
     },
     "AdminInviteConfig": {
       "title": "AdminInviteConfig",

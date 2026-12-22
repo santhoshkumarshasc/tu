@@ -25,6 +25,16 @@ import {
   type PluginArtifactId,
   type PluginBundleConfig,
 } from '../utils/mcPluginBuilder.js';
+import {
+  pruneExpiryMap,
+  safeEqualStrings,
+  safeJsonForInlineScript,
+  sha256Hex,
+  signOAuthState,
+  signSessionToken,
+  verifyOAuthState,
+  verifySessionToken,
+} from './oauthSessionCrypto.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -44,6 +54,8 @@ interface OAuthSessionEntry {
 declare global {
   var __tuDiscordOAuthStates: Map<string, OAuthStateEntry> | undefined;
   var __tuDiscordOAuthSessions: Map<string, OAuthSessionEntry> | undefined;
+  var __tuRevokedSessionJtis: Map<string, number> | undefined;
+  var __tuConsumedOAuthStates: Map<string, number> | undefined;
 }
 
 function getStateStore(): Map<string, OAuthStateEntry> {
@@ -60,15 +72,18 @@ function getSessionStore(): Map<string, OAuthSessionEntry> {
   return globalThis.__tuDiscordOAuthSessions;
 }
 
-function sha256Hex(value: string): string {
-  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+function getRevokedSessionJtis(): Map<string, number> {
+  if (!globalThis.__tuRevokedSessionJtis) {
+    globalThis.__tuRevokedSessionJtis = new Map();
+  }
+  return globalThis.__tuRevokedSessionJtis;
 }
 
-function safeEqualStrings(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+function getConsumedOAuthStates(): Map<string, number> {
+  if (!globalThis.__tuConsumedOAuthStates) {
+    globalThis.__tuConsumedOAuthStates = new Map();
+  }
+  return globalThis.__tuConsumedOAuthStates;
 }
 
 function pruneMapByExpiry<T extends { expiresAt: number }>(map: Map<string, T>, maxSize: number): void {
@@ -172,18 +187,35 @@ function isAllowedMutationOrigin(req: express.Request): boolean {
 
 function getSessionFromRequest(req: express.Request): {
   sessionId: string;
+  jti?: string;
+  expiresAt: number;
   user: DiscordOAuthUser;
 } | null {
-  const sessionId = typeof req.cookies?.oauth_session === 'string' ? req.cookies.oauth_session.trim() : '';
-  if (!sessionId || !/^[a-f0-9]{64}$/.test(sessionId)) return null;
+  const rawCookie = typeof req.cookies?.oauth_session === 'string' ? req.cookies.oauth_session.trim() : '';
+  if (!rawCookie) return null;
+
+  const revoked = getRevokedSessionJtis();
+  pruneExpiryMap(revoked, MAX_SESSION_ENTRIES);
+  const signed = verifySessionToken(rawCookie, { revokedJtis: revoked });
+  if (signed) {
+    return {
+      sessionId: signed.jti,
+      jti: signed.jti,
+      expiresAt: signed.exp,
+      user: signed.u,
+    };
+  }
+
+  // Legacy backwards-compatible in-memory lookup for previously issued 64-hex cookies
+  if (!/^[a-f0-9]{64}$/.test(rawCookie)) return null;
   const store = getSessionStore();
-  const entry = store.get(sessionId);
+  const entry = store.get(rawCookie);
   if (!entry) return null;
   if (entry.expiresAt <= Date.now()) {
-    store.delete(sessionId);
+    store.delete(rawCookie);
     return null;
   }
-  return { sessionId, user: entry.user };
+  return { sessionId: rawCookie, expiresAt: entry.expiresAt, user: entry.user };
 }
 
 function parseHexRgb(hex: string): [number, number, number] {
@@ -303,7 +335,7 @@ function buildMinecraftTitleGradient(params: {
 }
 
 function renderOAuthCallbackHtml(result: { ok: true } | { ok: false; error: string }): string {
-  const payloadJson = JSON.stringify(
+  const payloadJson = safeJsonForInlineScript(
     result.ok
       ? { type: 'OAUTH_AUTH_SUCCESS' }
       : { type: 'OAUTH_AUTH_ERROR', error: result.error }
@@ -334,7 +366,7 @@ function renderOAuthCallbackHtml(result: { ok: true } | { ok: false; error: stri
   <script>
     (function () {
       var msgEl = document.getElementById('status-msg');
-      if (msgEl) msgEl.textContent = ${JSON.stringify(statusNote)};
+      if (msgEl) msgEl.textContent = ${safeJsonForInlineScript(statusNote)};
       var payload = ${payloadJson};
       try {
         if (window.opener && !window.opener.closed) {
@@ -491,7 +523,7 @@ export interface VerificationRoutesDeps {
       discordClientSecret?: string;
       discordGuildId?: string;
     }
-  ) => Promise<void>;
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onPlayerVerifiedWebhook?: (params: {
     minecraftName: string;
     edition: 'java' | 'bedrock';
@@ -737,16 +769,8 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const state = crypto.randomBytes(32).toString('hex');
     const nonce = crypto.randomBytes(32).toString('hex');
-    const nonceHash = sha256Hex(nonce);
-
-    const stateStore = getStateStore();
-    pruneMapByExpiry(stateStore, MAX_STATE_ENTRIES);
-    stateStore.set(state, {
-      nonceHash,
-      expiresAt: Date.now() + OAUTH_STATE_TTL_MS,
-    });
+    const { state } = signOAuthState(nonce, OAUTH_STATE_TTL_MS);
 
     res.cookie('oauth_state_nonce', nonce, {
       httpOnly: true,
@@ -801,18 +825,31 @@ export function registerVerificationAndOAuthRoutes(
         ? req.cookies.oauth_state_nonce.trim()
         : '';
 
-    const stateStore = getStateStore();
-    const stateRecord = state ? stateStore.get(state) : undefined;
-    if (state) stateStore.delete(state);
+    const consumed = getConsumedOAuthStates();
+    pruneExpiryMap(consumed, MAX_STATE_ENTRIES);
+    const signedCheck = verifyOAuthState(state, cookieNonce, { consumedIds: consumed });
 
-    if (
-      !code ||
-      !state ||
-      !cookieNonce ||
-      !stateRecord ||
-      stateRecord.expiresAt <= Date.now() ||
-      !safeEqualStrings(sha256Hex(cookieNonce), stateRecord.nonceHash)
-    ) {
+    let stateValid = false;
+    if (signedCheck.ok) {
+      consumed.set(signedCheck.stateId, signedCheck.expiresAt);
+      stateValid = true;
+    } else {
+      // Legacy fallback for in-flight state entries created before stateless signing
+      const stateStore = getStateStore();
+      const stateRecord = state ? stateStore.get(state) : undefined;
+      if (state) stateStore.delete(state);
+      if (
+        state &&
+        cookieNonce &&
+        stateRecord &&
+        stateRecord.expiresAt > Date.now() &&
+        safeEqualStrings(sha256Hex(cookieNonce), stateRecord.nonceHash)
+      ) {
+        stateValid = true;
+      }
+    }
+
+    if (!code || !stateValid) {
       res.status(200).send(
         renderOAuthCallbackHtml({
           ok: false,
@@ -924,15 +961,9 @@ export function registerVerificationAndOAuthRoutes(
         avatarUrl,
       };
 
-      const sessionId = crypto.randomBytes(32).toString('hex');
-      const sessionStore = getSessionStore();
-      pruneMapByExpiry(sessionStore, MAX_SESSION_ENTRIES);
-      sessionStore.set(sessionId, {
-        user: discordUser,
-        expiresAt: Date.now() + OAUTH_SESSION_TTL_MS,
-      });
+      const { token: sessionToken } = signSessionToken(discordUser, OAUTH_SESSION_TTL_MS);
 
-      res.cookie('oauth_session', sessionId, {
+      res.cookie('oauth_session', sessionToken, {
         httpOnly: true,
         secure: true,
         sameSite: 'none',
@@ -986,7 +1017,13 @@ export function registerVerificationAndOAuthRoutes(
     }
     const session = getSessionFromRequest(req);
     if (session) {
-      getSessionStore().delete(session.sessionId);
+      if (session.jti) {
+        const revoked = getRevokedSessionJtis();
+        pruneExpiryMap(revoked, MAX_SESSION_ENTRIES);
+        revoked.set(session.jti, session.expiresAt);
+      } else {
+        getSessionStore().delete(session.sessionId);
+      }
     }
     res.clearCookie('oauth_session', {
       httpOnly: true,
@@ -1429,6 +1466,7 @@ export function registerVerificationAndOAuthRoutes(
 
     const { discordClientId, discordClientSecret, ...storePatch } = parsed.data;
     const updated = updateVerificationSettings(storePatch);
+    let persistedIntegrations = true;
     if (
       deps.saveAdminIntegrationsConfig &&
       authResult.caller.idToken &&
@@ -1436,18 +1474,32 @@ export function registerVerificationAndOAuthRoutes(
         discordClientSecret !== undefined ||
         parsed.data.discordGuildId !== undefined)
     ) {
-      await deps.saveAdminIntegrationsConfig(authResult.caller.idToken, authResult.caller.uid, {
-        ...(discordClientId ? { discordClientId } : {}),
-        ...(discordClientSecret ? { discordClientSecret } : {}),
-        ...(parsed.data.discordGuildId !== undefined
-          ? { discordGuildId: parsed.data.discordGuildId }
-          : {}),
-      });
+      const saveResult = await deps.saveAdminIntegrationsConfig(
+        authResult.caller.idToken,
+        authResult.caller.uid,
+        {
+          ...(discordClientId ? { discordClientId } : {}),
+          ...(discordClientSecret ? { discordClientSecret } : {}),
+          ...(parsed.data.discordGuildId !== undefined
+            ? { discordGuildId: parsed.data.discordGuildId }
+            : {}),
+        }
+      );
+      if (!saveResult.ok) {
+        persistedIntegrations = false;
+        res.status(502).json({
+          ok: false,
+          persisted: false,
+          error: `Could not persist Discord OAuth settings to Firestore: ${saveResult.error}`,
+        });
+        return;
+      }
     }
     const { secret, fromEnv } = getEffectivePluginSecret();
     const oauthState = getDiscordOAuthCredentials(req);
     res.json({
       ok: true,
+      persisted: persistedIntegrations,
       oauthConfigured: oauthState.missingEnv.length === 0,
       discordClientId: oauthState.clientId,
       discordClientSecretConfigured: Boolean(oauthState.clientSecret),

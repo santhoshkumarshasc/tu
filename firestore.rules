@@ -159,7 +159,7 @@ service cloud.firestore {
 
     function isValidDiscordConfig(data) {
       return data.keys().hasAll(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'botPresence', 'previousBotStatuses', 'updatedBy', 'updatedAt']) &&
         data.id == 'discord' &&
         data.enabled is bool &&
         data.webhookUrl is string && data.webhookUrl.size() <= 300 &&
@@ -174,6 +174,27 @@ service cloud.firestore {
         (!data.keys().hasAny(['dmRecipientUserIds']) || (data.dmRecipientUserIds is string && data.dmRecipientUserIds.size() <= 300)) &&
         (!data.keys().hasAny(['botToken']) || (data.botToken is string && data.botToken.size() <= 200)) &&
         (!data.keys().hasAny(['notifyApplicantStatusDm']) || data.notifyApplicantStatusDm is bool) &&
+        (!data.keys().hasAny(['botPresence']) || data.botPresence is map) &&
+        (!data.keys().hasAny(['previousBotStatuses']) || (data.previousBotStatuses is list && data.previousBotStatuses.size() <= 10)) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEnvConfig(data) {
+      return data.keys().hasAll(['id', 'values', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'values', 'updatedBy', 'updatedAt']) &&
+        data.id == 'env_config' &&
+        data.values is map &&
+        data.values.size() <= 10 &&
+        data.values.keys().hasOnly([
+          'DISCORD_BOT_TOKEN',
+          'DISCORD_CLIENT_ID',
+          'DISCORD_CLIENT_SECRET',
+          'DISCORD_GUILD_ID',
+          'DISCORD_WEBHOOK_URL',
+          'MINECRAFT_PLUGIN_SECRET',
+          'APP_URL'
+        ]) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         data.updatedAt is timestamp;
     }
@@ -658,11 +679,12 @@ service cloud.firestore {
       allow delete: if isValidId(logId) && hasAdminPermission('manageTeam');
     }
 
-    // 7. Admin Integrations (Discord Config -> manageDiscord; Invite Config -> manageTeam)
+    // 7. Admin Integrations (Discord Config -> manageDiscord; Invite Config -> manageTeam; Env Config -> manageDiscord/customizeSite)
     match /admin_integrations/{integrationId} {
       allow get: if isValidId(integrationId) && (
         (integrationId == 'discord' && hasAdminPermission('manageDiscord')) ||
-        (integrationId == 'invite_config' && hasAdminPermission('manageTeam'))
+        (integrationId == 'invite_config' && hasAdminPermission('manageTeam')) ||
+        (integrationId == 'env_config' && (hasAdminPermission('manageDiscord') || hasAdminPermission('customizeSite')))
       );
       allow list: if isBootstrappedAdmin();
       allow create: if isValidId(integrationId) &&
@@ -670,7 +692,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           (integrationId == 'discord' && hasAdminPermission('manageDiscord') && isValidDiscordConfig(incoming())) ||
-          (integrationId == 'invite_config' && hasAdminPermission('manageTeam') && isValidInviteConfig(incoming()))
+          (integrationId == 'invite_config' && hasAdminPermission('manageTeam') && isValidInviteConfig(incoming())) ||
+          (integrationId == 'env_config' && (hasAdminPermission('manageDiscord') || hasAdminPermission('customizeSite')) && isValidEnvConfig(incoming()))
         );
       allow update: if isValidId(integrationId) &&
         incoming().id == integrationId &&
@@ -682,13 +705,19 @@ service cloud.firestore {
             integrationId == 'discord' &&
             hasAdminPermission('manageDiscord') &&
             isValidDiscordConfig(incoming()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'updatedBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'enabled', 'webhookUrl', 'botUsername', 'avatarUrl', 'mentionRoleId', 'embedColor', 'notifyOnSubmitted', 'notifyOnStatusChange', 'notifyOnAdminInvite', 'dmEnabled', 'dmRecipientUserIds', 'botToken', 'notifyApplicantStatusDm', 'botPresence', 'previousBotStatuses', 'updatedBy', 'updatedAt'])
           ) ||
           (
             integrationId == 'invite_config' &&
             hasAdminPermission('manageTeam') &&
             isValidInviteConfig(incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['id', 'invitesEnabled', 'defaultExpiryHours', 'defaultRoleLabel', 'requireExactEmailMatch', 'customWelcomeNote', 'updatedBy', 'updatedAt'])
+          ) ||
+          (
+            integrationId == 'env_config' &&
+            (hasAdminPermission('manageDiscord') || hasAdminPermission('customizeSite')) &&
+            isValidEnvConfig(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'values', 'updatedBy', 'updatedAt'])
           )
         );
       allow delete: if false;
@@ -748,10 +777,13 @@ service cloud.firestore {
       allow delete: if isValidInviteId(inviteId) && hasAdminPermission('manageTeam');
     }
 
-    // 9. Community Polls (Shared Database Compatibility — Admin-Scoped Access)
+    // 9. Community Polls (Public read for active/closed polls; Admin-scoped management & vote cleanup)
     match /polls/{pollId} {
-      allow get: if isValidId(pollId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(pollId) && (
+        isAdmin() ||
+        (resource != null && resource.data.status in ['active', 'closed'])
+      );
+      allow list: if isAdmin() || resource.data.status in ['active', 'closed'];
       allow create: if isValidId(pollId) &&
         isAdmin() &&
         isValidPoll(incoming());
@@ -759,6 +791,13 @@ service cloud.firestore {
         isAdmin() &&
         isValidPoll(incoming());
       allow delete: if isValidId(pollId) && isAdmin();
+
+      match /votes/{voteId} {
+        allow get: if isValidId(pollId) && isValidId(voteId) && isAdmin();
+        allow list: if isValidId(pollId) && isAdmin();
+        allow delete: if isValidId(pollId) && isValidId(voteId) && isAdmin();
+        allow create, update: if false;
+      }
     }
   }
 }

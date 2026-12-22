@@ -15,9 +15,12 @@ import {
   type DiscordBotSavedStatus,
 } from '../src/server/discordBotPresence.js';
 import {
+  applyRuntimeEnvUpdates,
+  clearRuntimeEnvKey,
   hasAdminRuntimeOverride,
   hydrateRuntimeEnvFromStore,
   isAllowedEnvKey,
+  markRuntimeEnvPersisted,
   type AllowedEnvKey,
 } from '../src/server/runtimeEnvConfig.js';
 import {
@@ -1259,7 +1262,7 @@ export function createApiApp(): express.Express {
             ],
           };
 
-      await fetch(commitUrl, {
+      const commitResp = await fetch(commitUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1267,6 +1270,9 @@ export function createApiApp(): express.Express {
         },
         body: JSON.stringify({ writes: [writePayload] }),
       });
+      if (!commitResp.ok) {
+        console.warn(`[discord-presence] Firestore sync failed: HTTP ${commitResp.status}`);
+      }
     } catch {
       // Non-fatal Firestore sync fallback — local disk persistence remains active.
     }
@@ -3183,34 +3189,57 @@ export function createApiApp(): express.Express {
     },
     saveAdminIntegrationsConfig: async (adminIdToken, adminUid, patch) => {
       const existingStore = await readEnvConfigFromFirestore(adminIdToken);
+      if (!existingStore) {
+        return {
+          ok: false,
+          error: 'Could not read existing env config from Firestore. Please retry so saved keys are not overwritten.',
+        };
+      }
       const nextValues: Partial<Record<AllowedEnvKey, string>> = {
-        ...(existingStore?.values || {}),
+        ...existingStore.values,
       };
+      const runtimeUpdates: Partial<Record<AllowedEnvKey, string>> = {};
       if (patch.discordClientId !== undefined) {
         const cleanId = patch.discordClientId.trim();
         if (cleanId) {
+          runtimeUpdates.DISCORD_CLIENT_ID = cleanId;
           nextValues.DISCORD_CLIENT_ID = cleanId;
-          process.env.DISCORD_CLIENT_ID = cleanId;
         }
       }
       if (patch.discordClientSecret !== undefined) {
         const cleanSecret = patch.discordClientSecret.trim();
         if (cleanSecret) {
+          runtimeUpdates.DISCORD_CLIENT_SECRET = cleanSecret;
           nextValues.DISCORD_CLIENT_SECRET = cleanSecret;
-          process.env.DISCORD_CLIENT_SECRET = cleanSecret;
         }
       }
+      let clearedGuildId = false;
       if (patch.discordGuildId !== undefined) {
         const cleanGuild = patch.discordGuildId.trim();
         if (cleanGuild) {
+          runtimeUpdates.DISCORD_GUILD_ID = cleanGuild;
           nextValues.DISCORD_GUILD_ID = cleanGuild;
-          process.env.DISCORD_GUILD_ID = cleanGuild;
         } else {
           delete nextValues.DISCORD_GUILD_ID;
-          delete process.env.DISCORD_GUILD_ID;
+          clearedGuildId = true;
         }
       }
-      await writeEnvConfigToFirestore(adminIdToken, adminUid, nextValues);
+
+      const applied = applyRuntimeEnvUpdates(runtimeUpdates);
+      if (!applied.ok) {
+        return { ok: false, error: applied.error };
+      }
+      if (clearedGuildId) {
+        clearRuntimeEnvKey('DISCORD_GUILD_ID');
+      }
+
+      const writeRes = await writeEnvConfigToFirestore(adminIdToken, adminUid, nextValues);
+      if (!writeRes.ok) {
+        markRuntimeEnvPersisted(applied.updatedKeys, false);
+        return writeRes;
+      }
+      markRuntimeEnvPersisted(applied.updatedKeys, true);
+      return { ok: true };
     },
     onPlayerVerifiedWebhook: async ({
       minecraftName,
