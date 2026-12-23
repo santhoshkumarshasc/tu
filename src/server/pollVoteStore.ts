@@ -5,6 +5,8 @@ import path from 'path';
 export interface PollTallyRecord {
   optionCounts: Record<string, number>;
   totalVotes: number;
+  votesById: Record<string, string>;
+  identityToVoteId: Record<string, string>;
   votesByIpHash: Record<string, string>;
   updatedAt: string;
 }
@@ -14,14 +16,25 @@ interface PollVoteStoreData {
   polls: Record<string, PollTallyRecord>;
 }
 
+export interface VoterIdentityInput {
+  rawClientIp?: string;
+  voterToken?: string;
+  userUid?: string;
+  discordUserId?: string;
+}
+
 const DATA_DIR = process.env.VERCEL
   ? path.resolve('/tmp', '.data')
   : path.resolve(process.cwd(), '.data');
-const STORE_FILE = path.join(DATA_DIR, 'poll-votes.json');
+const DEFAULT_STORE_FILE = path.join(DATA_DIR, 'poll-votes.json');
 const MAX_POLL_RECORDS = 500;
 const MAX_VOTES_PER_POLL = 50_000;
+const MAX_ALIASES_PER_POLL = 200_000;
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_OPTION_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+const VALID_HEX64_RE = /^[a-f0-9]{64}$/;
+const VALID_IDENTITY_KEY_RE = /^(ip|ck|uid|dc):[a-f0-9]{64}$/;
+const VALID_VOTE_ID_RE = /^v_[a-zA-Z0-9_-]{6,64}$/;
 
 declare global {
   var __tuPollVoteStore: PollVoteStoreData | undefined;
@@ -31,19 +44,112 @@ function generateSecret(): string {
   return crypto.randomBytes(32).toString('hex');
 }
 
-function loadStoreFromDisk(): PollVoteStoreData {
+function generateVoteId(): string {
+  return `v_${crypto.randomBytes(12).toString('hex')}`;
+}
+
+function expandIpv6(address: string): string[] | null {
+  const clean = address.split('%')[0]?.trim().toLowerCase() || '';
+  if (!clean || !clean.includes(':')) return null;
+
+  // Reject more than one '::'
+  const dblParts = clean.split('::');
+  if (dblParts.length > 2) return null;
+
+  const parseGroups = (part: string): string[] | null => {
+    if (!part) return [];
+    const groups = part.split(':');
+    for (const g of groups) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    }
+    return groups;
+  };
+
+  if (dblParts.length === 2) {
+    const left = parseGroups(dblParts[0] || '');
+    const right = parseGroups(dblParts[1] || '');
+    if (!left || !right) return null;
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    return [...left, ...Array<string>(missing).fill('0'), ...right].map((g) => g.padStart(4, '0'));
+  }
+
+  const full = parseGroups(clean);
+  if (!full || full.length !== 8) return null;
+  return full.map((g) => g.padStart(4, '0'));
+}
+
+/**
+ * Normalizes client IPs to block IPv4-mapped IPv6 bypasses and IPv6 privacy address rotation (/64).
+ */
+export function normalizeClientIp(rawIp: string | undefined): string {
+  const trimmed = (rawIp || '').trim().toLowerCase();
+  if (!trimmed) return 'unknown';
+
+  const firstHop = trimmed.split(',')[0]?.trim() || trimmed;
+  const withoutBrackets = firstHop.startsWith('[') && firstHop.includes(']')
+    ? firstHop.slice(1, firstHop.indexOf(']'))
+    : firstHop;
+
+  const withoutPort =
+    withoutBrackets.includes('.') &&
+    withoutBrackets.includes(':') &&
+    !withoutBrackets.startsWith('::ffff:')
+      ? withoutBrackets.split(':')[0] || withoutBrackets
+      : withoutBrackets;
+
+  const unwrapped = withoutPort.replace(/^::ffff:/, '');
+  if (unwrapped === '::1') return '127.0.0.1';
+
+  // Collapse IPv6 addresses to their /64 prefix so privacy-extension rotations map to the same key
+  if (unwrapped.includes(':')) {
+    const groups = expandIpv6(unwrapped);
+    if (groups) {
+      return `${groups.slice(0, 4).join(':')}::/64`;
+    }
+  }
+
+  return unwrapped.slice(0, 64);
+}
+
+function recomputeCounts(
+  votesById: Record<string, string>,
+  validOptionIds?: string[]
+): { optionCounts: Record<string, number>; totalVotes: number } {
+  const optionCounts: Record<string, number> = {};
+  const validSet = validOptionIds && validOptionIds.length > 0 ? new Set(validOptionIds) : null;
+
+  if (validOptionIds) {
+    for (const id of validOptionIds) {
+      optionCounts[id] = 0;
+    }
+  }
+
+  let totalVotes = 0;
+  for (const optId of Object.values(votesById)) {
+    if (!VALID_OPTION_ID_RE.test(optId)) continue;
+    if (validSet && !validSet.has(optId)) continue;
+    optionCounts[optId] = (optionCounts[optId] ?? 0) + 1;
+    totalVotes += 1;
+  }
+
+  return { optionCounts, totalVotes };
+}
+
+function loadStoreFromFile(storeFile: string): PollVoteStoreData {
   const fallback: PollVoteStoreData = {
     ipHashSecret: generateSecret(),
     polls: {},
   };
 
   try {
-    if (!fs.existsSync(STORE_FILE)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(STORE_FILE, JSON.stringify(fallback, null, 2), 'utf-8');
+    const dir = path.dirname(storeFile);
+    if (!fs.existsSync(storeFile)) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(storeFile, JSON.stringify(fallback, null, 2), 'utf-8');
       return fallback;
     }
-    const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+    const raw = fs.readFileSync(storeFile, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<PollVoteStoreData>;
     const ipHashSecret =
       typeof parsed.ipHashSecret === 'string' && parsed.ipHashSecret.trim().length >= 32
@@ -56,30 +162,72 @@ function loadStoreFromDisk(): PollVoteStoreData {
       for (const [pollId, rawRec] of Object.entries(parsed.polls)) {
         if (count >= MAX_POLL_RECORDS) break;
         if (!VALID_ID_RE.test(pollId) || !rawRec || typeof rawRec !== 'object') continue;
-        const optionCounts: Record<string, number> = {};
-        if (rawRec.optionCounts && typeof rawRec.optionCounts === 'object') {
-          for (const [optId, rawCnt] of Object.entries(rawRec.optionCounts)) {
-            if (!VALID_OPTION_ID_RE.test(optId)) continue;
-            const n = Number(rawCnt);
-            optionCounts[optId] = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
-          }
-        }
+
+        const votesById: Record<string, string> = {};
+        const identityToVoteId: Record<string, string> = {};
         const votesByIpHash: Record<string, string> = {};
-        if (rawRec.votesByIpHash && typeof rawRec.votesByIpHash === 'object') {
-          let voteCount = 0;
-          for (const [ipHash, optId] of Object.entries(rawRec.votesByIpHash)) {
-            if (voteCount >= MAX_VOTES_PER_POLL) break;
-            if (!/^[a-f0-9]{64}$/.test(ipHash) || typeof optId !== 'string' || !VALID_OPTION_ID_RE.test(optId)) {
+
+        // Load canonical v2 vote map if present
+        const rawVotesById = (rawRec as Partial<PollTallyRecord>).votesById;
+        if (rawVotesById && typeof rawVotesById === 'object') {
+          let vCount = 0;
+          for (const [voteId, optId] of Object.entries(rawVotesById)) {
+            if (vCount >= MAX_VOTES_PER_POLL) break;
+            if (!VALID_VOTE_ID_RE.test(voteId) || typeof optId !== 'string' || !VALID_OPTION_ID_RE.test(optId)) {
               continue;
             }
-            votesByIpHash[ipHash] = optId;
-            voteCount += 1;
+            votesById[voteId] = optId;
+            vCount += 1;
           }
         }
-        const totalVotes = Object.values(optionCounts).reduce((sum, n) => sum + n, 0);
+
+        const rawAliases = (rawRec as Partial<PollTallyRecord>).identityToVoteId;
+        if (rawAliases && typeof rawAliases === 'object') {
+          let aCount = 0;
+          for (const [identityKey, voteId] of Object.entries(rawAliases)) {
+            if (aCount >= MAX_ALIASES_PER_POLL) break;
+            if (
+              !VALID_IDENTITY_KEY_RE.test(identityKey) ||
+              typeof voteId !== 'string' ||
+              !votesById[voteId]
+            ) {
+              continue;
+            }
+            identityToVoteId[identityKey] = voteId;
+            if (identityKey.startsWith('ip:')) {
+              votesByIpHash[identityKey.slice(3)] = votesById[voteId];
+            }
+            aCount += 1;
+          }
+        }
+
+        // Migrate any legacy votesByIpHash entries not yet mapped into canonical votesById
+        if (rawRec.votesByIpHash && typeof rawRec.votesByIpHash === 'object') {
+          for (const [ipHash, optId] of Object.entries(rawRec.votesByIpHash)) {
+            if (Object.keys(votesById).length >= MAX_VOTES_PER_POLL) break;
+            if (!VALID_HEX64_RE.test(ipHash) || typeof optId !== 'string' || !VALID_OPTION_ID_RE.test(optId)) {
+              continue;
+            }
+            const aliasKey = `ip:${ipHash}`;
+            if (!identityToVoteId[aliasKey]) {
+              const voteId = `v_leg_${ipHash.slice(0, 24)}`;
+              if (!votesById[voteId]) {
+                votesById[voteId] = optId;
+              }
+              identityToVoteId[aliasKey] = voteId;
+              votesByIpHash[ipHash] = votesById[voteId];
+            }
+          }
+        }
+
+        // Recompute tallies strictly from canonical unique votesById (prevents drift/duplication)
+        const { optionCounts, totalVotes } = recomputeCounts(votesById);
+
         polls[pollId] = {
           optionCounts,
           totalVotes,
+          votesById,
+          identityToVoteId,
           votesByIpHash,
           updatedAt:
             typeof rawRec.updatedAt === 'string' && rawRec.updatedAt
@@ -96,80 +244,94 @@ function loadStoreFromDisk(): PollVoteStoreData {
   }
 }
 
-function getStore(): PollVoteStoreData {
-  if (!globalThis.__tuPollVoteStore) {
-    globalThis.__tuPollVoteStore = loadStoreFromDisk();
-  }
-  return globalThis.__tuPollVoteStore;
-}
-
-function persistStore(store: PollVoteStoreData): void {
+function persistStoreToFile(storeFile: string, store: PollVoteStoreData): void {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmpFile = `${STORE_FILE}.tmp`;
+    const dir = path.dirname(storeFile);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpFile = `${storeFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, STORE_FILE);
+    fs.renameSync(tmpFile, storeFile);
   } catch {
     // Non-fatal in ephemeral environments; in-memory store stays active
   }
 }
 
-function getEffectiveIpSecret(store: PollVoteStoreData): string {
-  const envSecret = (process.env.POLL_IP_SECRET || '').trim();
-  if (envSecret.length >= 16) return envSecret;
+function resolveEffectiveSecret(
+  store: PollVoteStoreData,
+  env: NodeJS.ProcessEnv = process.env,
+  secretOverride?: string
+): string {
+  const override = (secretOverride || '').trim();
+  if (override.length >= 16) return override;
+  const pollSecret = (env.POLL_IP_SECRET || '').trim();
+  if (pollSecret.length >= 16) return pollSecret;
+  const sessionSecret = (env.SESSION_SECRET || '').trim();
+  if (sessionSecret.length >= 16) return sessionSecret;
+  const discordSecret = (env.DISCORD_CLIENT_SECRET || '').trim();
+  if (discordSecret.length >= 16) return discordSecret;
+  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || '').trim();
+  if (pluginSecret.length >= 16) return pluginSecret;
   return store.ipHashSecret;
 }
 
-export function normalizeClientIp(rawIp: string | undefined): string {
-  const trimmed = (rawIp || '').trim().toLowerCase();
-  if (!trimmed) return 'unknown';
-  const withoutPort =
-    trimmed.includes('.') && trimmed.includes(':') && !trimmed.startsWith('::ffff:')
-      ? trimmed.split(':')[0] || trimmed
-      : trimmed;
-  const unwrapped = withoutPort.replace(/^::ffff:/, '');
-  if (unwrapped === '::1') return '127.0.0.1';
-  return unwrapped.slice(0, 64);
+function hashIdentityKey(
+  secret: string,
+  pollId: string,
+  kind: 'ip' | 'ck' | 'uid' | 'dc',
+  rawValue: string
+): string {
+  const digest = crypto
+    .createHmac('sha256', secret)
+    .update(`tu-poll-vote-v2:${pollId}:${kind}:${rawValue}`, 'utf8')
+    .digest('hex');
+  return `${kind}:${digest}`;
 }
 
-function hashVoterIp(secret: string, pollId: string, normalizedIp: string): string {
-  return crypto
-    .createHmac('sha256', secret)
-    .update(`${pollId}:${normalizedIp}`, 'utf8')
-    .digest('hex');
+function buildIdentityKeys(
+  secret: string,
+  pollId: string,
+  identity: VoterIdentityInput
+): string[] {
+  const keys: string[] = [];
+
+  const voterToken = (identity.voterToken || '').trim();
+  if (voterToken && /^[a-zA-Z0-9_-]{16,128}$/.test(voterToken)) {
+    keys.push(hashIdentityKey(secret, pollId, 'ck', voterToken));
+  }
+
+  const userUid = (identity.userUid || '').trim();
+  if (userUid && /^[a-zA-Z0-9_:-]{6,128}$/.test(userUid)) {
+    keys.push(hashIdentityKey(secret, pollId, 'uid', userUid));
+  }
+
+  const discordUserId = (identity.discordUserId || '').trim();
+  if (discordUserId && /^\d{15,24}$/.test(discordUserId)) {
+    keys.push(hashIdentityKey(secret, pollId, 'dc', discordUserId));
+  }
+
+  const normalizedIp = normalizeClientIp(identity.rawClientIp);
+  if (normalizedIp && normalizedIp !== 'unknown') {
+    keys.push(hashIdentityKey(secret, pollId, 'ip', normalizedIp));
+  }
+
+  return Array.from(new Set(keys));
+}
+
+function syncLegacyIpMirror(record: PollTallyRecord): void {
+  const mirror: Record<string, string> = {};
+  for (const [identityKey, voteId] of Object.entries(record.identityToVoteId)) {
+    if (!identityKey.startsWith('ip:')) continue;
+    const optId = record.votesById[voteId];
+    if (optId) {
+      mirror[identityKey.slice(3)] = optId;
+    }
+  }
+  record.votesByIpHash = mirror;
 }
 
 export interface PublicPollTally {
   optionCounts: Record<string, number>;
   totalVotes: number;
-}
-
-export function getPublicPollStateForIp(rawClientIp: string): {
-  tallies: Record<string, PublicPollTally>;
-  myVotes: Record<string, string>;
-} {
-  const store = getStore();
-  const normalizedIp = normalizeClientIp(rawClientIp);
-  const secret = getEffectiveIpSecret(store);
-
-  const tallies: Record<string, PublicPollTally> = {};
-  const myVotes: Record<string, string> = {};
-
-  for (const [pollId, rec] of Object.entries(store.polls)) {
-    tallies[pollId] = {
-      optionCounts: { ...rec.optionCounts },
-      totalVotes: rec.totalVotes,
-    };
-    if (normalizedIp !== 'unknown') {
-      const ipHash = hashVoterIp(secret, pollId, normalizedIp);
-      const votedOption = rec.votesByIpHash[ipHash];
-      if (votedOption) {
-        myVotes[pollId] = votedOption;
-      }
-    }
-  }
-
-  return { tallies, myVotes };
 }
 
 export type CastIpVoteResult =
@@ -187,6 +349,240 @@ export type CastIpVoteResult =
       error: string;
     };
 
+export function createPollVoteStore(options?: {
+  storeFile?: string;
+  secretOverride?: string;
+  persist?: boolean;
+}) {
+  const storeFile = options?.storeFile || DEFAULT_STORE_FILE;
+  const shouldPersist = options?.persist !== false;
+  let storeInstance: PollVoteStoreData | null = null;
+
+  const getStore = (): PollVoteStoreData => {
+    if (!options?.storeFile && !options?.secretOverride) {
+      if (!globalThis.__tuPollVoteStore) {
+        globalThis.__tuPollVoteStore = loadStoreFromFile(storeFile);
+      }
+      return globalThis.__tuPollVoteStore;
+    }
+    if (!storeInstance) {
+      storeInstance = shouldPersist
+        ? loadStoreFromFile(storeFile)
+        : { ipHashSecret: generateSecret(), polls: {} };
+    }
+    return storeInstance;
+  };
+
+  const persist = (store: PollVoteStoreData): void => {
+    if (shouldPersist) {
+      persistStoreToFile(storeFile, store);
+    }
+  };
+
+  const getPublicPollStateForVoter = (
+    identity: VoterIdentityInput
+  ): {
+    tallies: Record<string, PublicPollTally>;
+    myVotes: Record<string, string>;
+  } => {
+    const store = getStore();
+    const secret = resolveEffectiveSecret(store, process.env, options?.secretOverride);
+
+    const tallies: Record<string, PublicPollTally> = {};
+    const myVotes: Record<string, string> = {};
+
+    for (const [pollId, rec] of Object.entries(store.polls)) {
+      const derived = recomputeCounts(rec.votesById);
+      tallies[pollId] = {
+        optionCounts: derived.optionCounts,
+        totalVotes: derived.totalVotes,
+      };
+      const keys = buildIdentityKeys(secret, pollId, identity);
+      for (const key of keys) {
+        const voteId = rec.identityToVoteId[key];
+        if (voteId && rec.votesById[voteId]) {
+          myVotes[pollId] = rec.votesById[voteId];
+          break;
+        }
+      }
+    }
+
+    return { tallies, myVotes };
+  };
+
+  const castPollVote = (params: {
+    pollId: string;
+    optionId: string;
+    identity: VoterIdentityInput;
+    validOptionIds: string[];
+    allowChangeVote: boolean;
+  }): CastIpVoteResult => {
+    const { pollId, optionId, identity, validOptionIds, allowChangeVote } = params;
+    if (!VALID_ID_RE.test(pollId) || !VALID_OPTION_ID_RE.test(optionId)) {
+      return { ok: false, status: 400, error: 'Invalid poll or option identifier.' };
+    }
+    if (!validOptionIds.includes(optionId)) {
+      return { ok: false, status: 400, error: 'Selected poll option is no longer valid.' };
+    }
+
+    const store = getStore();
+    const secret = resolveEffectiveSecret(store, process.env, options?.secretOverride);
+    const identityKeys = buildIdentityKeys(secret, pollId, identity);
+    if (identityKeys.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Unable to verify your voter identity. Please refresh and try again.',
+      };
+    }
+
+    let record = store.polls[pollId];
+    if (!record) {
+      record = {
+        optionCounts: Object.fromEntries(validOptionIds.map((id) => [id, 0])),
+        totalVotes: 0,
+        votesById: {},
+        identityToVoteId: {},
+        votesByIpHash: {},
+        updatedAt: new Date().toISOString(),
+      };
+      store.polls[pollId] = record;
+    }
+
+    // Check ALL matching identity keys so switching IP/cookie/account cannot spawn a duplicate vote
+    const matchedVoteIds: string[] = [];
+    for (const key of identityKeys) {
+      const existingVoteId = record.identityToVoteId[key];
+      if (existingVoteId && record.votesById[existingVoteId] && !matchedVoteIds.includes(existingVoteId)) {
+        matchedVoteIds.push(existingVoteId);
+      }
+    }
+
+    let changed = false;
+    let deduplicated = false;
+
+    if (matchedVoteIds.length > 0) {
+      const canonicalVoteId = matchedVoteIds[0];
+      const existingOptionId = record.votesById[canonicalVoteId];
+
+      // Collapse any duplicate legacy voteIds linked to the same voter's identities
+      if (matchedVoteIds.length > 1) {
+        const duplicateSet = new Set(matchedVoteIds.slice(1));
+        for (const dupId of duplicateSet) {
+          delete record.votesById[dupId];
+        }
+        for (const [aliasKey, mappedId] of Object.entries(record.identityToVoteId)) {
+          if (duplicateSet.has(mappedId)) {
+            record.identityToVoteId[aliasKey] = canonicalVoteId;
+          }
+        }
+        deduplicated = true;
+      }
+
+      // Bind every current identity key to the single canonical voteId
+      for (const key of identityKeys) {
+        record.identityToVoteId[key] = canonicalVoteId;
+      }
+
+      if (existingOptionId === optionId) {
+        const counts = recomputeCounts(record.votesById, validOptionIds);
+        record.optionCounts = counts.optionCounts;
+        record.totalVotes = counts.totalVotes;
+        syncLegacyIpMirror(record);
+        record.updatedAt = new Date().toISOString();
+        persist(store);
+        return {
+          ok: false,
+          status: 409,
+          error: 'Duplicate vote blocked — you have already voted for this option.',
+        };
+      }
+
+      // Allow selecting a valid option only when poll allows changing votes (or old option was deleted)
+      const existingStillValid = validOptionIds.includes(existingOptionId);
+      if (!allowChangeVote && existingStillValid) {
+        if (deduplicated) {
+          const counts = recomputeCounts(record.votesById, validOptionIds);
+          record.optionCounts = counts.optionCounts;
+          record.totalVotes = counts.totalVotes;
+          syncLegacyIpMirror(record);
+          record.updatedAt = new Date().toISOString();
+          persist(store);
+        }
+        return {
+          ok: false,
+          status: 409,
+          error: 'Duplicate vote blocked — only 1 vote per person/device is allowed on this poll.',
+        };
+      }
+
+      record.votesById[canonicalVoteId] = optionId;
+      changed = true;
+    } else {
+      if (Object.keys(record.votesById).length >= MAX_VOTES_PER_POLL) {
+        return { ok: false, status: 429, error: 'This poll has reached the maximum number of votes.' };
+      }
+      const newVoteId = generateVoteId();
+      record.votesById[newVoteId] = optionId;
+      for (const key of identityKeys) {
+        record.identityToVoteId[key] = newVoteId;
+      }
+    }
+
+    const derived = recomputeCounts(record.votesById, validOptionIds);
+    record.optionCounts = derived.optionCounts;
+    record.totalVotes = derived.totalVotes;
+    syncLegacyIpMirror(record);
+    record.updatedAt = new Date().toISOString();
+
+    persist(store);
+
+    return {
+      ok: true,
+      changed,
+      pollId,
+      myVoteOptionId: optionId,
+      optionCounts: { ...record.optionCounts },
+      totalVotes: record.totalVotes,
+    };
+  };
+
+  const resetPollVotesInStore = (pollId: string): void => {
+    if (!VALID_ID_RE.test(pollId)) return;
+    const store = getStore();
+    if (store.polls[pollId]) {
+      delete store.polls[pollId];
+      persist(store);
+    }
+  };
+
+  return {
+    getPublicPollStateForVoter,
+    castPollVote,
+    resetPollVotesInStore,
+  };
+}
+
+const defaultStore = createPollVoteStore();
+
+export function getPublicPollStateForVoter(identity: VoterIdentityInput) {
+  return defaultStore.getPublicPollStateForVoter(identity);
+}
+
+export function getPublicPollStateForIp(rawClientIp: string) {
+  return defaultStore.getPublicPollStateForVoter({ rawClientIp });
+}
+
+export function castPollVote(params: {
+  pollId: string;
+  optionId: string;
+  identity: VoterIdentityInput;
+  validOptionIds: string[];
+  allowChangeVote: boolean;
+}): CastIpVoteResult {
+  return defaultStore.castPollVote(params);
+}
+
 export function castIpPollVote(params: {
   pollId: string;
   optionId: string;
@@ -194,98 +590,15 @@ export function castIpPollVote(params: {
   validOptionIds: string[];
   allowChangeVote: boolean;
 }): CastIpVoteResult {
-  const { pollId, optionId, rawClientIp, validOptionIds, allowChangeVote } = params;
-  if (!VALID_ID_RE.test(pollId) || !VALID_OPTION_ID_RE.test(optionId)) {
-    return { ok: false, status: 400, error: 'Invalid poll or option identifier.' };
-  }
-  if (!validOptionIds.includes(optionId)) {
-    return { ok: false, status: 400, error: 'Selected poll option is no longer valid.' };
-  }
-
-  const normalizedIp = normalizeClientIp(rawClientIp);
-  if (!normalizedIp || normalizedIp === 'unknown') {
-    return {
-      ok: false,
-      status: 400,
-      error: 'Unable to verify your client IP address for 1-vote-per-IP enforcement.',
-    };
-  }
-
-  const store = getStore();
-  const secret = getEffectiveIpSecret(store);
-  const ipHash = hashVoterIp(secret, pollId, normalizedIp);
-
-  let record = store.polls[pollId];
-  if (!record) {
-    const initialCounts: Record<string, number> = {};
-    for (const id of validOptionIds) {
-      initialCounts[id] = 0;
-    }
-    record = {
-      optionCounts: initialCounts,
-      totalVotes: 0,
-      votesByIpHash: {},
-      updatedAt: new Date().toISOString(),
-    };
-    store.polls[pollId] = record;
-  } else {
-    for (const id of validOptionIds) {
-      if (typeof record.optionCounts[id] !== 'number') {
-        record.optionCounts[id] = 0;
-      }
-    }
-  }
-
-  const existingOptionId = record.votesByIpHash[ipHash];
-  let changed = false;
-
-  if (!existingOptionId) {
-    record.votesByIpHash[ipHash] = optionId;
-    record.optionCounts[optionId] = (record.optionCounts[optionId] ?? 0) + 1;
-  } else if (existingOptionId === optionId) {
-    return {
-      ok: false,
-      status: 409,
-      error: 'Only 1 vote per IP address is allowed — you already voted for this option.',
-    };
-  } else if (!allowChangeVote) {
-    return {
-      ok: false,
-      status: 409,
-      error: 'Only 1 vote per IP address is allowed on this poll.',
-    };
-  } else {
-    if (typeof record.optionCounts[existingOptionId] === 'number' && record.optionCounts[existingOptionId] > 0) {
-      record.optionCounts[existingOptionId] -= 1;
-    }
-    record.votesByIpHash[ipHash] = optionId;
-    record.optionCounts[optionId] = (record.optionCounts[optionId] ?? 0) + 1;
-    changed = true;
-  }
-
-  record.totalVotes = validOptionIds.reduce(
-    (sum, id) => sum + Math.max(0, Math.floor(record.optionCounts[id] ?? 0)),
-    0
-  );
-  record.updatedAt = new Date().toISOString();
-
-  persistStore(store);
-
-  return {
-    ok: true,
-    changed,
-    pollId,
-    myVoteOptionId: optionId,
-    optionCounts: { ...record.optionCounts },
-    totalVotes: record.totalVotes,
-  };
+  return defaultStore.castPollVote({
+    pollId: params.pollId,
+    optionId: params.optionId,
+    identity: { rawClientIp: params.rawClientIp },
+    validOptionIds: params.validOptionIds,
+    allowChangeVote: params.allowChangeVote,
+  });
 }
 
 export function resetPollVotesInStore(pollId: string): void {
-  if (!VALID_ID_RE.test(pollId)) return;
-  const store = getStore();
-  if (store.polls[pollId]) {
-    delete store.polls[pollId];
-    persistStore(store);
-  }
+  defaultStore.resetPollVotesInStore(pollId);
 }

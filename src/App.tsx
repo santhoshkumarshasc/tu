@@ -679,7 +679,7 @@ export function App() {
     setUserPollVotes(state.myVotes);
   };
 
-  // Load current IP's votes and server tallies for all community polls
+  // Load current voter's receipts and server tallies for all community polls
   useEffect(() => {
     let cancelled = false;
     void fetchPublicPollState().then((state) => {
@@ -690,7 +690,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [publicPolls.length]);
+  }, [publicPolls.length, user?.uid]);
 
   const navigateTo = (nextView: ViewMode) => {
     setAuthError(null);
@@ -768,16 +768,24 @@ export function App() {
   const mergedPublicPolls = publicPolls.map((p) => mergePollWithTallies(p, pollTallies[p.id]));
   const mergedAdminPolls = adminPolls.map((p) => mergePollWithTallies(p, pollTallies[p.id]));
 
+  const inFlightPollVotesRef = useRef<Set<string>>(new Set());
+
   const handleVotePoll = async (pollId: string, optionId: string) => {
-    const result = await castIpCommunityPollVote(pollId, optionId);
-    setUserPollVotes((prev) => ({ ...prev, [pollId]: result.myVoteOptionId }));
-    setPollTallies((prev) => ({
-      ...prev,
-      [pollId]: {
-        optionCounts: result.optionCounts,
-        totalVotes: result.totalVotes,
-      },
-    }));
+    if (inFlightPollVotesRef.current.has(pollId)) return;
+    inFlightPollVotesRef.current.add(pollId);
+    try {
+      const result = await castIpCommunityPollVote(pollId, optionId);
+      setUserPollVotes((prev) => ({ ...prev, [pollId]: result.myVoteOptionId }));
+      setPollTallies((prev) => ({
+        ...prev,
+        [pollId]: {
+          optionCounts: result.optionCounts,
+          totalVotes: result.totalVotes,
+        },
+      }));
+    } finally {
+      inFlightPollVotesRef.current.delete(pollId);
+    }
   };
 
   return (

@@ -264,6 +264,8 @@ export interface TeamMember {
   imageAlign?: TeamImageAlign;
 }
 
+export type PlayerAuthMethod = 'discord_oauth' | 'discord_lookup' | 'google';
+
 export interface PlayerProfile {
   id: string;
   minecraftName: string;
@@ -273,6 +275,9 @@ export interface PlayerProfile {
   discordUsername: string;
   discordGlobalName: string;
   discordAvatarUrl: string;
+  authMethod?: PlayerAuthMethod;
+  discordServerVerified?: boolean;
+  googleUid?: string;
   discordSyncedNickname?: string;
   discordNicknameSyncStatus?: 'synced' | 'skipped' | 'failed';
   discordNicknameSyncNote?: string;
@@ -282,6 +287,19 @@ export interface PlayerProfile {
   favoriteMode: string;
   clan: string;
   playstyleTag: string;
+}
+
+export interface UnregisteredPlayerRecord {
+  id: string;
+  minecraftName: string;
+  minecraftUuid: string;
+  edition: 'java' | 'bedrock';
+  reason: 'pending_code' | 'seen_unverified' | 'admin_unverified';
+  activeCode?: string | null;
+  codeExpiresAt?: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  attempts: number;
 }
 
 export interface SiteCustomization {
@@ -1817,6 +1835,8 @@ export interface DiscordBotGatewayState {
   lastError: string | null;
   botUser: DiscordGatewayBotUser | null;
   presence: DiscordBotPresenceConfig;
+  presenceUpdatedAt?: string | null;
+  keepAliveActive?: boolean;
   previousStatus?: DiscordBotSavedStatus | null;
   previousStatuses?: DiscordBotSavedStatus[];
 }

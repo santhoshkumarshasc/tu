@@ -28,6 +28,7 @@ declare global {
   var __tuOAuthSessionFallbackKey: Buffer | undefined;
   var __tuOAuthStateFallbackKey: Buffer | undefined;
   var __tuVerifyCodeFallbackKey: Buffer | undefined;
+  var __tuGuildMemberProofFallbackKey: Buffer | undefined;
 }
 
 function sha256Buffer(value: string): Buffer {
@@ -405,6 +406,140 @@ export function verifyVerificationCodeToken(
     minecraftName: p.n,
     minecraftUuid: p.u,
     edition: p.ed,
+    expiresAtMs: p.e,
+  };
+}
+
+export interface GuildMemberProofPayload {
+  id: string;
+  username: string;
+  globalName: string;
+  avatarUrl: string;
+  guildId: string;
+  nick?: string;
+}
+
+export function resolveGuildMemberProofKey(
+  secretOverride?: string,
+  env: NodeJS.ProcessEnv = process.env
+): Buffer {
+  const domain = 'tu-discord-member-proof-v1:';
+  const override = (secretOverride || '').trim();
+  if (override) {
+    return sha256Buffer(`${domain}o:${override}`);
+  }
+  const sessionSecret = (env.SESSION_SECRET || '').trim();
+  if (sessionSecret) {
+    return sha256Buffer(`${domain}s:${sessionSecret}`);
+  }
+  const discordSecret = (env.DISCORD_CLIENT_SECRET || '').trim();
+  if (discordSecret) {
+    return sha256Buffer(`${domain}d:${discordSecret}`);
+  }
+  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || '').trim();
+  if (pluginSecret) {
+    return sha256Buffer(`${domain}p:${pluginSecret}`);
+  }
+  if (!globalThis.__tuGuildMemberProofFallbackKey) {
+    globalThis.__tuGuildMemberProofFallbackKey = crypto.randomBytes(32);
+  }
+  return globalThis.__tuGuildMemberProofFallbackKey;
+}
+
+export function signGuildMemberProof(
+  member: GuildMemberProofPayload,
+  ttlMs = 15 * 60 * 1000,
+  options?: { key?: Buffer; nowMs?: number }
+): { token: string; expiresAtMs: number } {
+  const nowMs = options?.nowMs ?? Date.now();
+  const key = options?.key ?? resolveGuildMemberProofKey();
+  const expiresAtMs = nowMs + ttlMs;
+  const payload = {
+    m: {
+      id: member.id,
+      username: member.username,
+      globalName: member.globalName || member.username,
+      avatarUrl: member.avatarUrl || '',
+      guildId: member.guildId,
+      ...(member.nick ? { nick: member.nick.slice(0, 32) } : {}),
+    },
+    e: expiresAtMs,
+    j: crypto.randomBytes(12).toString('hex'),
+  };
+  const body = toBase64Url(JSON.stringify(payload));
+  const sig = signBody(body, key);
+  return { token: `${body}.${sig}`, expiresAtMs };
+}
+
+export function verifyGuildMemberProof(
+  token: string,
+  options?: { key?: Buffer; expectedGuildId?: string; nowMs?: number }
+):
+  | { ok: true; member: GuildMemberProofPayload; expiresAtMs: number }
+  | { ok: false; reason: 'invalid' | 'expired' | 'guild_mismatch' } {
+  if (!token || typeof token !== 'string' || token.length > MAX_TOKEN_LENGTH) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx !== token.lastIndexOf('.')) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const body = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!/^[A-Za-z0-9_-]+$/.test(body) || !/^[A-Za-z0-9_-]+$/.test(sig)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  const key = options?.key ?? resolveGuildMemberProofKey();
+  const expectedSig = signBody(body, key);
+  if (!safeEqualStrings(sig, expectedSig)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  } catch {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, reason: 'invalid' };
+  }
+  const p = parsed as Record<string, unknown>;
+  const m = p.m as Record<string, unknown> | undefined;
+  if (
+    typeof p.e !== 'number' ||
+    !Number.isFinite(p.e) ||
+    !m ||
+    typeof m !== 'object' ||
+    typeof m.id !== 'string' ||
+    !/^\d{15,24}$/.test(m.id) ||
+    typeof m.username !== 'string' ||
+    !m.username ||
+    typeof m.guildId !== 'string' ||
+    !/^\d{15,24}$/.test(m.guildId)
+  ) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  const nowMs = options?.nowMs ?? Date.now();
+  if (p.e <= nowMs) {
+    return { ok: false, reason: 'expired' };
+  }
+  if (options?.expectedGuildId && m.guildId !== options.expectedGuildId) {
+    return { ok: false, reason: 'guild_mismatch' };
+  }
+
+  return {
+    ok: true,
+    member: {
+      id: m.id,
+      username: m.username.slice(0, 64),
+      globalName: typeof m.globalName === 'string' && m.globalName ? m.globalName.slice(0, 64) : m.username.slice(0, 64),
+      avatarUrl: typeof m.avatarUrl === 'string' ? m.avatarUrl.slice(0, 400) : '',
+      guildId: m.guildId,
+      ...(typeof m.nick === 'string' && m.nick ? { nick: m.nick.slice(0, 32) } : {}),
+    },
     expiresAtMs: p.e,
   };
 }

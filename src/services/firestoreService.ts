@@ -1584,7 +1584,12 @@ export async function takeDiscordBotOffline(
 
 export async function updateDiscordBotPresence(
   payload: Partial<DiscordBotPresenceConfig> & { botToken?: string }
-): Promise<{ botGateway: DiscordBotGatewayState; liveUpdated: boolean }> {
+): Promise<{
+  botGateway: DiscordBotGatewayState;
+  liveUpdated: boolean;
+  persistedToFirestore?: boolean;
+  persistenceWarning?: string;
+}> {
   const caller = auth.currentUser;
   if (!caller) throw new Error('Administrator authentication required.');
   const token = await caller.getIdToken();
@@ -1607,13 +1612,20 @@ export async function updateDiscordBotPresence(
   const data = await safeParseApiJson<{
     ok?: boolean;
     liveUpdated?: boolean;
+    persistedToFirestore?: boolean;
+    persistenceWarning?: string;
     error?: string;
     botGateway?: DiscordBotGatewayState;
   }>(resp, 'Failed to update Discord bot status');
   if (!resp.ok || !data.ok || !data.botGateway) {
     throw new Error(data.error || 'Could not update Discord bot status.');
   }
-  return { botGateway: data.botGateway, liveUpdated: Boolean(data.liveUpdated) };
+  return {
+    botGateway: data.botGateway,
+    liveUpdated: Boolean(data.liveUpdated),
+    persistedToFirestore: data.persistedToFirestore,
+    persistenceWarning: data.persistenceWarning,
+  };
 }
 
 export async function deleteDiscordBotPreviousStatus(
@@ -1922,6 +1934,53 @@ export async function sendTestDiscordDmNotification(params: {
     throw new Error(data.error || 'Discord DM test failed.');
   }
   return { ok: true, message: data.message || 'Test DM delivered on Discord.' };
+}
+
+export async function sendCustomDiscordDm(params: {
+  recipientUserIds: string;
+  mode: 'embed' | 'plain';
+  title?: string;
+  message: string;
+  embedColor?: string;
+  footerText?: string;
+  includeBanner?: boolean;
+  botToken?: string;
+  channelName: string;
+}): Promise<{ ok: true; sentCount: number; failedIds: string[]; message: string }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Verified administrator authentication required.');
+  const storedMedia = loadCustomPortalMedia();
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/discord/send-custom-dm', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      ...params,
+      embedImageUrl: params.includeBanner ? storedMedia.discordEmbedBannerUrl || undefined : undefined,
+      embedThumbnailUrl: params.includeBanner
+        ? storedMedia.discordEmbedThumbnailUrl || undefined
+        : undefined,
+    }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    sentCount?: number;
+    failedIds?: string[];
+    message?: string;
+    error?: string;
+  }>(resp, 'Custom Discord DM failed');
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to send custom Discord DM.');
+  }
+  return {
+    ok: true,
+    sentCount: typeof data.sentCount === 'number' ? data.sentCount : 1,
+    failedIds: Array.isArray(data.failedIds) ? data.failedIds : [],
+    message: data.message || 'Custom Discord DM delivered!',
+  };
 }
 
 export interface SyncedDiscordBotProfile {
@@ -3510,8 +3569,19 @@ export async function fetchPublicPollState(): Promise<{
   myVotes: Record<string, string>;
 }> {
   try {
+    const headers: Record<string, string> = {};
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      try {
+        headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
+      } catch {
+        // Proceed with cookie + IP identity if token refresh fails
+      }
+    }
     const resp = await fetch('/api/polls/state', {
       cache: 'no-store',
+      credentials: 'include',
+      headers,
     });
     if (!resp.ok) {
       return { tallies: {}, myVotes: {} };
@@ -3539,9 +3609,19 @@ export async function castIpCommunityPollVote(
   optionCounts: Record<string, number>;
   totalVotes: number;
 }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    try {
+      headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
+    } catch {
+      // Proceed with cookie + IP identity if token refresh fails
+    }
+  }
   const resp = await fetch(`/api/polls/${encodeURIComponent(pollId)}/vote`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers,
     body: JSON.stringify({ optionId }),
   });
 

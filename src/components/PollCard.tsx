@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Check,
@@ -63,6 +63,7 @@ export const PollCard: React.FC<PollCardProps> = ({
 }) => {
   const [previewVoteId, setPreviewVoteId] = useState<string | null>(null);
   const [submittingOptionId, setSubmittingOptionId] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
@@ -136,13 +137,15 @@ export const PollCard: React.FC<PollCardProps> = ({
       setPreviewVoteId((prev) => (prev === optId ? null : optId));
       return;
     }
-    if (!canClickOption(optId) || !onVote) return;
+    if (!canClickOption(optId) || !onVote || inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmittingOptionId(optId);
     try {
       await onVote(poll.id, optId);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Unable to record vote.');
     } finally {
+      inFlightRef.current = false;
       setSubmittingOptionId(null);
     }
   };
@@ -577,13 +580,13 @@ export const PollCard: React.FC<PollCardProps> = ({
               ) : activeVoteId ? (
                 <span>
                   {poll.allowChangeVote
-                    ? '1 vote per IP · Click any option to switch'
-                    : '1 vote per IP · Vote locked in'}
+                    ? '1 vote per person/IP · Click any option to switch'
+                    : '1 vote per person/IP · Vote locked in'}
                 </span>
               ) : poll.resultsVisibility === 'after_vote' ? (
-                <span>1 vote per IP · Vote to unlock live results</span>
+                <span>1 vote per person/IP · Vote to unlock live results</span>
               ) : (
-                <span>1 vote per IP · Tap an option to vote</span>
+                <span>1 vote per person/IP · Tap an option to vote</span>
               )}
             </div>
 

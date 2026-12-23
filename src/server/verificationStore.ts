@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { PlayerProfile } from '../types.js';
+import type { PlayerAuthMethod, PlayerProfile, UnregisteredPlayerRecord } from '../types.js';
 
 export interface PendingVerificationCode {
   code: string;
@@ -46,6 +46,7 @@ interface VerificationStoreData {
   settings: VerificationSettings;
   pendingCodes: PendingVerificationCode[];
   profiles: PlayerProfile[];
+  unregisteredPlayers: UnregisteredPlayerRecord[];
 }
 
 const DATA_DIR = process.env.VERCEL
@@ -55,6 +56,7 @@ const STORE_FILE = path.join(DATA_DIR, 'verification-store.json');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PENDING_CODES = 500;
 const MAX_PROFILES = 5000;
+const MAX_UNREGISTERED = 500;
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 declare global {
@@ -112,6 +114,7 @@ function loadStoreFromDisk(): VerificationStoreData {
     settings: createInitialSettings(),
     pendingCodes: [],
     profiles: [],
+    unregisteredPlayers: [],
   };
 
   try {
@@ -271,7 +274,13 @@ function loadStoreFromDisk(): VerificationStoreData {
           .slice(0, MAX_PROFILES)
       : [];
 
-    return { settings, pendingCodes, profiles };
+    const unregisteredPlayers = Array.isArray(parsed.unregisteredPlayers)
+      ? parsed.unregisteredPlayers
+          .filter((u) => u && typeof u.id === 'string' && typeof u.minecraftName === 'string')
+          .slice(0, MAX_UNREGISTERED)
+      : [];
+
+    return { settings, pendingCodes, profiles, unregisteredPlayers };
   } catch {
     return fallback;
   }
@@ -559,8 +568,186 @@ export function issueMinecraftVerificationCode(input: {
   if (store.pendingCodes.length > MAX_PENDING_CODES) {
     store.pendingCodes = store.pendingCodes.slice(0, MAX_PENDING_CODES);
   }
+  upsertUnregisteredRecord(store, {
+    minecraftName: cleanName,
+    minecraftUuid: cleanUuid,
+    edition: inferredEdition,
+    reason: 'pending_code',
+    activeCode: record.code,
+    codeExpiresAt: record.expiresAt,
+  });
   persistStore(store);
   return record;
+}
+
+function makeUnregisteredKey(minecraftName: string, minecraftUuid?: string): string {
+  const uuidHex = (minecraftUuid || '').trim().toLowerCase().replace(/-/g, '');
+  if (/^[0-9a-f]{32}$/.test(uuidHex)) return `uuid_${uuidHex}`;
+  return `ign_${minecraftName.trim().toLowerCase()}`;
+}
+
+function upsertUnregisteredRecord(
+  store: VerificationStoreData,
+  input: {
+    minecraftName: string;
+    minecraftUuid?: string;
+    edition?: 'java' | 'bedrock';
+    reason: UnregisteredPlayerRecord['reason'];
+    activeCode?: string | null;
+    codeExpiresAt?: string | null;
+  }
+): UnregisteredPlayerRecord {
+  const cleanName = input.minecraftName.trim().slice(0, 32);
+  const cleanUuid = (input.minecraftUuid || '').trim().slice(0, 64);
+  const edition: 'java' | 'bedrock' =
+    input.edition === 'bedrock' || cleanName.startsWith('.') ? 'bedrock' : 'java';
+  const key = makeUnregisteredKey(cleanName, cleanUuid);
+  const nameLower = cleanName.toLowerCase();
+  const nowIso = new Date().toISOString();
+
+  const existingIdx = store.unregisteredPlayers.findIndex(
+    (entry) =>
+      entry.id === key ||
+      entry.minecraftName.toLowerCase() === nameLower ||
+      (cleanUuid && entry.minecraftUuid && entry.minecraftUuid.toLowerCase() === cleanUuid.toLowerCase())
+  );
+
+  if (existingIdx >= 0) {
+    const existing = store.unregisteredPlayers[existingIdx];
+    const nextReason: UnregisteredPlayerRecord['reason'] =
+      input.reason === 'pending_code' || input.reason === 'admin_unverified'
+        ? input.reason
+        : existing.reason === 'admin_unverified'
+        ? 'admin_unverified'
+        : existing.activeCode && existing.codeExpiresAt && Date.parse(existing.codeExpiresAt) > Date.now()
+        ? 'pending_code'
+        : 'seen_unverified';
+    const updated: UnregisteredPlayerRecord = {
+      ...existing,
+      id: key,
+      minecraftName: cleanName,
+      minecraftUuid: cleanUuid || existing.minecraftUuid,
+      edition,
+      reason: nextReason,
+      activeCode: input.activeCode !== undefined ? input.activeCode : existing.activeCode,
+      codeExpiresAt: input.codeExpiresAt !== undefined ? input.codeExpiresAt : existing.codeExpiresAt,
+      lastSeenAt: nowIso,
+      attempts: (existing.attempts || 1) + 1,
+    };
+    store.unregisteredPlayers.splice(existingIdx, 1);
+    store.unregisteredPlayers.unshift(updated);
+    return updated;
+  }
+
+  const created: UnregisteredPlayerRecord = {
+    id: key,
+    minecraftName: cleanName,
+    minecraftUuid: cleanUuid,
+    edition,
+    reason: input.reason,
+    activeCode: input.activeCode ?? null,
+    codeExpiresAt: input.codeExpiresAt ?? null,
+    firstSeenAt: nowIso,
+    lastSeenAt: nowIso,
+    attempts: 1,
+  };
+  store.unregisteredPlayers.unshift(created);
+  if (store.unregisteredPlayers.length > MAX_UNREGISTERED) {
+    store.unregisteredPlayers = store.unregisteredPlayers.slice(0, MAX_UNREGISTERED);
+  }
+  return created;
+}
+
+export function recordUnregisteredPlayerSeen(input: {
+  minecraftName: string;
+  minecraftUuid?: string;
+  edition?: 'java' | 'bedrock';
+}): void {
+  const raw = input.minecraftName.trim();
+  if (!raw || raw.length < 2 || raw.length > 32) return;
+  // Skip raw Discord snowflakes or Google IDs so only Minecraft IGNs/UUIDs are listed
+  if (/^\d{15,24}$/.test(raw) || raw.startsWith('google:')) return;
+  const cleanHex = raw.toLowerCase().replace(/-/g, '');
+  if (/^[0-9a-f]{32}$/.test(cleanHex)) return;
+
+  const store = getStore();
+  pruneExpiredCodes(store);
+  const existingProfile = store.profiles.find(
+    (p) => p.minecraftName.toLowerCase() === raw.toLowerCase()
+  );
+  if (existingProfile) return;
+
+  upsertUnregisteredRecord(store, {
+    minecraftName: raw,
+    minecraftUuid: input.minecraftUuid,
+    edition: input.edition,
+    reason: 'seen_unverified',
+  });
+  persistStore(store);
+}
+
+export function listUnregisteredPlayers(): UnregisteredPlayerRecord[] {
+  const store = getStore();
+  pruneExpiredCodes(store);
+  const nowMs = Date.now();
+  const profileNames = new Set(store.profiles.map((p) => p.minecraftName.toLowerCase()));
+  const byName = new Map<string, UnregisteredPlayerRecord>();
+
+  for (const item of store.unregisteredPlayers) {
+    const key = item.minecraftName.toLowerCase();
+    if (profileNames.has(key)) continue;
+    const activePending = store.pendingCodes.find(
+      (c) => c.minecraftName.toLowerCase() === key && Date.parse(c.expiresAt) > nowMs
+    );
+    byName.set(key, {
+      ...item,
+      reason: activePending
+        ? 'pending_code'
+        : item.reason === 'pending_code'
+        ? 'seen_unverified'
+        : item.reason,
+      activeCode: activePending?.code ?? null,
+      codeExpiresAt: activePending?.expiresAt ?? null,
+    });
+  }
+
+  for (const pending of store.pendingCodes) {
+    const key = pending.minecraftName.toLowerCase();
+    if (profileNames.has(key) || byName.has(key)) continue;
+    byName.set(key, {
+      id: makeUnregisteredKey(pending.minecraftName, pending.minecraftUuid),
+      minecraftName: pending.minecraftName,
+      minecraftUuid: pending.minecraftUuid,
+      edition: pending.edition,
+      reason: 'pending_code',
+      activeCode: pending.code,
+      codeExpiresAt: pending.expiresAt,
+      firstSeenAt: pending.createdAt,
+      lastSeenAt: pending.createdAt,
+      attempts: 1,
+    });
+  }
+
+  return Array.from(byName.values()).sort(
+    (a, b) => (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0)
+  );
+}
+
+export function deleteUnregisteredPlayerById(id: string): boolean {
+  const clean = id.trim().toLowerCase();
+  if (!clean) return false;
+  const store = getStore();
+  const idx = store.unregisteredPlayers.findIndex(
+    (u) => u.id.toLowerCase() === clean || u.minecraftName.toLowerCase() === clean
+  );
+  if (idx === -1) return false;
+  const [removed] = store.unregisteredPlayers.splice(idx, 1);
+  const removedLower = removed.minecraftName.toLowerCase();
+  store.pendingCodes = store.pendingCodes.filter(
+    (c) => c.minecraftName.toLowerCase() !== removedLower
+  );
+  persistStore(store);
+  return true;
 }
 
 export function listPendingCodes(): PendingVerificationCode[] {
@@ -581,6 +768,9 @@ export function upsertVerifiedProfileFromPending(params: {
   minecraftUuid: string;
   edition: 'java' | 'bedrock';
   discordUser: DiscordOAuthUser;
+  authMethod?: PlayerAuthMethod;
+  discordServerVerified?: boolean;
+  googleUid?: string;
   bio?: string;
   favoriteMode?: string;
   clan?: string;
@@ -592,17 +782,31 @@ export function upsertVerifiedProfileFromPending(params: {
     (p) => p.minecraftName.toLowerCase() === params.minecraftName.toLowerCase()
   );
 
-  // Remove stale profile links for this Discord user or Minecraft IGN so the link remains 1-to-1
+  // Remove stale profile links for this account or Minecraft IGN so the link remains 1-to-1
   store.profiles = store.profiles.filter(
     (p) =>
       p.discordId !== params.discordUser.id &&
       p.minecraftName.toLowerCase() !== params.minecraftName.toLowerCase()
   );
 
+  // Move player out of unregisteredPlayers once verified
+  const ignLower = params.minecraftName.toLowerCase();
+  const uuidLower = (params.minecraftUuid || '').toLowerCase();
+  store.unregisteredPlayers = store.unregisteredPlayers.filter(
+    (u) =>
+      u.minecraftName.toLowerCase() !== ignLower &&
+      (!uuidLower || !u.minecraftUuid || u.minecraftUuid.toLowerCase() !== uuidLower)
+  );
+
   const nowIso = new Date().toISOString();
   const baseExisting = existingByDiscord || existingByIgn;
+  const authMethod: PlayerAuthMethod = params.authMethod ?? 'discord_oauth';
+  const profileId =
+    authMethod === 'google' && params.googleUid
+      ? `plr_google_${params.googleUid}`
+      : `plr_${params.discordUser.id}`;
   const profile: PlayerProfile = {
-    id: `plr_${params.discordUser.id}`,
+    id: profileId,
     minecraftName: params.minecraftName,
     minecraftUuid: params.minecraftUuid,
     edition: params.edition,
@@ -610,9 +814,18 @@ export function upsertVerifiedProfileFromPending(params: {
     discordUsername: params.discordUser.username,
     discordGlobalName: params.discordUser.globalName || params.discordUser.username,
     discordAvatarUrl: params.discordUser.avatarUrl,
-    discordSyncedNickname: baseExisting?.discordSyncedNickname,
-    discordNicknameSyncStatus: baseExisting?.discordNicknameSyncStatus,
-    discordNicknameSyncNote: baseExisting?.discordNicknameSyncNote,
+    authMethod,
+    discordServerVerified:
+      typeof params.discordServerVerified === 'boolean'
+        ? params.discordServerVerified
+        : authMethod === 'discord_lookup',
+    ...(params.googleUid ? { googleUid: params.googleUid } : {}),
+    discordSyncedNickname: authMethod === 'google' ? undefined : baseExisting?.discordSyncedNickname,
+    discordNicknameSyncStatus: authMethod === 'google' ? 'skipped' : baseExisting?.discordNicknameSyncStatus,
+    discordNicknameSyncNote:
+      authMethod === 'google'
+        ? 'Verified with Google ID (no Discord account).'
+        : baseExisting?.discordNicknameSyncNote,
     verifiedAt: baseExisting?.verifiedAt || nowIso,
     updatedAt: nowIso,
     bio: (params.bio ?? baseExisting?.bio ?? '').trim().slice(0, 220),
@@ -633,6 +846,9 @@ export function upsertVerifiedProfileFromPending(params: {
 export function redeemVerificationCodeForDiscordUser(params: {
   code: string;
   discordUser: DiscordOAuthUser;
+  authMethod?: PlayerAuthMethod;
+  discordServerVerified?: boolean;
+  googleUid?: string;
   bio?: string;
   favoriteMode?: string;
   clan?: string;
@@ -676,6 +892,9 @@ export function redeemVerificationCodeForDiscordUser(params: {
     minecraftUuid: pending.minecraftUuid,
     edition: pending.edition,
     discordUser: params.discordUser,
+    authMethod: params.authMethod,
+    discordServerVerified: params.discordServerVerified,
+    googleUid: params.googleUid,
     bio: params.bio,
     favoriteMode: params.favoriteMode,
     clan: params.clan,
@@ -805,6 +1024,14 @@ export function unverifyProfileByIdentifier(identifier: string): PlayerProfile |
       entry.minecraftName.toLowerCase() !== removedIgn &&
       (!removedUuid || entry.minecraftUuid.toLowerCase() !== removedUuid)
   );
+  upsertUnregisteredRecord(store, {
+    minecraftName: removed.minecraftName,
+    minecraftUuid: removed.minecraftUuid,
+    edition: removed.edition,
+    reason: 'admin_unverified',
+    activeCode: null,
+    codeExpiresAt: null,
+  });
   persistStore(store);
   return removed;
 }

@@ -48,6 +48,7 @@ import {
 import { normalizeDiscordBotToken } from '../../validation/schemas';
 import { loadCustomPortalMedia, saveCustomPortalMedia } from '../../utils/imageUpload';
 import { ImageUploadField } from '../ImageUploadField';
+import { CustomDiscordDmCard } from './CustomDiscordDmCard';
 
 interface DiscordNotificationsPanelProps {
   channelName: string;
@@ -118,10 +119,11 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
   const [updatingPresence, setUpdatingPresence] = useState(false);
   const [restoringHistoryIndex, setRestoringHistoryIndex] = useState<number | null>(null);
   const hydratedPresenceRef = useRef(false);
+  const presenceDirtyRef = useRef(false);
 
   const hydratePresenceForm = useCallback((state: DiscordBotGatewayState) => {
     setGatewayState(state);
-    if (!hydratedPresenceRef.current) {
+    if (!presenceDirtyRef.current && (!hydratedPresenceRef.current || state.presenceUpdatedAt)) {
       hydratedPresenceRef.current = true;
       setPresenceStatus(state.presence.status);
       setActivityType(state.presence.activityType);
@@ -130,6 +132,22 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
       setAutoConnect(state.presence.autoConnect);
     }
   }, []);
+
+  useEffect(() => {
+    if (!discordConfig?.botPresence || presenceDirtyRef.current) return;
+    setPresenceStatus(discordConfig.botPresence.status);
+    setActivityType(discordConfig.botPresence.activityType);
+    setActivityText(discordConfig.botPresence.activityText);
+    setStreamUrl(discordConfig.botPresence.streamUrl);
+    setAutoConnect(discordConfig.botPresence.autoConnect);
+  }, [
+    discordConfig?.botPresence?.updatedAt,
+    discordConfig?.botPresence?.status,
+    discordConfig?.botPresence?.activityType,
+    discordConfig?.botPresence?.activityText,
+    discordConfig?.botPresence?.streamUrl,
+    discordConfig?.botPresence?.autoConnect,
+  ]);
 
   const buildDiscordFingerprint = (cfg: {
     enabled: boolean;
@@ -555,7 +573,12 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
     setUpdatingPresence(true);
     try {
       const cleanToken = normalizeDiscordBotToken(botToken);
-      const { botGateway: next, liveUpdated } = await updateDiscordBotPresence({
+      const {
+        botGateway: next,
+        liveUpdated,
+        persistedToFirestore,
+        persistenceWarning,
+      } = await updateDiscordBotPresence({
         status: presenceStatus,
         activityType,
         activityText: activityText.trim(),
@@ -563,14 +586,19 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
         autoConnect,
         botToken: cleanToken || undefined,
       });
+      presenceDirtyRef.current = false;
       setGatewayState(next);
+      const savedNote =
+        persistedToFirestore === false
+          ? ` Warning: saved on server only (${persistenceWarning || 'Firestore sync failed'}).`
+          : ' Saved permanently to database.';
       setBanner({
-        type: 'success',
+        type: persistedToFirestore === false ? 'error' : 'success',
         text: liveUpdated
-          ? 'Bot status updated live on Discord and saved to history!'
+          ? `Bot status updated live on Discord!${next.presence.autoConnect ? ' Keep-live-forever is ON.' : ''}${savedNote}`
           : next.connected
-          ? 'Bot status saved and synced.'
-          : 'Bot status saved. Click "Go Online" to push it live on Discord.',
+          ? `Bot status saved and synced.${savedNote}`
+          : `Bot status saved.${next.presence.autoConnect ? ' Keep-live-forever is ON — it will auto-connect as soon as a valid Bot Token is available.' : ' Click "Go Online" to push it live on Discord.'}${savedNote}`,
       });
     } catch (err) {
       setBanner({
@@ -585,6 +613,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
   const handleRestorePreviousStatus = async (target: DiscordBotSavedStatus, index = 0) => {
     setBanner(null);
     setRestoringHistoryIndex(index);
+    presenceDirtyRef.current = false;
     setPresenceStatus(target.status);
     setActivityType(target.activityType);
     setActivityText(target.activityText);
@@ -603,8 +632,8 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
       setBanner({
         type: 'success',
         text: liveUpdated
-          ? `Restored previous status "${target.activityText || target.status}" live on Discord!`
-          : `Restored previous status "${target.activityText || target.status}".`,
+          ? `Restored previous status "${target.activityText || target.status}" live on Discord and saved!`
+          : `Restored previous status "${target.activityText || target.status}" and saved!`,
       });
     } catch (err) {
       setBanner({
@@ -823,7 +852,10 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
             </label>
             <select
               value={presenceStatus}
-              onChange={(e) => setPresenceStatus(e.target.value as DiscordBotPresenceStatus)}
+              onChange={(e) => {
+                presenceDirtyRef.current = true;
+                setPresenceStatus(e.target.value as DiscordBotPresenceStatus);
+              }}
               className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
             >
               <option value="online">🟢 Online</option>
@@ -839,7 +871,10 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
             </label>
             <select
               value={activityType}
-              onChange={(e) => setActivityType(e.target.value as DiscordBotActivityType)}
+              onChange={(e) => {
+                presenceDirtyRef.current = true;
+                setActivityType(e.target.value as DiscordBotActivityType);
+              }}
               className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3 py-2 text-xs font-bold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
             >
               <option value="playing">Playing</option>
@@ -859,7 +894,10 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               type="text"
               maxLength={128}
               value={activityText}
-              onChange={(e) => setActivityText(e.target.value)}
+              onChange={(e) => {
+                presenceDirtyRef.current = true;
+                setActivityText(e.target.value);
+              }}
               placeholder="Tamil Ulagam SMP"
               className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-3.5 py-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
             />
@@ -891,6 +929,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
                 key={preset.label}
                 type="button"
                 onClick={() => {
+                  presenceDirtyRef.current = true;
                   setActivityType(preset.type);
                   setActivityText(preset.text);
                 }}
@@ -906,10 +945,13 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               <input
                 type="checkbox"
                 checked={autoConnect}
-                onChange={(e) => setAutoConnect(e.target.checked)}
+                onChange={(e) => {
+                  presenceDirtyRef.current = true;
+                  setAutoConnect(e.target.checked);
+                }}
                 className="w-4 h-4 accent-emerald-700"
               />
-              Auto-connect on server startup
+              Keep bot live forever (auto-reconnect &amp; auto-start)
             </label>
             {latestPreviousStatus && (
               <button
@@ -938,7 +980,7 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
               ) : (
                 <Activity className="w-3.5 h-3.5" />
               )}
-              Update Bot Status
+              {isGatewayOnline ? 'Save & Update Live' : 'Save & Go Live'}
             </button>
           </div>
         </div>
@@ -1667,6 +1709,14 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
           </div>
         </div>
       </div>
+
+      <CustomDiscordDmCard
+        channelName={channelName}
+        defaultEmbedColor={embedColor}
+        botUsername={botUsername}
+        botAvatarUrl={previewAvatarUrl}
+        botTokenOverride={botToken}
+      />
     </div>
   );
 };

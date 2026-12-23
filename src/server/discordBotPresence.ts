@@ -50,6 +50,8 @@ export interface DiscordBotGatewayState {
   lastError: string | null;
   botUser: DiscordGatewayBotUser | null;
   presence: DiscordBotPresenceConfig;
+  presenceUpdatedAt: string | null;
+  keepAliveActive: boolean;
   previousStatus: DiscordBotSavedStatus | null;
   previousStatuses: DiscordBotSavedStatus[];
 }
@@ -177,12 +179,14 @@ function sanitizeSavedStatusList(input: unknown): DiscordBotSavedStatus[] {
 }
 
 interface StoredPresenceDiskPayload extends DiscordBotPresenceConfig {
+  updatedAt?: string | null;
   previousStatus?: DiscordBotSavedStatus | null;
   previousStatuses?: DiscordBotSavedStatus[];
 }
 
 function loadPresenceConfigFromDisk(): {
   presence: DiscordBotPresenceConfig;
+  updatedAt: string | null;
   previousStatus: DiscordBotSavedStatus | null;
   previousStatuses: DiscordBotSavedStatus[];
   loadedFromFile: boolean;
@@ -191,6 +195,7 @@ function loadPresenceConfigFromDisk(): {
     if (!fs.existsSync(PRESENCE_FILE)) {
       return {
         presence: { ...DEFAULT_PRESENCE_CONFIG },
+        updatedAt: null,
         previousStatus: null,
         previousStatuses: [],
         loadedFromFile: false,
@@ -199,6 +204,10 @@ function loadPresenceConfigFromDisk(): {
     const raw = fs.readFileSync(PRESENCE_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<StoredPresenceDiskPayload>;
     const presence = sanitizePresenceConfig(parsed);
+    const updatedAt =
+      typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
+        ? parsed.updatedAt.trim().slice(0, 40)
+        : null;
     let previousStatuses = sanitizeSavedStatusList(parsed.previousStatuses);
     const previousStatus =
       sanitizeSavedStatus(parsed.previousStatus) ?? previousStatuses[0] ?? null;
@@ -207,6 +216,7 @@ function loadPresenceConfigFromDisk(): {
     }
     return {
       presence,
+      updatedAt,
       previousStatus,
       previousStatuses,
       loadedFromFile: true,
@@ -214,6 +224,7 @@ function loadPresenceConfigFromDisk(): {
   } catch {
     return {
       presence: { ...DEFAULT_PRESENCE_CONFIG },
+      updatedAt: null,
       previousStatus: null,
       previousStatuses: [],
       loadedFromFile: false,
@@ -223,6 +234,7 @@ function loadPresenceConfigFromDisk(): {
 
 function savePresenceConfigToDisk(
   config: DiscordBotPresenceConfig,
+  updatedAt: string | null,
   previousStatus: DiscordBotSavedStatus | null,
   previousStatuses: DiscordBotSavedStatus[]
 ): void {
@@ -240,6 +252,7 @@ function savePresenceConfigToDisk(
       activityType: config.activityType,
       activityText: config.activityText,
       streamUrl: config.streamUrl,
+      updatedAt: updatedAt || new Date().toISOString(),
       previousStatus: previousStatus ? { ...previousStatus } : null,
       previousStatuses: previousStatuses.slice(0, MAX_PREVIOUS_STATUSES),
     };
@@ -324,8 +337,11 @@ class DiscordBotPresenceManager {
   private ws: WebSocket | null = null;
   private activeToken = '';
   private seq: number | null = null;
+  private sessionId: string | null = null;
+  private resumeGatewayUrl: string | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private initialHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  private presenceRefreshTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatAcked = true;
@@ -340,22 +356,31 @@ class DiscordBotPresenceManager {
   private lastError: string | null = null;
   private botUser: DiscordGatewayBotUser | null = null;
   private presence: DiscordBotPresenceConfig;
+  private presenceUpdatedAt: string | null = null;
   private previousStatus: DiscordBotSavedStatus | null = null;
   private previousStatuses: DiscordBotSavedStatus[] = [];
   private localStateModified = false;
+  private mutatedInSession = false;
   private readyWaiters: Array<(state: DiscordBotGatewayState) => void> = [];
 
   constructor() {
     const loaded = loadPresenceConfigFromDisk();
     this.presence = loaded.presence;
+    this.presenceUpdatedAt = loaded.updatedAt;
     this.previousStatus = loaded.previousStatus;
     this.previousStatuses = loaded.previousStatuses;
     this.localStateModified = loaded.loadedFromFile;
     this.ensureWatchdog();
+    this.ensurePresenceRefresh();
   }
 
   private persistToDisk(): void {
-    savePresenceConfigToDisk(this.presence, this.previousStatus, this.previousStatuses);
+    savePresenceConfigToDisk(
+      this.presence,
+      this.presenceUpdatedAt,
+      this.previousStatus,
+      this.previousStatuses
+    );
   }
 
   private recordPreviousStatus(prev: DiscordBotPresenceConfig): void {
@@ -375,24 +400,56 @@ class DiscordBotPresenceManager {
 
   public hydrateFromRemote(
     remotePresence?: Partial<DiscordBotPresenceConfig> | null,
-    remoteHistory?: DiscordBotSavedStatus[] | null
+    remoteHistory?: DiscordBotSavedStatus[] | null,
+    remoteUpdatedAt?: string | null
   ): void {
     let changed = false;
-    if (!this.localStateModified && remotePresence) {
-      this.presence = sanitizePresenceConfig(remotePresence);
-      this.localStateModified = true;
-      changed = true;
+    let presenceChanged = false;
+    if (remotePresence) {
+      const remoteMs = remoteUpdatedAt ? Date.parse(remoteUpdatedAt) : NaN;
+      const localMs = this.presenceUpdatedAt ? Date.parse(this.presenceUpdatedAt) : NaN;
+      const remoteIsNewer =
+        Number.isFinite(remoteMs) && (!Number.isFinite(localMs) || remoteMs > localMs);
+      const shouldApplyRemote =
+        !this.localStateModified || (!this.mutatedInSession && (!Number.isFinite(localMs) || remoteIsNewer));
+
+      if (shouldApplyRemote) {
+        const nextPresence = sanitizePresenceConfig(remotePresence);
+        if (
+          !isSameStatusSignature(this.presence, nextPresence) ||
+          this.presence.autoConnect !== nextPresence.autoConnect
+        ) {
+          this.presence = nextPresence;
+          presenceChanged = true;
+          changed = true;
+        }
+        if (remoteUpdatedAt && remoteUpdatedAt !== this.presenceUpdatedAt) {
+          this.presenceUpdatedAt = remoteUpdatedAt;
+          changed = true;
+        }
+        this.localStateModified = true;
+      }
     }
-    if (Array.isArray(remoteHistory) && remoteHistory.length > 0 && this.previousStatuses.length === 0) {
-      const sanitized = sanitizeSavedStatusList(remoteHistory);
-      if (sanitized.length > 0) {
-        this.previousStatuses = sanitized;
-        this.previousStatus = sanitized[0] ?? null;
+
+    if (Array.isArray(remoteHistory) && remoteHistory.length > 0) {
+      const merged = sanitizeSavedStatusList([...this.previousStatuses, ...remoteHistory]);
+      merged.sort((a, b) => (Date.parse(b.savedAt) || 0) - (Date.parse(a.savedAt) || 0));
+      const trimmed = merged.slice(0, MAX_PREVIOUS_STATUSES);
+      const historyChanged =
+        trimmed.length !== this.previousStatuses.length ||
+        trimmed.some((item, idx) => !isSameStatusSignature(item, this.previousStatuses[idx]));
+      if (historyChanged) {
+        this.previousStatuses = trimmed;
+        this.previousStatus = trimmed[0] ?? null;
         changed = true;
       }
     }
+
     if (changed) {
       this.persistToDisk();
+    }
+    if (presenceChanged && this.connectionState === 'online') {
+      this.sendPresenceUpdate();
     }
   }
 
@@ -405,6 +462,8 @@ class DiscordBotPresenceManager {
       this.previousStatus = null;
     }
     this.localStateModified = true;
+    this.mutatedInSession = true;
+    this.presenceUpdatedAt = new Date().toISOString();
     this.persistToDisk();
     return this.getState();
   }
@@ -427,9 +486,29 @@ class DiscordBotPresenceManager {
       if (!socketActive) {
         this.openSocket();
       }
-    }, 30_000);
+    }, 20_000);
     if (typeof this.watchdogTimer.unref === 'function') {
       this.watchdogTimer.unref();
+    }
+  }
+
+  private ensurePresenceRefresh(): void {
+    if (this.presenceRefreshTimer || process.env.VERCEL) return;
+    // Periodically re-assert the saved presence so Discord never clears or drifts our custom status.
+    this.presenceRefreshTimer = setInterval(() => {
+      if (
+        this.manualDisconnect ||
+        this.fatalError ||
+        this.connectionState !== 'online' ||
+        !this.ws ||
+        this.ws.readyState !== WS_OPEN
+      ) {
+        return;
+      }
+      this.sendPresenceUpdate();
+    }, 240_000);
+    if (typeof this.presenceRefreshTimer.unref === 'function') {
+      this.presenceRefreshTimer.unref();
     }
   }
 
@@ -447,6 +526,8 @@ class DiscordBotPresenceManager {
       lastError: this.lastError,
       botUser: this.botUser ? { ...this.botUser } : null,
       presence: { ...this.presence },
+      presenceUpdatedAt: this.presenceUpdatedAt,
+      keepAliveActive: Boolean(this.presence.autoConnect && !this.manualDisconnect && !this.fatalError),
       previousStatus: this.previousStatus ? { ...this.previousStatus } : null,
       previousStatuses: this.previousStatuses.map((item) => ({ ...item })),
     };
@@ -536,6 +617,22 @@ class DiscordBotPresenceManager {
     }, quickInitialDelay);
   }
 
+  private sendIdentifyOrResume(): void {
+    if (!this.activeToken) return;
+    if (this.sessionId && this.seq !== null) {
+      this.sendJson({
+        op: 6,
+        d: {
+          token: this.activeToken,
+          session_id: this.sessionId,
+          seq: this.seq,
+        },
+      });
+      return;
+    }
+    this.sendIdentify();
+  }
+
   private sendIdentify(): void {
     if (!this.activeToken) return;
     this.sendJson({
@@ -578,12 +675,29 @@ class DiscordBotPresenceManager {
   }
 
   private handleDispatch(eventName: string, data: Record<string, unknown>): void {
+    if (eventName === 'RESUMED') {
+      this.connectionState = 'online';
+      this.connectedSince = this.connectedSince || new Date().toISOString();
+      this.lastError = null;
+      this.reconnectAttempts = 0;
+      this.fatalError = false;
+      this.sendPresenceUpdate();
+      this.resolveReadyWaiters();
+      return;
+    }
+
     if (eventName === 'READY') {
       this.connectionState = 'online';
       this.connectedSince = new Date().toISOString();
       this.lastError = null;
       this.reconnectAttempts = 0;
       this.fatalError = false;
+      if (typeof data.session_id === 'string' && data.session_id) {
+        this.sessionId = data.session_id;
+      }
+      if (typeof data.resume_gateway_url === 'string' && data.resume_gateway_url.startsWith('wss://')) {
+        this.resumeGatewayUrl = `${data.resume_gateway_url.replace(/\/+$/, '')}/?v=10&encoding=json`;
+      }
 
       const user = (data.user || {}) as {
         id?: string;
@@ -665,7 +779,8 @@ class DiscordBotPresenceManager {
         throw new Error('WebSocket client is unavailable in this server runtime.');
       }
       if (this.manualDisconnect) return;
-      socket = new WebSocketCtor(GATEWAY_URL);
+      const gatewayTarget = this.sessionId && this.resumeGatewayUrl ? this.resumeGatewayUrl : GATEWAY_URL;
+      socket = new WebSocketCtor(gatewayTarget);
     } catch (err) {
       this.connectionState = 'error';
       this.lastError =
@@ -699,7 +814,7 @@ class DiscordBotPresenceManager {
           const interval =
             typeof data.heartbeat_interval === 'number' ? data.heartbeat_interval : 41_250;
           this.startHeartbeat(interval);
-          this.sendIdentify();
+          this.sendIdentifyOrResume();
           break;
         }
         case 11: {
@@ -732,11 +847,16 @@ class DiscordBotPresenceManager {
           break;
         }
         case 9: {
-          // Invalid session
-          this.seq = null;
+          // Invalid session — clear sessionId if non-resumable and re-identify
+          const resumable = Boolean(payload.d);
+          if (!resumable) {
+            this.sessionId = null;
+            this.resumeGatewayUrl = null;
+            this.seq = null;
+          }
           setTimeout(() => {
             if (this.ws === socket && socket.readyState === WS_OPEN) {
-              this.sendIdentify();
+              this.sendIdentifyOrResume();
             }
           }, 1_500 + Math.floor(Math.random() * 2_000));
           break;
@@ -798,10 +918,17 @@ class DiscordBotPresenceManager {
     if (options?.enableAutoConnect) {
       this.presence = { ...this.presence, autoConnect: true };
       this.localStateModified = true;
+      this.mutatedInSession = true;
+      this.presenceUpdatedAt = new Date().toISOString();
       this.persistToDisk();
     }
 
     const tokenChanged = this.activeToken !== cleanToken;
+    if (tokenChanged || options?.forceReconnect) {
+      this.sessionId = null;
+      this.resumeGatewayUrl = null;
+      this.seq = null;
+    }
     const alreadyActive =
       this.ws &&
       (this.ws.readyState === WS_OPEN || this.ws.readyState === WS_CONNECTING) &&
@@ -819,6 +946,7 @@ class DiscordBotPresenceManager {
     this.fatalError = false;
     this.reconnectAttempts = 0;
     this.ensureWatchdog();
+    this.ensurePresenceRefresh();
     this.openSocket();
 
     if (options?.waitForReady === false) {
@@ -831,10 +959,15 @@ class DiscordBotPresenceManager {
     if (options?.disableAutoConnect) {
       this.presence = { ...this.presence, autoConnect: false };
       this.localStateModified = true;
+      this.mutatedInSession = true;
+      this.presenceUpdatedAt = new Date().toISOString();
       this.persistToDisk();
     }
     this.manualDisconnect = true;
     this.fatalError = false;
+    this.sessionId = null;
+    this.resumeGatewayUrl = null;
+    this.seq = null;
     this.clearReconnect();
     this.clearHeartbeat();
 
@@ -870,9 +1003,11 @@ class DiscordBotPresenceManager {
     }
     this.presence = nextConfig;
     this.localStateModified = true;
+    this.mutatedInSession = true;
+    this.presenceUpdatedAt = new Date().toISOString();
     this.persistToDisk();
 
-    if (patch.autoConnect === true && this.manualDisconnect) {
+    if (nextConfig.autoConnect && this.manualDisconnect) {
       this.manualDisconnect = false;
     }
 

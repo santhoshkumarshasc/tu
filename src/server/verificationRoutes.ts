@@ -3,6 +3,7 @@ import express from 'express';
 import { z } from 'zod';
 import {
   deleteProfileById,
+  deleteUnregisteredPlayerById,
   findProfileByDiscordId,
   findProfileByIdentifier,
   formatDiscordNickname,
@@ -11,6 +12,8 @@ import {
   issueMinecraftVerificationCode,
   listPendingCodes,
   listPublicProfiles,
+  listUnregisteredPlayers,
+  recordUnregisteredPlayerSeen,
   redeemVerificationCodeForDiscordUser,
   updatePlayerProfileByDiscordId,
   updateProfileDiscordSync,
@@ -32,9 +35,11 @@ import {
   safeEqualStrings,
   safeJsonForInlineScript,
   sha256Hex,
+  signGuildMemberProof,
   signOAuthState,
   signSessionToken,
   signVerificationCodeToken,
+  verifyGuildMemberProof,
   verifyOAuthState,
   verifySessionToken,
   verifyVerificationCodeToken,
@@ -428,10 +433,20 @@ const completeVerificationSchema = z.object({
     .min(4, 'Enter the verification code shown in-game.')
     .max(32, 'Verification code is too long.'),
   verifyToken: z.string().trim().max(1024).optional(),
+  memberProofToken: z.string().trim().max(2048).optional(),
+  googleIdToken: z.string().trim().max(4096).optional(),
   bio: z.string().trim().max(220).optional(),
   favoriteMode: z.string().trim().max(60).optional(),
   clan: z.string().trim().max(48).optional(),
   playstyleTag: z.string().trim().max(40).optional(),
+});
+
+const discordMemberLookupSchema = z.object({
+  query: z
+    .string()
+    .trim()
+    .min(2, 'Enter your Discord username or numeric Discord ID.')
+    .max(64, 'Discord username or ID is too long.'),
 });
 
 const updateProfileSchema = z.object({
@@ -558,6 +573,12 @@ export interface VerificationRoutesDeps {
     | { ok: false; status: 401 | 403; error: string }
   >;
   getDiscordBotToken?: (adminIdToken?: string) => Promise<string>;
+  verifyGoogleIdToken?: (idToken: string) => Promise<{
+    uid: string;
+    email: string;
+    displayName: string;
+    photoUrl: string;
+  } | null>;
   hydrateAdminConfig?: (adminIdToken: string) => Promise<void>;
   saveAdminIntegrationsConfig?: (
     adminIdToken: string,
@@ -814,6 +835,13 @@ export function registerVerificationAndOAuthRoutes(
     const settings = getVerificationSettings();
     const effectiveGuildId =
       settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
+    if (!params.discordId || params.discordId.startsWith('google:')) {
+      return {
+        roleRemoved: false,
+        nicknameReset: false,
+        note: 'Google-linked profile; no Discord role or nickname to clean up.',
+      };
+    }
     if (!params.removeDiscordRole && !params.resetDiscordNickname) {
       return { roleRemoved: false, nicknameReset: false, note: '' };
     }
@@ -1130,16 +1158,19 @@ export function registerVerificationAndOAuthRoutes(
   app.get('/auth/callback/', handleOAuthCallback);
 
   // 3. Discord OAuth Auth Status
-  app.get('/api/auth/status', (req, res) => {
+  app.get('/api/auth/status', async (req, res) => {
     const { missingEnv } = getDiscordOAuthCredentials(req);
     const session = getSessionFromRequest(req);
     const linkedProfile = session ? findProfileByDiscordId(session.user.id) : null;
     const settings = getVerificationSettings();
     const effectiveGuildId =
       settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
+    const botToken = await resolveActiveBotToken().catch(() => '');
     res.json({
       connected: Boolean(session),
       configured: missingEnv.length === 0,
+      guildLookupConfigured: Boolean(botToken && /^\d{15,24}$/.test(effectiveGuildId)),
+      googleLoginEnabled: Boolean(deps.verifyGoogleIdToken),
       missingEnv,
       serverCommandHint: settings.serverCommandHint,
       nicknamePrefix: settings.discordNicknamePrefix,
@@ -1178,18 +1209,171 @@ export function registerVerificationAndOAuthRoutes(
     res.json({ ok: true });
   });
 
-  // 5. Player Completes Verification + Auto-Rename Discord Member via Bot
-  app.post('/api/verify/complete', async (req, res) => {
+  // 4b. Lookup a Discord Member by Username or Numeric ID (MUST be inside our Discord Server)
+  app.post('/api/verify/discord-member-lookup', async (req, res) => {
     if (!isAllowedMutationOrigin(req)) {
       res.status(403).json({ ok: false, error: 'Cross-origin request blocked.' });
       return;
     }
-    const session = getSessionFromRequest(req);
-    if (!session) {
-      res.status(401).json({
+    const parsed = discordMemberLookupSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
         ok: false,
-        error: 'Connect your Discord account first before entering the in-game code.',
+        error: parsed.error.issues[0]?.message || 'Enter a valid Discord username or ID.',
       });
+      return;
+    }
+
+    const rawQuery = parsed.data.query.trim().replace(/^@+/, '');
+    const settings = getVerificationSettings();
+    const effectiveGuildId =
+      settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
+    if (!effectiveGuildId || !/^\d{15,24}$/.test(effectiveGuildId)) {
+      res.status(503).json({
+        ok: false,
+        inGuild: false,
+        error:
+          'Discord Server ID is not configured yet. Ask an admin to set it in Admin → QR & Verify, or login with Google.',
+      });
+      return;
+    }
+
+    const botToken = await resolveActiveBotToken();
+    if (!botToken) {
+      res.status(503).json({
+        ok: false,
+        inGuild: false,
+        error:
+          'Discord Bot is not configured yet to check server membership. Please use Login with Discord or Login with Google.',
+      });
+      return;
+    }
+
+    interface RawGuildMember {
+      nick?: string | null;
+      joined_at?: string;
+      roles?: string[];
+      user?: {
+        id?: string;
+        username?: string;
+        global_name?: string | null;
+        avatar?: string | null;
+        bot?: boolean;
+      };
+    }
+
+    let matchedMember: RawGuildMember | null = null;
+    try {
+      const headers = { Authorization: `Bot ${botToken}` };
+      if (/^\d{15,24}$/.test(rawQuery)) {
+        const resp = await fetch(
+          `https://discord.com/api/v10/guilds/${encodeURIComponent(
+            effectiveGuildId
+          )}/members/${encodeURIComponent(rawQuery)}`,
+          { headers }
+        );
+        if (resp.ok) {
+          matchedMember = (await resp.json()) as RawGuildMember;
+        } else if (resp.status !== 404) {
+          res.status(502).json({
+            ok: false,
+            inGuild: false,
+            error: `Could not verify Discord server membership right now (HTTP ${resp.status}).`,
+          });
+          return;
+        }
+      } else {
+        const resp = await fetch(
+          `https://discord.com/api/v10/guilds/${encodeURIComponent(
+            effectiveGuildId
+          )}/members/search?query=${encodeURIComponent(rawQuery)}&limit=10`,
+          { headers }
+        );
+        if (!resp.ok) {
+          res.status(502).json({
+            ok: false,
+            inGuild: false,
+            error:
+              resp.status === 403
+                ? 'Discord Bot needs permission to search members in the server. Ask an admin to check Server Members Intent or use Login with Discord / Google.'
+                : `Could not search Discord server members right now (HTTP ${resp.status}).`,
+          });
+          return;
+        }
+        const candidates = (await resp.json()) as RawGuildMember[];
+        if (Array.isArray(candidates)) {
+          const needle = rawQuery.toLowerCase();
+          matchedMember =
+            candidates.find(
+              (m) => !m.user?.bot && (m.user?.username || '').toLowerCase() === needle
+            ) ||
+            candidates.find(
+              (m) =>
+                !m.user?.bot &&
+                ((m.user?.global_name || '').toLowerCase() === needle ||
+                  (m.nick || '').toLowerCase() === needle)
+            ) ||
+            (candidates.length === 1 && !candidates[0]?.user?.bot ? candidates[0] : null);
+        }
+      }
+    } catch {
+      res.status(502).json({
+        ok: false,
+        inGuild: false,
+        error: 'Network error reaching Discord to check server membership.',
+      });
+      return;
+    }
+
+    if (!matchedMember || !matchedMember.user?.id || matchedMember.user.bot) {
+      res.status(404).json({
+        ok: false,
+        inGuild: false,
+        error:
+          "You're not found in our Discord server. Please join our Discord server first and re-enter your username or ID — or click Login with Google if you don't have Discord.",
+      });
+      return;
+    }
+
+    const u = matchedMember.user;
+    const id = String(u.id);
+    const username = String(u.username || 'player');
+    const globalName = String(u.global_name || matchedMember.nick || username);
+    const avatarHash = u.avatar ? String(u.avatar) : '';
+    const avatarUrl = avatarHash
+      ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(id)}/${encodeURIComponent(
+          avatarHash
+        )}.png?size=256`
+      : 'https://cdn.discordapp.com/embed/avatars/0.png';
+    const nick = matchedMember.nick ? String(matchedMember.nick) : undefined;
+    const { token: memberProofToken, expiresAtMs } = signGuildMemberProof(
+      { id, username, globalName, avatarUrl, guildId: effectiveGuildId, nick },
+      15 * 60 * 1000
+    );
+    const existingProfile = findProfileByDiscordId(id);
+
+    res.json({
+      ok: true,
+      inGuild: true,
+      member: {
+        id,
+        username,
+        globalName,
+        avatarUrl,
+        nick: nick || '',
+        joinedAt: matchedMember.joined_at || null,
+        roleCount: Array.isArray(matchedMember.roles) ? matchedMember.roles.length : 0,
+      },
+      memberProofToken,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      existingProfile,
+    });
+  });
+
+  // 5. Player Completes Verification (via Discord OAuth, Discord Server Member Lookup, or Google ID)
+  app.post('/api/verify/complete', async (req, res) => {
+    if (!isAllowedMutationOrigin(req)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request blocked.' });
       return;
     }
 
@@ -1202,9 +1386,85 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
+    const session = getSessionFromRequest(req);
+    let resolvedUser: DiscordOAuthUser | null = session?.user ?? null;
+    let authMethod: 'discord_oauth' | 'discord_lookup' | 'google' = 'discord_oauth';
+    let discordServerVerified = false;
+    let googleUid: string | undefined;
+
+    if (!resolvedUser && parsed.data.memberProofToken) {
+      const settings = getVerificationSettings();
+      const effectiveGuildId =
+        settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
+      const proof = verifyGuildMemberProof(parsed.data.memberProofToken, {
+        expectedGuildId: effectiveGuildId || undefined,
+      });
+      if (!proof.ok) {
+        res.status(401).json({
+          ok: false,
+          error:
+            proof.reason === 'expired'
+              ? 'Your Discord member verification expired. Please check your username or ID again.'
+              : 'Invalid Discord server membership proof. Please re-enter your username or ID.',
+        });
+        return;
+      }
+      resolvedUser = {
+        id: proof.member.id,
+        username: proof.member.username,
+        globalName: proof.member.globalName,
+        avatarUrl: proof.member.avatarUrl,
+      };
+      authMethod = 'discord_lookup';
+      discordServerVerified = true;
+    }
+
+    if (!resolvedUser && parsed.data.googleIdToken) {
+      if (!deps.verifyGoogleIdToken) {
+        res.status(503).json({
+          ok: false,
+          error: 'Google login verification is not available on this server.',
+        });
+        return;
+      }
+      const googleUser = await deps.verifyGoogleIdToken(parsed.data.googleIdToken);
+      if (!googleUser) {
+        res.status(401).json({
+          ok: false,
+          error: 'Google sign-in expired or invalid. Please sign in with Google again.',
+        });
+        return;
+      }
+      const emailPrefix = (googleUser.email.split('@')[0] || 'player')
+        .replace(/[^a-zA-Z0-9._-]/g, '')
+        .slice(0, 28);
+      const maskedHandle = emailPrefix.length > 3 ? `${emailPrefix.slice(0, 3)}***` : emailPrefix || 'google_user';
+      resolvedUser = {
+        id: `google:${googleUser.uid}`,
+        username: maskedHandle,
+        globalName: googleUser.displayName || 'Google Verified Player',
+        avatarUrl: googleUser.photoUrl || 'https://cdn.discordapp.com/embed/avatars/1.png',
+      };
+      authMethod = 'google';
+      discordServerVerified = false;
+      googleUid = googleUser.uid;
+    }
+
+    if (!resolvedUser) {
+      res.status(401).json({
+        ok: false,
+        error:
+          'Connect with Discord, verify your Discord username/ID (in our server), or sign in with Google before entering the in-game code.',
+      });
+      return;
+    }
+
     let result = redeemVerificationCodeForDiscordUser({
       code: parsed.data.code,
-      discordUser: session.user,
+      discordUser: resolvedUser,
+      authMethod,
+      discordServerVerified,
+      googleUid,
       bio: parsed.data.bio,
       favoriteMode: parsed.data.favoriteMode,
       clan: parsed.data.clan,
@@ -1224,7 +1484,10 @@ export function registerVerificationAndOAuthRoutes(
           minecraftName: tokenCheck.minecraftName,
           minecraftUuid: tokenCheck.minecraftUuid,
           edition: tokenCheck.edition,
-          discordUser: session.user,
+          discordUser: resolvedUser,
+          authMethod,
+          discordServerVerified,
+          googleUid,
           bio: parsed.data.bio,
           favoriteMode: parsed.data.favoriteMode,
           clan: parsed.data.clan,
@@ -1249,18 +1512,34 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const syncOutcome = await syncDiscordMemberNicknameAndRole({
-      discordId: result.profile.discordId,
-      minecraftName: result.profile.minecraftName,
-    });
+    let syncOutcome: {
+      targetNickname: string;
+      status: 'synced' | 'skipped' | 'failed';
+      note: string;
+      roleAssigned: boolean;
+    };
+    let syncedProfile = result.profile;
 
-    const syncedProfile =
-      updateProfileDiscordSync(result.profile.discordId, {
-        discordSyncedNickname:
-          syncOutcome.status === 'synced' ? syncOutcome.targetNickname : undefined,
-        discordNicknameSyncStatus: syncOutcome.status,
-        discordNicknameSyncNote: syncOutcome.note,
-      }) || result.profile;
+    if (authMethod === 'google') {
+      syncOutcome = {
+        targetNickname: '',
+        status: 'skipped',
+        note: 'Verified with Google ID (no Discord account).',
+        roleAssigned: false,
+      };
+    } else {
+      syncOutcome = await syncDiscordMemberNicknameAndRole({
+        discordId: result.profile.discordId,
+        minecraftName: result.profile.minecraftName,
+      });
+      syncedProfile =
+        updateProfileDiscordSync(result.profile.discordId, {
+          discordSyncedNickname:
+            syncOutcome.status === 'synced' ? syncOutcome.targetNickname : undefined,
+          discordNicknameSyncStatus: syncOutcome.status,
+          discordNicknameSyncNote: syncOutcome.note,
+        }) || result.profile;
+    }
 
     const settings = getVerificationSettings();
     const appUrl = getConfiguredAppUrl(req);
@@ -1269,7 +1548,7 @@ export function registerVerificationAndOAuthRoutes(
       void deps.onPlayerVerifiedWebhook({
         minecraftName: syncedProfile.minecraftName,
         edition: syncedProfile.edition,
-        discordUsername: syncedProfile.discordUsername,
+        discordUsername: authMethod === 'google' ? `${syncedProfile.discordUsername} (Google)` : syncedProfile.discordUsername,
         discordGlobalName: syncedProfile.discordGlobalName,
         discordId: syncedProfile.discordId,
         discordSyncedNickname:
@@ -1285,15 +1564,28 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
-  // 6. Connected Player Updates Optional Website Profile Details
-  app.patch('/api/verify/profile', (req, res) => {
+  // 6. Connected Player Updates Optional Website Profile Details (Discord OAuth or Google ID)
+  app.patch('/api/verify/profile', async (req, res) => {
     if (!isAllowedMutationOrigin(req)) {
       res.status(403).json({ ok: false, error: 'Cross-origin request blocked.' });
       return;
     }
     const session = getSessionFromRequest(req);
-    if (!session) {
-      res.status(401).json({ ok: false, error: 'Sign in with Discord to edit your profile.' });
+    let targetAccountId = session?.user.id || '';
+
+    if (!targetAccountId) {
+      const authHeader = req.headers.authorization || '';
+      const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (bearer && deps.verifyGoogleIdToken) {
+        const googleUser = await deps.verifyGoogleIdToken(bearer);
+        if (googleUser) {
+          targetAccountId = `google:${googleUser.uid}`;
+        }
+      }
+    }
+
+    if (!targetAccountId) {
+      res.status(401).json({ ok: false, error: 'Sign in with Discord or Google to edit your profile.' });
       return;
     }
     const parsed = updateProfileSchema.safeParse(req.body ?? {});
@@ -1305,11 +1597,11 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
-    const updated = updatePlayerProfileByDiscordId(session.user.id, parsed.data);
+    const updated = updatePlayerProfileByDiscordId(targetAccountId, parsed.data);
     if (!updated) {
       res.status(404).json({
         ok: false,
-        error: 'No verified Minecraft profile found for your Discord account yet.',
+        error: 'No verified Minecraft profile found for your account yet.',
       });
       return;
     }
@@ -1476,6 +1768,12 @@ export function registerVerificationAndOAuthRoutes(
     }
 
     const profile = findProfileByIdentifier(player);
+    if (!profile && typeof req.query.player === 'string' && req.query.player.trim()) {
+      recordUnregisteredPlayerSeen({
+        minecraftName: req.query.player.trim(),
+        minecraftUuid: typeof req.query.uuid === 'string' ? req.query.uuid.trim() : undefined,
+      });
+    }
     res.json({
       ok: true,
       verified: Boolean(profile),
@@ -1519,6 +1817,7 @@ export function registerVerificationAndOAuthRoutes(
     const botToken = await resolveActiveBotToken(authResult.caller.idToken);
     const pendingCodes = listPendingCodes();
     const profiles = listPublicProfiles('', 200);
+    const unregisteredUsers = listUnregisteredPlayers();
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
 
     res.json({
@@ -1537,7 +1836,29 @@ export function registerVerificationAndOAuthRoutes(
       settings: formatSettingsResponse(settings),
       pendingCodes,
       profiles,
+      unregisteredUsers,
+      registeredCount: profiles.length,
+      unregisteredCount: unregisteredUsers.length,
+      pendingCodeCount: pendingCodes.length,
     });
+  });
+
+  app.delete('/api/admin/verification/unregistered/:id', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const removed = deleteUnregisteredPlayerById(req.params.id || '');
+    if (!removed) {
+      res.status(404).json({ ok: false, error: 'Unregistered player entry not found.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   app.get('/api/admin/verification/discord-guilds', async (req, res) => {

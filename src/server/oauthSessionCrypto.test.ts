@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import {
+  resolveGuildMemberProofKey,
   resolveSessionSigningKey,
   resolveStateSigningKey,
   resolveVerifyCodeSigningKey,
   safeJsonForInlineScript,
+  signGuildMemberProof,
   signOAuthState,
   signSessionToken,
   signVerificationCodeToken,
+  verifyGuildMemberProof,
   verifyOAuthState,
   verifySessionToken,
   verifyVerificationCodeToken,
@@ -151,3 +154,70 @@ test('verification code link token verifies across instances and rejects mismatc
     reason: 'invalid',
   });
 });
+
+test('guild member proof token verifies matching guild and rejects mismatch/expiry/tampering', () => {
+  const env = { DISCORD_CLIENT_SECRET: 'super-secret-discord-oauth-client-secret' };
+  const keyA = resolveGuildMemberProofKey(undefined, env);
+  const keyB = resolveGuildMemberProofKey(undefined, env);
+  const sessionKey = resolveSessionSigningKey(env);
+  assert.ok(keyA.equals(keyB));
+  assert.ok(!keyA.equals(sessionKey), 'guild member proof key must be domain separated');
+
+  const nowMs = 1_700_000_000_000;
+  const member = {
+    ...sampleUser,
+    guildId: '987654321098765432',
+    nick: 'KarthikMC',
+  };
+  const { token, expiresAtMs } = signGuildMemberProof(member, 15 * 60_000, {
+    key: keyA,
+    nowMs,
+  });
+
+  // Valid token
+  const ok = verifyGuildMemberProof(token, {
+    key: keyB,
+    expectedGuildId: '987654321098765432',
+    nowMs: nowMs + 1_000,
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.member.guildId, '987654321098765432');
+    assert.equal(ok.member.id, sampleUser.id);
+    assert.equal(ok.member.username, sampleUser.username);
+    assert.equal(ok.member.nick, 'KarthikMC');
+  }
+
+  // Wrong guild ID rejected
+  assert.deepEqual(
+    verifyGuildMemberProof(token, {
+      key: keyB,
+      expectedGuildId: '111111111111111111',
+      nowMs: nowMs + 1_000,
+    }),
+    { ok: false, reason: 'guild_mismatch' }
+  );
+
+  // Expired token rejected
+  assert.deepEqual(
+    verifyGuildMemberProof(token, {
+      key: keyB,
+      expectedGuildId: '987654321098765432',
+      nowMs: expiresAtMs + 1,
+    }),
+    { ok: false, reason: 'expired' }
+  );
+
+  // Tampered payload rejected
+  const [body, sig] = token.split('.');
+  const badBody = `${body.slice(0, -1)}${body.endsWith('A') ? 'B' : 'A'}`;
+  assert.deepEqual(
+    verifyGuildMemberProof(`${badBody}.${sig}`, {
+      key: keyB,
+      expectedGuildId: '987654321098765432',
+      nowMs,
+    }),
+    { ok: false, reason: 'invalid' }
+  );
+});
+

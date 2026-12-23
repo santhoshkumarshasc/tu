@@ -1,4 +1,5 @@
 import cookieParser from 'cookie-parser';
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -25,8 +26,8 @@ import {
   type AllowedEnvKey,
 } from '../src/server/runtimeEnvConfig.js';
 import {
-  castIpPollVote,
-  getPublicPollStateForIp,
+  castPollVote,
+  getPublicPollStateForVoter,
   resetPollVotesInStore,
 } from '../src/server/pollVoteStore.js';
 
@@ -262,6 +263,44 @@ const discordDmTestApiSchema = z.object({
       (v) => !v || parseSnowflakeIds(v).every((id) => /^\d{15,24}$/.test(id)),
       'Discord DM User IDs must be 15–24 digit numeric Snowflake IDs separated by commas.'
     ),
+  embedImageUrl: optionalCustomImageSchema,
+  embedThumbnailUrl: optionalCustomImageSchema,
+  channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+});
+
+const discordCustomDmApiSchema = z.object({
+  botToken: z
+    .string()
+    .trim()
+    .max(DISCORD_BOT_TOKEN_MAX_LEN, 'Discord Bot Token must be 200 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
+      'Discord Bot Token cannot contain spaces or line breaks.'
+    ),
+  recipientUserIds: z
+    .string()
+    .trim()
+    .min(1, 'Enter at least one 15–24 digit Discord User ID.')
+    .max(300, 'Recipient list must be 300 characters or fewer.')
+    .refine((v) => {
+      const ids = parseSnowflakeIds(v);
+      return ids.length > 0 && ids.length <= 10 && ids.every((id) => /^\d{15,24}$/.test(id));
+    }, 'Enter 1–10 valid 15–24 digit Discord User Snowflake IDs separated by commas.'),
+  mode: z.enum(['embed', 'plain']).default('embed'),
+  title: z.string().trim().max(180, 'DM title must be 180 characters or fewer.').optional().default(''),
+  message: z
+    .string()
+    .trim()
+    .min(1, 'Enter a DM message to send.')
+    .max(1800, 'DM message must be 1800 characters or fewer.'),
+  embedColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || /^#[0-9a-fA-F]{6}$/.test(v), 'Embed color must be a valid hex code.')
+    .optional(),
+  footerText: z.string().trim().max(120, 'Footer text must be 120 characters or fewer.').optional().default(''),
+  includeBanner: z.boolean().optional().default(false),
   embedImageUrl: optionalCustomImageSchema,
   embedThumbnailUrl: optionalCustomImageSchema,
   channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
@@ -783,7 +822,7 @@ function parseFirestoreField(field: Record<string, unknown> | undefined): unknow
 
 function parseFirestoreBotPresence(
   field: Record<string, unknown> | undefined
-): Partial<DiscordBotPresenceConfig> | null {
+): { config: Partial<DiscordBotPresenceConfig>; updatedAt: string | null } | null {
   if (!field || !('mapValue' in field)) return null;
   const fields = (field.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)
     ?.fields;
@@ -793,16 +832,20 @@ function parseFirestoreBotPresence(
   const activityTextRaw = parseFirestoreField(fields.activityText);
   const streamUrlRaw = parseFirestoreField(fields.streamUrl);
   const autoConnectRaw = parseFirestoreField(fields.autoConnect);
+  const updatedAtRaw = parseFirestoreField(fields.updatedAt);
   return {
-    ...(typeof autoConnectRaw === 'boolean' ? { autoConnect: autoConnectRaw } : {}),
-    ...(typeof statusRaw === 'string'
-      ? { status: statusRaw as DiscordBotPresenceStatus }
-      : {}),
-    ...(typeof activityRaw === 'string'
-      ? { activityType: activityRaw as DiscordBotActivityType }
-      : {}),
-    ...(typeof activityTextRaw === 'string' ? { activityText: activityTextRaw } : {}),
-    ...(typeof streamUrlRaw === 'string' ? { streamUrl: streamUrlRaw } : {}),
+    config: {
+      ...(typeof autoConnectRaw === 'boolean' ? { autoConnect: autoConnectRaw } : {}),
+      ...(typeof statusRaw === 'string'
+        ? { status: statusRaw as DiscordBotPresenceStatus }
+        : {}),
+      ...(typeof activityRaw === 'string'
+        ? { activityType: activityRaw as DiscordBotActivityType }
+        : {}),
+      ...(typeof activityTextRaw === 'string' ? { activityText: activityTextRaw } : {}),
+      ...(typeof streamUrlRaw === 'string' ? { streamUrl: streamUrlRaw } : {}),
+    },
+    updatedAt: typeof updatedAtRaw === 'string' && updatedAtRaw.trim() ? updatedAtRaw.trim() : null,
   };
 }
 
@@ -1144,7 +1187,11 @@ export function createApiApp(): express.Express {
       const remotePresence = parseFirestoreBotPresence(f.botPresence);
       const remoteHistory = parseFirestoreSavedBotStatuses(f.previousBotStatuses);
       if (remotePresence || remoteHistory.length > 0) {
-        discordBotPresence.hydrateFromRemote(remotePresence, remoteHistory);
+        discordBotPresence.hydrateFromRemote(
+          remotePresence?.config ?? null,
+          remoteHistory,
+          remotePresence?.updatedAt ?? null
+        );
       }
       cachedDiscordRelay = resolved;
       return resolved;
@@ -1157,7 +1204,7 @@ export function createApiApp(): express.Express {
     idToken: string,
     uid: string,
     gatewayState: DiscordBotGatewayState
-  ): Promise<void> {
+  ): Promise<{ ok: boolean; error?: string }> {
     try {
       const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
       const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -1272,10 +1319,15 @@ export function createApiApp(): express.Express {
         body: JSON.stringify({ writes: [writePayload] }),
       });
       if (!commitResp.ok) {
-        console.warn(`[discord-presence] Firestore sync failed: HTTP ${commitResp.status}`);
+        const msg = `Firestore sync failed (HTTP ${commitResp.status}).`;
+        console.warn(`[discord-presence] ${msg}`);
+        return { ok: false, error: msg };
       }
-    } catch {
-      // Non-fatal Firestore sync fallback — local disk persistence remains active.
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach Firestore.';
+      console.warn(`[discord-presence] Firestore sync error: ${msg}`);
+      return { ok: false, error: msg };
     }
   }
 
@@ -1795,7 +1847,8 @@ export function createApiApp(): express.Express {
     description: string;
     fields?: Array<{ name: string; value: string; inline?: boolean }>;
     footerText: string;
-  }): Promise<{ ok: boolean; sentCount: number; error?: string }> {
+    plainText?: boolean;
+  }): Promise<{ ok: boolean; sentCount: number; failedIds?: string[]; error?: string }> {
     const botToken = getEffectiveBotToken({ inputToken: params.botToken }).token;
     if (!botToken) {
       return {
@@ -1817,17 +1870,40 @@ export function createApiApp(): express.Express {
       };
     }
 
-    const { embed, files } = buildEmbedPayloadWithAttachments({
-      title: params.title,
-      description: params.description,
-      embedColor: params.embedColor,
-      fields: params.fields,
-      footerText: params.footerText,
-      embedImageUrl: params.embedImageUrl,
-      embedThumbnailUrl: params.embedThumbnailUrl,
-    });
+    const plainTextContent = params.plainText
+      ? `${params.title.trim() ? `**${params.title.trim()}**\n\n` : ''}${params.description}`.slice(
+          0,
+          1990
+        )
+      : '';
+
+    const { embed, files } = params.plainText
+      ? { embed: null, files: [] }
+      : buildEmbedPayloadWithAttachments({
+          title: params.title,
+          description: params.description,
+          embedColor: params.embedColor,
+          fields: params.fields,
+          footerText: params.footerText,
+          embedImageUrl: params.embedImageUrl,
+          embedThumbnailUrl: params.embedThumbnailUrl,
+        });
+
+    const formatDiscordDmFailure = (prefix: string, status: number, bodyText: string): string => {
+      if (bodyText.includes('50007')) {
+        return 'Cannot send DM to this user — they may have DMs disabled or do not share a server with your bot.';
+      }
+      if (bodyText.includes('10013') || status === 404) {
+        return 'Unknown Discord User ID — double-check the 15–24 digit numeric Snowflake ID.';
+      }
+      if (status === 401) {
+        return 'Discord Bot Token was rejected (401 Unauthorized). Check your saved Bot Token.';
+      }
+      return `${prefix} (HTTP ${status})${bodyText ? `: ${bodyText.slice(0, 120)}` : ''}`;
+    };
 
     let sentCount = 0;
+    const failedIds: string[] = [];
     let lastError = '';
 
     for (const userId of ids) {
@@ -1842,14 +1918,14 @@ export function createApiApp(): express.Express {
         });
         if (!chResp.ok) {
           const text = await chResp.text().catch(() => '');
-          lastError = `Discord DM channel open failed (HTTP ${chResp.status})${
-            text ? `: ${text.slice(0, 120)}` : ''
-          }`;
+          lastError = formatDiscordDmFailure('Discord DM channel open failed', chResp.status, text);
+          failedIds.push(userId);
           continue;
         }
         const channelJson = (await chResp.json()) as { id?: string };
         if (!channelJson.id) {
           lastError = 'Discord did not return a DM channel ID.';
+          failedIds.push(userId);
           continue;
         }
 
@@ -1858,7 +1934,16 @@ export function createApiApp(): express.Express {
         )}/messages`;
 
         let msgResp: Response;
-        if (files.length > 0) {
+        if (params.plainText) {
+          msgResp = await fetch(msgUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bot ${botToken}`,
+            },
+            body: JSON.stringify({ content: plainTextContent }),
+          });
+        } else if (files.length > 0) {
           const formData = new FormData();
           formData.append('payload_json', JSON.stringify({ embeds: [embed] }));
           for (const f of files) {
@@ -1884,20 +1969,20 @@ export function createApiApp(): express.Express {
 
         if (!msgResp.ok) {
           const text = await msgResp.text().catch(() => '');
-          lastError = `Discord DM send failed (HTTP ${msgResp.status})${
-            text ? `: ${text.slice(0, 120)}` : ''
-          }`;
+          lastError = formatDiscordDmFailure('Discord DM send failed', msgResp.status, text);
+          failedIds.push(userId);
           continue;
         }
         sentCount += 1;
       } catch (err) {
         lastError = err instanceof Error ? err.message : 'Network error calling Discord DM API.';
+        failedIds.push(userId);
       }
     }
 
     return sentCount > 0
-      ? { ok: true, sentCount }
-      : { ok: false, sentCount: 0, error: lastError || 'Unable to deliver Discord DM.' };
+      ? { ok: true, sentCount, ...(failedIds.length > 0 ? { failedIds, error: lastError } : {}) }
+      : { ok: false, sentCount: 0, failedIds, error: lastError || 'Unable to deliver Discord DM.' };
   }
 
   const app = express();
@@ -2336,8 +2421,17 @@ export function createApiApp(): express.Express {
       res.status(400).json({ ok: false, error: botGateway.lastError, botGateway });
       return;
     }
-    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
-    res.json({ ok: true, botGateway });
+    const persistResult = await writeDiscordBotPresenceToFirestore(
+      admin.idToken,
+      admin.uid,
+      botGateway
+    );
+    res.json({
+      ok: true,
+      botGateway,
+      persistedToFirestore: persistResult.ok,
+      ...(persistResult.error ? { persistenceWarning: persistResult.error } : {}),
+    });
   });
 
   app.post('/api/discord/bot-offline', async (req, res) => {
@@ -2356,8 +2450,17 @@ export function createApiApp(): express.Express {
     const botGateway = discordBotPresence.disconnect({
       disableAutoConnect: parsed.data.disableAutoConnect ?? true,
     });
-    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
-    res.json({ ok: true, botGateway });
+    const persistResult = await writeDiscordBotPresenceToFirestore(
+      admin.idToken,
+      admin.uid,
+      botGateway
+    );
+    res.json({
+      ok: true,
+      botGateway,
+      persistedToFirestore: persistResult.ok,
+      ...(persistResult.error ? { persistenceWarning: persistResult.error } : {}),
+    });
   });
 
   app.post('/api/discord/bot-status', async (req, res) => {
@@ -2367,6 +2470,7 @@ export function createApiApp(): express.Express {
       return;
     }
     const admin = authResult.caller;
+    await hydrateEnvConfigFromFirestore(admin.idToken, false);
     const parsed = discordBotPresenceUpdateSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ ok: false, error: getFirstZodError(parsed) });
@@ -2387,8 +2491,18 @@ export function createApiApp(): express.Express {
       },
       tokenIfOffline
     );
-    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
-    res.json({ ok: true, liveUpdated, botGateway });
+    const persistResult = await writeDiscordBotPresenceToFirestore(
+      admin.idToken,
+      admin.uid,
+      botGateway
+    );
+    res.json({
+      ok: true,
+      liveUpdated,
+      botGateway,
+      persistedToFirestore: persistResult.ok,
+      ...(persistResult.error ? { persistenceWarning: persistResult.error } : {}),
+    });
   });
 
   app.delete('/api/discord/bot-status/history', async (req, res) => {
@@ -2403,8 +2517,17 @@ export function createApiApp(): express.Express {
     const index =
       typeof rawIdx === 'string' && /^\d+$/.test(rawIdx.trim()) ? Number(rawIdx.trim()) : undefined;
     const botGateway = discordBotPresence.clearPreviousStatuses(index);
-    await writeDiscordBotPresenceToFirestore(admin.idToken, admin.uid, botGateway);
-    res.json({ ok: true, botGateway });
+    const persistResult = await writeDiscordBotPresenceToFirestore(
+      admin.idToken,
+      admin.uid,
+      botGateway
+    );
+    res.json({
+      ok: true,
+      botGateway,
+      persistedToFirestore: persistResult.ok,
+      ...(persistResult.error ? { persistenceWarning: persistResult.error } : {}),
+    });
   });
 
   app.post('/api/discord/test', async (req, res) => {
@@ -2532,6 +2655,61 @@ export function createApiApp(): express.Express {
     res.json({
       ok: true,
       message: `Test Discord DM delivered to ${result.sentCount} user(s)!`,
+    });
+  });
+
+  app.post('/api/discord/send-custom-dm', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordCustomDmApiSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    await hydrateEnvConfigFromFirestore(admin.idToken, false);
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const targetBotToken = getEffectiveBotToken({
+      inputToken: parsed.data.botToken,
+      storedConfig,
+    }).token;
+
+    const isPlain = parsed.data.mode === 'plain';
+    const result = await dispatchDiscordDmBatch({
+      botToken: targetBotToken,
+      recipientUserIds: parsed.data.recipientUserIds,
+      embedColor: parsed.data.embedColor || storedConfig?.embedColor || '#15803D',
+      embedImageUrl: parsed.data.includeBanner ? parsed.data.embedImageUrl : undefined,
+      embedThumbnailUrl: parsed.data.includeBanner ? parsed.data.embedThumbnailUrl : undefined,
+      title: parsed.data.title || (isPlain ? '' : `Message from ${parsed.data.channelName}`),
+      description: parsed.data.message,
+      footerText: parsed.data.footerText || `${parsed.data.channelName} · Staff Direct Message`,
+      plainText: isPlain,
+    });
+
+    if (!result.ok) {
+      res.status(result.error?.includes('Bot Token is not configured') ? 400 : 502).json({
+        ok: false,
+        error: result.error,
+        failedIds: result.failedIds || [],
+      });
+      return;
+    }
+
+    const partialNote =
+      result.failedIds && result.failedIds.length > 0
+        ? ` (${result.failedIds.length} failed: ${result.error || 'DMs closed'})`
+        : '';
+    res.json({
+      ok: true,
+      sentCount: result.sentCount,
+      failedIds: result.failedIds || [],
+      message: `Custom Discord DM delivered to ${result.sentCount} user(s)!${partialNote}`,
     });
   });
 
@@ -3185,6 +3363,42 @@ export function createApiApp(): express.Express {
     getDiscordBotToken: async (adminIdToken?: string) => {
       return resolveBotTokenForGateway(adminIdToken, undefined, Boolean(adminIdToken));
     },
+    verifyGoogleIdToken: async (idToken: string) => {
+      const cleanToken = (idToken || '').trim();
+      if (!cleanToken) return null;
+      try {
+        const resp = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+            firebaseConfig.apiKey
+          )}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken: cleanToken }),
+          }
+        );
+        if (!resp.ok) return null;
+        const data = (await resp.json()) as {
+          users?: Array<{
+            localId?: string;
+            email?: string;
+            emailVerified?: boolean;
+            displayName?: string;
+            photoUrl?: string;
+          }>;
+        };
+        const user = data.users?.[0];
+        if (!user || !user.localId) return null;
+        return {
+          uid: user.localId,
+          email: user.email || '',
+          displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Google Player'),
+          photoUrl: user.photoUrl || '',
+        };
+      } catch {
+        return null;
+      }
+    },
     hydrateAdminConfig: async (adminIdToken: string) => {
       await hydrateEnvConfigFromFirestore(adminIdToken, false);
     },
@@ -3433,9 +3647,45 @@ export function createApiApp(): express.Express {
     }
   }
 
-  app.get('/api/polls/state', (req, res) => {
+  const POLL_VOTER_COOKIE = 'tu_poll_voter';
+
+  function isHttpsRequest(req: express.Request): boolean {
+    const proto = typeof req.headers['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].split(',')[0]?.trim().toLowerCase()
+      : '';
+    return proto === 'https' || req.secure;
+  }
+
+  function resolveOrIssuePollVoterToken(req: express.Request, res: express.Response): string {
+    const existing = typeof req.cookies?.[POLL_VOTER_COOKIE] === 'string'
+      ? String(req.cookies[POLL_VOTER_COOKIE]).trim()
+      : '';
+    if (/^[a-zA-Z0-9_-]{24,96}$/.test(existing)) {
+      return existing;
+    }
+    const freshToken = crypto.randomBytes(24).toString('base64url');
+    const secure = isHttpsRequest(req);
+    res.cookie(POLL_VOTER_COOKIE, freshToken, {
+      httpOnly: true,
+      secure,
+      sameSite: secure ? 'none' : 'lax',
+      path: '/',
+      maxAge: 365 * 24 * 60 * 60 * 1000,
+    });
+    return freshToken;
+  }
+
+  app.get('/api/polls/state', async (req, res) => {
     const clientIp = extractTrustedClientIp(req);
-    const state = getPublicPollStateForIp(clientIp);
+    const voterToken = resolveOrIssuePollVoterToken(req, res);
+    const verifiedUser = req.headers.authorization?.startsWith('Bearer ')
+      ? await verifyBearerToken(req)
+      : null;
+    const state = getPublicPollStateForVoter({
+      rawClientIp: clientIp,
+      voterToken,
+      userUid: verifiedUser?.uid,
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
@@ -3481,10 +3731,19 @@ export function createApiApp(): express.Express {
     }
 
     const clientIp = extractTrustedClientIp(req);
-    const result = castIpPollVote({
+    const voterToken = resolveOrIssuePollVoterToken(req, res);
+    const verifiedUser = req.headers.authorization?.startsWith('Bearer ')
+      ? await verifyBearerToken(req)
+      : null;
+
+    const result = castPollVote({
       pollId,
       optionId: parsedBody.data.optionId,
-      rawClientIp: clientIp,
+      identity: {
+        rawClientIp: clientIp,
+        voterToken,
+        userUid: verifiedUser?.uid,
+      },
       validOptionIds: pollMeta.optionIds,
       allowChangeVote: pollMeta.allowChangeVote,
     });

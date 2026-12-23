@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../../firebase';
 import { saveRecruitmentConfig } from '../../services/firestoreService';
-import type { PlayerProfile, RecruitmentConfig } from '../../types';
+import type { PlayerProfile, RecruitmentConfig, UnregisteredPlayerRecord } from '../../types';
 import {
   buildPluginBundleZipBytes,
   buildPluginCurlCommands,
@@ -101,6 +101,10 @@ interface AdminVerificationSummary {
   };
   pendingCodes: PendingCodeRow[];
   profiles: PlayerProfile[];
+  unregisteredUsers?: UnregisteredPlayerRecord[];
+  registeredCount?: number;
+  unregisteredCount?: number;
+  pendingCodeCount?: number;
 }
 
 interface DiscordGuildOption {
@@ -186,6 +190,9 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [unverifyRemoveRole, setUnverifyRemoveRole] = useState(true);
   const [unverifyResetNickname, setUnverifyResetNickname] = useState(false);
   const [profileSearchQuery, setProfileSearchQuery] = useState('');
+  const [usersTab, setUsersTab] = useState<'all' | 'registered' | 'unregistered'>('all');
+  const [removingUnregId, setRemovingUnregId] = useState<string | null>(null);
+  const [generatingCodeFor, setGeneratingCodeFor] = useState<string | null>(null);
 
   const [simIgn, setSimIgn] = useState('KarthikMC');
   const [simEdition, setSimEdition] = useState<'java' | 'bedrock'>('java');
@@ -802,6 +809,75 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       `${profile.minecraftName} (@${profile.discordUsername})`,
       profile.id
     );
+  };
+
+  const handleGenerateCodeForUnregistered = async (entry: UnregisteredPlayerRecord) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setGeneratingCodeFor(entry.id);
+    setSummaryError(null);
+    setActionNotice(null);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/admin/verification/simulate-code', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          minecraftName: entry.minecraftName,
+          edition: entry.edition,
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        pendingCode?: PendingCodeRow;
+        titleGradient?: TitleGradientPayload;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok || !data.pendingCode) {
+        throw new Error(data.error || 'Could not generate code.');
+      }
+      setSimulatedCode(data.pendingCode);
+      setSimulatedGradient(data.titleGradient || null);
+      setActionNotice(
+        `Generated verification code ${data.pendingCode.code} for ${entry.minecraftName}.`
+      );
+      await loadSummary();
+    } catch (err) {
+      setSummaryError(err instanceof Error ? err.message : 'Failed to generate code.');
+    } finally {
+      setGeneratingCodeFor(null);
+    }
+  };
+
+  const handleRemoveUnregistered = async (entry: UnregisteredPlayerRecord) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setRemovingUnregId(entry.id);
+    setSummaryError(null);
+    setActionNotice(null);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch(
+        `/api/admin/verification/unregistered/${encodeURIComponent(entry.id)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const data = (await resp.json()) as { ok?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not remove unregistered player.');
+      }
+      setActionNotice(`Removed ${entry.minecraftName} from unregistered list.`);
+      await loadSummary();
+    } catch (err) {
+      setSummaryError(err instanceof Error ? err.message : 'Failed to remove player.');
+    } finally {
+      setRemovingUnregId(null);
+    }
   };
 
   const cardClass =
@@ -2061,12 +2137,12 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
           </form>
         </div>
 
-        {/* Verified Profiles & Pending Codes List */}
+        {/* Registered & Unregistered Users Manager */}
         <div className="space-y-4 pt-2 border-t-2 border-zinc-900/10 dark:border-zinc-700">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-poster text-2xl font-extrabold uppercase inline-flex items-center gap-2">
               <Users className="w-5 h-5 site-accent-text" />
-              Verified Linked Profiles ({summary?.profiles.length || 0})
+              Registered &amp; Unregistered Users
             </h3>
             <div className="flex flex-wrap gap-2">
               {summary && summary.profiles.length > 0 && (
@@ -2091,6 +2167,77 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
             </div>
           </div>
 
+          {/* Summary KPI Strip */}
+          <div className="grid grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => setUsersTab('registered')}
+              className={`cursor-pointer text-left rounded-2xl border-2 px-4 py-3 transition-colors ${
+                usersTab === 'registered'
+                  ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40'
+                  : 'site-ink-border site-surface-bg dark:bg-[#241A1F]'
+              }`}
+            >
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                Registered Users
+              </p>
+              <p className="font-poster text-2xl sm:text-3xl font-extrabold leading-none mt-1 text-zinc-950 dark:text-white tabular-nums">
+                {summary?.registeredCount ?? summary?.profiles.length ?? 0}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setUsersTab('unregistered')}
+              className={`cursor-pointer text-left rounded-2xl border-2 px-4 py-3 transition-colors ${
+                usersTab === 'unregistered'
+                  ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40'
+                  : 'site-ink-border site-surface-bg dark:bg-[#241A1F]'
+              }`}
+            >
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                Unregistered Users
+              </p>
+              <p className="font-poster text-2xl sm:text-3xl font-extrabold leading-none mt-1 text-zinc-950 dark:text-white tabular-nums">
+                {summary?.unregisteredCount ?? summary?.unregisteredUsers?.length ?? 0}
+              </p>
+            </button>
+            <div className="rounded-2xl border-2 site-ink-border site-surface-bg dark:bg-[#241A1F] px-4 py-3">
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                Active Codes
+              </p>
+              <p className="font-poster text-2xl sm:text-3xl font-extrabold leading-none mt-1 text-zinc-950 dark:text-white tabular-nums">
+                {summary?.pendingCodeCount ?? summary?.pendingCodes.length ?? 0}
+              </p>
+            </div>
+          </div>
+
+          {/* Tab Switcher */}
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { id: 'all', label: 'All Users' },
+                { id: 'registered', label: `Registered (${summary?.profiles.length || 0})` },
+                {
+                  id: 'unregistered',
+                  label: `Unregistered (${summary?.unregisteredUsers?.length || 0})`,
+                },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setUsersTab(tab.id)}
+                className={`cursor-pointer px-3.5 py-1.5 site-btn-radius border-2 text-xs font-extrabold uppercase transition-colors ${
+                  usersTab === tab.id
+                    ? 'site-accent-bg site-ink-border text-white'
+                    : 'bg-white dark:bg-[#241A1F] site-ink-border text-zinc-800 dark:text-zinc-200 hover:border-emerald-600'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
           {/* Admin Manual Unverify Control */}
           <form
             onSubmit={(e) => {
@@ -2105,7 +2252,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
                 Unverify User (Admin Action)
               </div>
               <span className="text-[11px] text-zinc-600 dark:text-zinc-400">
-                Clears pending codes and marks the player unverified in Minecraft immediately.
+                Moves the player to Unregistered Users immediately and clears pending codes.
               </span>
             </div>
 
@@ -2154,15 +2301,15 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
             </div>
           </form>
 
-          {summary && summary.profiles.length > 0 && (
+          {summary && (summary.profiles.length > 0 || (summary.unregisteredUsers?.length || 0) > 0) && (
             <div className="relative">
               <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
-                aria-label="Filter verified players"
+                aria-label="Filter registered and unregistered players"
                 value={profileSearchQuery}
                 onChange={(e) => setProfileSearchQuery(e.target.value)}
-                placeholder="Filter verified players by Minecraft IGN, Discord @username, ID, or clan..."
+                placeholder="Filter by Minecraft IGN, Discord @username, ID, code, or clan..."
                 className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] pl-10 pr-3.5 py-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
@@ -2171,117 +2318,280 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
           {loadingSummary ? (
             <div className="py-6 flex items-center gap-2 text-sm font-bold text-zinc-600">
               <Loader2 className="w-4 h-4 animate-spin site-accent-text" />
-              Loading verification records...
-            </div>
-          ) : !summary || summary.profiles.length === 0 ? (
-            <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border rounded-2xl p-6 text-center text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
-              No verified Minecraft + Discord player profiles yet. Generate a test code above or run{' '}
-              <code className="font-mono font-bold">{serverCommandHint}</code> in-game!
+              Loading registered and unregistered player records...
             </div>
           ) : (() => {
             const needle = profileSearchQuery.trim().toLowerCase().replace(/^@/, '');
+            const allProfiles = summary?.profiles || [];
+            const allUnreg = summary?.unregisteredUsers || [];
             const filteredProfiles = needle
-              ? summary.profiles.filter((p) => {
+              ? allProfiles.filter((p) => {
                   const fields = [
                     p.minecraftName,
                     p.minecraftUuid,
                     p.discordUsername,
                     p.discordId,
+                    p.discordGlobalName || '',
                     p.clan || '',
+                    p.authMethod || '',
                   ];
                   return fields.some((val) => val.toLowerCase().includes(needle));
                 })
-              : summary.profiles;
+              : allProfiles;
 
-            if (filteredProfiles.length === 0) {
-              return (
-                <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border rounded-2xl p-6 text-center text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
-                  No verified players match &ldquo;{profileSearchQuery.trim()}&rdquo;.
-                </div>
-              );
-            }
+            const filteredUnreg = needle
+              ? allUnreg.filter((u) => {
+                  const fields = [
+                    u.minecraftName,
+                    u.minecraftUuid || '',
+                    u.activeCode || '',
+                    u.reason || '',
+                  ];
+                  return fields.some((val) => val.toLowerCase().includes(needle));
+                })
+              : allUnreg;
+
+            const showRegistered = usersTab === 'all' || usersTab === 'registered';
+            const showUnregistered = usersTab === 'all' || usersTab === 'unregistered';
 
             return (
-              <div className="overflow-x-auto border-2 site-ink-border rounded-2xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="site-surface-bg dark:bg-[#241A1F] border-b-2 site-ink-border uppercase font-extrabold">
-                    <tr>
-                      <th className="px-4 py-3">Minecraft IGN</th>
-                      <th className="px-4 py-3">Discord Account</th>
-                      <th className="px-4 py-3">Bot Nickname Sync</th>
-                      <th className="px-4 py-3">Clan / Mode</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-900/10 dark:divide-zinc-700">
-                    {filteredProfiles.map((profile) => (
-                      <tr key={profile.id} className="hover:bg-zinc-50 dark:hover:bg-[#241A1F]/60">
-                        <td className="px-4 py-3 font-mono font-extrabold text-zinc-950 dark:text-white">
-                          {profile.minecraftName}{' '}
-                          <span className="text-[10px] uppercase opacity-60">
-                            ({profile.edition})
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="font-bold">@{profile.discordUsername}</span>{' '}
-                          <span className="font-mono opacity-65">({profile.discordId})</span>
-                        </td>
-                        <td className="px-4 py-3">
-                          {profile.discordSyncedNickname ? (
-                            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                              {profile.discordSyncedNickname}
-                            </span>
-                          ) : (
-                            <span
-                              title={profile.discordNicknameSyncNote || ''}
-                              className="font-mono opacity-75"
-                            >
-                              {profile.discordNicknameSyncStatus || 'pending'}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          {profile.clan || '—'} · {profile.favoriteMode || 'Survival'}
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-2.5 whitespace-nowrap">
-                          <button
-                            type="button"
-                            disabled={resyncingId === profile.id}
-                            onClick={() => void handleResyncSingleNickname(profile)}
-                            className="cursor-pointer inline-flex items-center gap-1 font-bold text-sky-700 dark:text-sky-400 hover:underline"
-                          >
-                            <RefreshCw
-                              className={`w-3 h-3 ${resyncingId === profile.id ? 'animate-spin' : ''}`}
-                            />
-                            Sync Name
-                          </button>
-                          <a
-                            href={`/verify?player=${encodeURIComponent(profile.minecraftName)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-bold site-accent-text hover:underline"
-                          >
-                            Profile <ExternalLink className="w-3 h-3" />
-                          </a>
-                          <button
-                            type="button"
-                            disabled={unverifyingId !== null}
-                            onClick={() => void handleDeleteProfile(profile)}
-                            aria-label={`Unverify ${profile.minecraftName}`}
-                            className="cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1 font-bold text-rose-600 hover:underline"
-                          >
-                            {unverifyingId === profile.id ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Trash2 className="w-3 h-3" />
-                            )}
-                            Unverify
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="space-y-6">
+                {showRegistered && (
+                  <div className="space-y-2.5">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      Registered / Verified Users ({filteredProfiles.length})
+                    </h4>
+                    {filteredProfiles.length === 0 ? (
+                      <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border rounded-2xl p-6 text-center text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
+                        {needle
+                          ? `No registered users match "${profileSearchQuery.trim()}".`
+                          : `No verified Minecraft player profiles yet. Generate a test code above or run ${serverCommandHint} in-game!`}
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto border-2 site-ink-border rounded-2xl">
+                        <table className="w-full text-left text-xs">
+                          <thead className="site-surface-bg dark:bg-[#241A1F] border-b-2 site-ink-border uppercase font-extrabold">
+                            <tr>
+                              <th className="px-4 py-3">Minecraft IGN</th>
+                              <th className="px-4 py-3">Linked Account</th>
+                              <th className="px-4 py-3">Method</th>
+                              <th className="px-4 py-3">Bot Nickname Sync</th>
+                              <th className="px-4 py-3">Clan / Mode</th>
+                              <th className="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-900/10 dark:divide-zinc-700">
+                            {filteredProfiles.map((profile) => {
+                              const isGoogle = profile.authMethod === 'google' || profile.discordId.startsWith('google:');
+                              const isLookup = profile.authMethod === 'discord_lookup';
+                              return (
+                                <tr key={profile.id} className="hover:bg-zinc-50 dark:hover:bg-[#241A1F]/60">
+                                  <td className="px-4 py-3 font-mono font-extrabold text-zinc-950 dark:text-white">
+                                    {profile.minecraftName}{' '}
+                                    <span className="text-[10px] uppercase opacity-60">
+                                      ({profile.edition})
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <span className="font-bold">
+                                      {isGoogle ? profile.discordGlobalName : `@${profile.discordUsername}`}
+                                    </span>{' '}
+                                    <span className="font-mono opacity-65">
+                                      ({isGoogle ? 'Google ID' : profile.discordId})
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <span className={`font-extrabold uppercase text-[10px] ${
+                                      isGoogle
+                                        ? 'text-sky-700 dark:text-sky-400'
+                                        : isLookup
+                                        ? 'text-indigo-700 dark:text-indigo-400'
+                                        : 'text-emerald-700 dark:text-emerald-400'
+                                    }`}>
+                                      {isGoogle
+                                        ? 'Google ID'
+                                        : isLookup
+                                        ? 'Discord ID (In Server)'
+                                        : 'Discord OAuth'}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    {profile.discordSyncedNickname ? (
+                                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                        {profile.discordSyncedNickname}
+                                      </span>
+                                    ) : (
+                                      <span
+                                        title={profile.discordNicknameSyncNote || ''}
+                                        className="font-mono opacity-75"
+                                      >
+                                        {profile.discordNicknameSyncStatus || (isGoogle ? 'skipped' : 'pending')}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    {profile.clan || '—'} · {profile.favoriteMode || 'Survival'}
+                                  </td>
+                                  <td className="px-4 py-3 text-right space-x-2.5 whitespace-nowrap">
+                                    {!isGoogle && (
+                                      <button
+                                        type="button"
+                                        disabled={resyncingId === profile.id}
+                                        onClick={() => void handleResyncSingleNickname(profile)}
+                                        className="cursor-pointer inline-flex items-center gap-1 font-bold text-sky-700 dark:text-sky-400 hover:underline"
+                                      >
+                                        <RefreshCw
+                                          className={`w-3 h-3 ${resyncingId === profile.id ? 'animate-spin' : ''}`}
+                                        />
+                                        Sync Name
+                                      </button>
+                                    )}
+                                    <a
+                                      href={`/verify?player=${encodeURIComponent(profile.minecraftName)}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 font-bold site-accent-text hover:underline"
+                                    >
+                                      Profile <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                    <button
+                                      type="button"
+                                      disabled={unverifyingId !== null}
+                                      onClick={() => void handleDeleteProfile(profile)}
+                                      aria-label={`Unverify ${profile.minecraftName}`}
+                                      className="cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1 font-bold text-rose-600 hover:underline"
+                                    >
+                                      {unverifyingId === profile.id ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Trash2 className="w-3 h-3" />
+                                      )}
+                                      Unverify
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {showUnregistered && (
+                  <div className="space-y-2.5">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                      Unregistered / Unverified Users ({filteredUnreg.length})
+                    </h4>
+                    {filteredUnreg.length === 0 ? (
+                      <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border rounded-2xl p-6 text-center text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
+                        {needle
+                          ? `No unregistered users match "${profileSearchQuery.trim()}".`
+                          : 'No unregistered players right now. Players who join Minecraft without verifying, have pending /verify codes, or get unverified by an admin will appear here.'}
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto border-2 border-amber-500/50 rounded-2xl">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-amber-50 dark:bg-amber-950/30 border-b-2 border-amber-500/40 uppercase font-extrabold">
+                            <tr>
+                              <th className="px-4 py-3">Minecraft IGN</th>
+                              <th className="px-4 py-3">Status</th>
+                              <th className="px-4 py-3">Active Code</th>
+                              <th className="px-4 py-3">Last Seen</th>
+                              <th className="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-900/10 dark:divide-zinc-700">
+                            {filteredUnreg.map((entry) => {
+                              const statusLabel =
+                                entry.reason === 'pending_code'
+                                  ? 'Pending Code'
+                                  : entry.reason === 'admin_unverified'
+                                  ? 'Unverified by Admin'
+                                  : 'Not Registered';
+                              const statusColor =
+                                entry.reason === 'pending_code'
+                                  ? 'text-sky-700 dark:text-sky-400'
+                                  : entry.reason === 'admin_unverified'
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-amber-700 dark:text-amber-400';
+                              const lastSeenText = (() => {
+                                const d = new Date(entry.lastSeenAt);
+                                if (Number.isNaN(d.getTime())) return '—';
+                                return d.toLocaleString(undefined, {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                });
+                              })();
+                              return (
+                                <tr key={entry.id} className="hover:bg-zinc-50 dark:hover:bg-[#241A1F]/60">
+                                  <td className="px-4 py-3 font-mono font-extrabold text-zinc-950 dark:text-white">
+                                    {entry.minecraftName}{' '}
+                                    <span className="text-[10px] uppercase opacity-60">
+                                      ({entry.edition})
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <span className={`font-extrabold uppercase text-[10px] ${statusColor}`}>
+                                      {statusLabel}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3 font-mono">
+                                    {entry.activeCode ? (
+                                      <a
+                                        href={`/verify?code=${encodeURIComponent(entry.activeCode)}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-bold text-sky-700 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+                                      >
+                                        {entry.activeCode} <ExternalLink className="w-3 h-3" />
+                                      </a>
+                                    ) : (
+                                      <span className="opacity-55">No active code</span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3 opacity-80">{lastSeenText}</td>
+                                  <td className="px-4 py-3 text-right space-x-2.5 whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      disabled={generatingCodeFor === entry.id}
+                                      onClick={() => void handleGenerateCodeForUnregistered(entry)}
+                                      className="cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
+                                    >
+                                      {generatingCodeFor === entry.id ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <KeyRound className="w-3 h-3" />
+                                      )}
+                                      New Code
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={removingUnregId === entry.id}
+                                      onClick={() => void handleRemoveUnregistered(entry)}
+                                      aria-label={`Remove ${entry.minecraftName} from unregistered list`}
+                                      className="cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 font-bold text-rose-600 hover:underline"
+                                    >
+                                      {removingUnregId === entry.id ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Trash2 className="w-3 h-3" />
+                                      )}
+                                      Remove
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })()}
