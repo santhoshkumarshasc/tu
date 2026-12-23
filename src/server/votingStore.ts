@@ -17,6 +17,7 @@ export interface StoredCampaignVotes {
   totalVotes: number;
   votes: Record<string, StoredVoteBallot>;
   manualOffsets?: Record<string, number>;
+  countsAuthoritative?: boolean;
   updatedAt: string;
 }
 
@@ -115,6 +116,46 @@ function recomputeCounts(
     totalVotes += finalCount;
   }
   return { optionCounts, totalVotes };
+}
+
+function normalizeAuthoritativeCounts(
+  rawCounts: Record<string, number> | undefined,
+  validOptionIds?: string[]
+): {
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+} {
+  const optionCounts: Record<string, number> = {};
+  if (validOptionIds) {
+    for (const id of validOptionIds) {
+      optionCounts[id] = 0;
+    }
+  }
+  if (rawCounts && typeof rawCounts === 'object') {
+    for (const [id, rawVal] of Object.entries(rawCounts)) {
+      if (!id) continue;
+      optionCounts[id] =
+        typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.max(0, Math.floor(rawVal)) : 0;
+    }
+  }
+  let totalVotes = 0;
+  for (const val of Object.values(optionCounts)) {
+    totalVotes += val;
+  }
+  return { optionCounts, totalVotes };
+}
+
+function getEffectiveCampaignCounts(
+  campaign: StoredCampaignVotes,
+  validOptionIds?: string[]
+): {
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+} {
+  if (campaign.countsAuthoritative) {
+    return normalizeAuthoritativeCounts(campaign.optionCounts, validOptionIds);
+  }
+  return recomputeCounts(campaign.votes, validOptionIds, campaign.manualOffsets);
 }
 
 export function upsertCachedCampaignMeta(meta: CachedVotingCampaignMeta): void {
@@ -217,10 +258,9 @@ export function castVerifiedVote(params: {
   const previous = existingCampaign.votes[params.voterKey];
   if (previous) {
     if (previous.optionId === params.optionId) {
-      const { optionCounts, totalVotes } = recomputeCounts(
-        existingCampaign.votes,
-        params.validOptionIds,
-        existingCampaign.manualOffsets
+      const { optionCounts, totalVotes } = getEffectiveCampaignCounts(
+        existingCampaign,
+        params.validOptionIds
       );
       return {
         ok: true,
@@ -250,12 +290,37 @@ export function castVerifiedVote(params: {
     votedAt: new Date(nowMs).toISOString(),
   };
 
-  existingCampaign.votes[params.voterKey] = ballot;
-  const counts = recomputeCounts(
-    existingCampaign.votes,
-    params.validOptionIds,
-    existingCampaign.manualOffsets
-  );
+  // Migrate legacy manualOffsets campaigns seamlessly so new votes continue directly from current count
+  const hasLegacyOffsets =
+    !existingCampaign.countsAuthoritative &&
+    Boolean(existingCampaign.manualOffsets && Object.keys(existingCampaign.manualOffsets).length > 0);
+  if (hasLegacyOffsets) {
+    const seeded = recomputeCounts(
+      existingCampaign.votes,
+      params.validOptionIds,
+      existingCampaign.manualOffsets
+    );
+    existingCampaign.optionCounts = seeded.optionCounts;
+    existingCampaign.totalVotes = seeded.totalVotes;
+    existingCampaign.manualOffsets = {};
+    existingCampaign.countsAuthoritative = true;
+  }
+
+  let counts: { optionCounts: Record<string, number>; totalVotes: number };
+  if (existingCampaign.countsAuthoritative) {
+    const base = normalizeAuthoritativeCounts(existingCampaign.optionCounts, params.validOptionIds);
+    const nextCounts = { ...base.optionCounts };
+    if (previous && previous.optionId) {
+      nextCounts[previous.optionId] = Math.max(0, (nextCounts[previous.optionId] || 0) - 1);
+    }
+    nextCounts[params.optionId] = Math.max(0, (nextCounts[params.optionId] || 0) + 1);
+    counts = normalizeAuthoritativeCounts(nextCounts, params.validOptionIds);
+    existingCampaign.votes[params.voterKey] = ballot;
+  } else {
+    existingCampaign.votes[params.voterKey] = ballot;
+    counts = recomputeCounts(existingCampaign.votes, params.validOptionIds);
+  }
+
   existingCampaign.optionCounts = counts.optionCounts;
   existingCampaign.totalVotes = counts.totalVotes;
   existingCampaign.updatedAt = ballot.votedAt;
@@ -291,7 +356,7 @@ export function getVotingStateSnapshot(
     const campaign = store.campaigns[id];
     const meta = store.campaignMeta[id];
     if (campaign) {
-      const counts = recomputeCounts(campaign.votes, meta?.optionIds, campaign.manualOffsets);
+      const counts = getEffectiveCampaignCounts(campaign, meta?.optionIds);
       tallies[id] = counts;
       for (const key of voterKeys) {
         if (campaign.votes[key]) {
@@ -323,6 +388,7 @@ export function resetCampaignVotes(campaignId: string): void {
     totalVotes: 0,
     votes: {},
     manualOffsets: {},
+    countsAuthoritative: false,
     updatedAt: new Date().toISOString(),
   };
   persistStore(store);
@@ -359,18 +425,12 @@ export function setCampaignOptionCounts(params: {
     totalVotes: 0,
     votes: {},
     manualOffsets: {},
+    countsAuthoritative: false,
     updatedAt: new Date().toISOString(),
   };
 
-  const realCounts: Record<string, number> = {};
-  for (const ballot of Object.values(existingCampaign.votes)) {
-    if (!ballot || !ballot.optionId) continue;
-    realCounts[ballot.optionId] = (realCounts[ballot.optionId] || 0) + 1;
-  }
-
-  const nextOffsets: Record<string, number> = {
-    ...(existingCampaign.manualOffsets || {}),
-  };
+  const currentEffective = getEffectiveCampaignCounts(existingCampaign, effectiveValidOptionIds);
+  const nextCounts: Record<string, number> = { ...currentEffective.optionCounts };
 
   for (const [optId, rawTarget] of entries) {
     if (!/^[a-zA-Z0-9_-]{1,40}$/.test(optId)) {
@@ -382,17 +442,12 @@ export function setCampaignOptionCounts(params: {
     if (typeof rawTarget !== 'number' || !Number.isFinite(rawTarget)) {
       return { ok: false, status: 400, error: 'Vote counts must be valid numbers.' };
     }
-    const clampedTarget = Math.min(100_000, Math.max(0, Math.floor(rawTarget)));
-    const offset = clampedTarget - (realCounts[optId] || 0);
-    if (offset === 0) {
-      delete nextOffsets[optId];
-    } else {
-      nextOffsets[optId] = offset;
-    }
+    nextCounts[optId] = Math.min(100_000, Math.max(0, Math.floor(rawTarget)));
   }
 
-  const counts = recomputeCounts(existingCampaign.votes, effectiveValidOptionIds, nextOffsets);
-  existingCampaign.manualOffsets = nextOffsets;
+  const counts = normalizeAuthoritativeCounts(nextCounts, effectiveValidOptionIds);
+  existingCampaign.manualOffsets = {};
+  existingCampaign.countsAuthoritative = true;
   existingCampaign.optionCounts = counts.optionCounts;
   existingCampaign.totalVotes = counts.totalVotes;
   existingCampaign.updatedAt = new Date().toISOString();

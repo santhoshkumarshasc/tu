@@ -259,7 +259,7 @@ test('setCampaignOptionCounts updates custom totals cleanly without mutating rea
     });
     assert.equal(invalidOpt.ok, false);
 
-    // Lowering below real count clamps cleanly to requested value and reset clears offsets
+    // Lowering below real count sets displayed count to 0; next new vote MUST continue from 0 -> 1
     const lowered = setCampaignOptionCounts({
       campaignId: 'custom-counts',
       targetCounts: { alpha: 0, beta: 0 },
@@ -268,6 +268,46 @@ test('setCampaignOptionCounts updates custom totals cleanly without mutating rea
     assert.equal(lowered.ok, true);
     if (lowered.ok) {
       assert.equal(lowered.totalVotes, 0);
+    }
+
+    // Existing voter switching away keeps floor at 0 while incrementing target option to 1
+    const switchedAfterLower = castVerifiedVote({
+      campaignId: 'custom-counts',
+      voterKey: 'discord:10',
+      provider: 'discord',
+      displayName: 'RealVoter',
+      optionId: 'beta',
+      validOptionIds: ['alpha', 'beta'],
+      loginMode: 'both',
+      allowChangeVote: true,
+      status: 'active',
+      closesAtMs: null,
+    });
+    assert.equal(switchedAfterLower.ok, true);
+    if (switchedAfterLower.ok) {
+      assert.equal(switchedAfterLower.optionCounts.alpha, 0);
+      assert.equal(switchedAfterLower.optionCounts.beta, 1);
+      assert.equal(switchedAfterLower.totalVotes, 1);
+    }
+
+    // Brand new voter for alpha continues directly from 0 -> 1 (not swallowed by negative offset)
+    const freshAlphaVote = castVerifiedVote({
+      campaignId: 'custom-counts',
+      voterKey: 'discord:30',
+      provider: 'discord',
+      displayName: 'NewVoter',
+      optionId: 'alpha',
+      validOptionIds: ['alpha', 'beta'],
+      loginMode: 'both',
+      allowChangeVote: true,
+      status: 'active',
+      closesAtMs: null,
+    });
+    assert.equal(freshAlphaVote.ok, true);
+    if (freshAlphaVote.ok) {
+      assert.equal(freshAlphaVote.optionCounts.alpha, 1);
+      assert.equal(freshAlphaVote.optionCounts.beta, 1);
+      assert.equal(freshAlphaVote.totalVotes, 2);
     }
 
     resetCampaignVotes('custom-counts');
