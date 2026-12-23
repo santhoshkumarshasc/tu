@@ -36,6 +36,17 @@ import {
   subscribeToPollVoteUpdates,
 } from '../src/server/pollVoteStore.js';
 import {
+  createPollInStore,
+  deletePollFromStore,
+  getPollFromStore,
+  listAllPollsFromStore,
+  listPublicPollsFromStore,
+  patchPollInStore,
+  protectAllPollsInStore,
+  subscribeToPollConfigUpdates,
+  updatePollInStore,
+} from '../src/server/pollConfigStore.js';
+import {
   checkPortalStoreSnapshotsReady,
   pushPortalStoreSnapshotToSupabase,
 } from '../src/server/supabaseVoteDb.js';
@@ -5027,11 +5038,161 @@ export function createApiApp(): express.Express {
 
   const LEGACY_POLL_VOTER_COOKIE = 'tu_poll_voter';
 
+  const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+  const RESERVED_POLL_SLUGS = new Set([
+    'apply', 'track', 'status', 'admin', 'dashboard', 'verify', 'smp', 'leaderboard', 'polls',
+    'api', 'login', 'logout', 'new', 'create', 'edit', 'manage',
+  ]);
+
+  function isSafePollImageSrc(raw: string): boolean {
+    const val = raw.trim();
+    if (!val) return true;
+    if (val.startsWith('/') && !val.startsWith('//')) return true;
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(val)) return true;
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+
+  function isSafePollActionUrl(raw: string): boolean {
+    const val = raw.trim();
+    if (!val) return true;
+    if (val.startsWith('/') && !val.startsWith('//')) return val.length <= 300;
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+
+  const serverPollOptionSchema = z.object({
+    id: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,32}$/, 'Invalid option ID.'),
+    label: z.string().trim().min(1, 'Each option needs a label.').max(140),
+    subtitle: z.string().trim().max(200).optional().default(''),
+    emoji: z.string().trim().max(24).optional().default(''),
+    imageUrl: z
+      .string()
+      .trim()
+      .max(45_000, 'Option image is too large (keep under 45 KB or use a link).')
+      .refine((v) => isSafePollImageSrc(v), 'Invalid option image URL.')
+      .optional()
+      .default(''),
+    color: z.string().trim().regex(HEX_COLOR_RE, 'Option color must be a 6-digit hex code.'),
+  });
+
+  const serverPollDesignSchema = z.object({
+    cardStyle: z.enum(['poster', 'glass', 'neon_frame', 'minimal']),
+    optionRadius: z.enum(['sharp', 'rounded', 'pill']),
+    backgroundType: z.enum(['solid', 'gradient', 'mesh', 'pattern', 'image']),
+    bgColor1: z.string().trim().regex(HEX_COLOR_RE),
+    bgColor2: z.string().trim().regex(HEX_COLOR_RE),
+    bgPattern: z.enum(['none', 'grid', 'diagonal', 'dots']),
+    bgImageUrl: z
+      .string()
+      .trim()
+      .max(220_000)
+      .refine((v) => isSafePollImageSrc(v), 'Invalid background image URL.'),
+    bannerImageUrl: z
+      .string()
+      .trim()
+      .max(180_000)
+      .refine((v) => isSafePollImageSrc(v), 'Invalid banner image URL.')
+      .optional()
+      .default(''),
+    bgOverlayOpacity: z.number().int().min(20).max(90),
+    accentColor: z.string().trim().regex(HEX_COLOR_RE),
+    textTone: z.enum(['auto', 'light', 'dark']),
+    buttonAnimation: z.enum(['sheen_sweep', 'pulse_glow', 'slide_fill', 'bounce_pop', 'lift_3d']),
+    animationSpeed: z.enum(['slow', 'normal', 'fast']),
+  });
+
+  const serverPollBodySchema = z.object({
+    customSlug: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(48)
+      .refine(
+        (v) => !v || (/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(v) && !RESERVED_POLL_SLUGS.has(v)),
+        'Custom poll link may only use lowercase letters, numbers, and hyphens.'
+      )
+      .optional()
+      .default(''),
+    category: z.string().trim().max(40).optional().default('Community Poll'),
+    question: z.string().trim().min(3, 'Poll question must be at least 3 characters.').max(240),
+    description: z.string().trim().max(600).optional().default(''),
+    actionLinkLabel: z.string().trim().max(40).optional().default(''),
+    actionLinkUrl: z
+      .string()
+      .trim()
+      .max(300)
+      .refine((v) => isSafePollActionUrl(v), 'Custom link URL must use https://, http://, or /path.')
+      .optional()
+      .default(''),
+    options: z
+      .array(serverPollOptionSchema)
+      .min(2, 'A poll needs at least 2 options.')
+      .max(6, 'A poll can have up to 6 options.')
+      .refine((opts) => new Set(opts.map((o) => o.id)).size === opts.length, {
+        message: 'Poll options must have unique IDs.',
+      }),
+    status: z.enum(['active', 'closed', 'draft']),
+    pinned: z.boolean().optional().default(false),
+    allowChangeVote: z.boolean().optional().default(true),
+    resultsVisibility: z.enum(['always', 'after_vote']).optional().default('always'),
+    closesAt: z.string().trim().nullable().optional().default(null),
+    protectedFromDelete: z.boolean().optional().default(true),
+    archived: z.boolean().optional().default(false),
+    liveUpdateNote: z.string().trim().max(160).optional().default(''),
+    tags: z.array(z.string().trim().min(1).max(24)).max(6).optional().default([]),
+    design: serverPollDesignSchema,
+  });
+
+  const serverPollPatchSchema = z.object({
+    status: z.enum(['active', 'closed', 'draft']).optional(),
+    pinned: z.boolean().optional(),
+    protectedFromDelete: z.boolean().optional(),
+    archived: z.boolean().optional(),
+    closesAt: z.string().trim().nullable().optional(),
+  });
+
+  async function readPollMetaForVoting(pollId: string) {
+    const local = getPollFromStore(pollId);
+    if (local) {
+      const closesAtMs = local.closesAt ? Date.parse(local.closesAt) : null;
+      return {
+        exists: true,
+        status: local.status,
+        question: local.question,
+        customSlug: local.customSlug,
+        allowChangeVote: local.allowChangeVote,
+        closesAtMs: typeof closesAtMs === 'number' && Number.isFinite(closesAtMs) ? closesAtMs : null,
+        optionIds: local.options.map((o) => o.id),
+        optionLabels: Object.fromEntries(local.options.map((o) => [o.id, o.label])),
+      };
+    }
+    return readPublicPollFromFirestore(pollId);
+  }
+
   function clearLegacyPollVoterCookie(req: express.Request, res: express.Response): void {
     if (req.cookies?.[LEGACY_POLL_VOTER_COOKIE]) {
       res.clearCookie(LEGACY_POLL_VOTER_COOKIE, { path: '/' });
     }
   }
+
+  // Public server-store poll list (active + closed polls)
+  app.get('/api/polls', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      storage: 'server_store',
+      polls: listPublicPollsFromStore(),
+    });
+  });
 
   app.get('/api/polls/state', async (req, res) => {
     clearLegacyPollVoterCookie(req, res);
@@ -5106,6 +5267,10 @@ export function createApiApp(): express.Express {
       writeEvent('update', update);
     });
 
+    const unsubscribePolls = subscribeToPollConfigUpdates((configEvent) => {
+      writeEvent('polls_changed', configEvent);
+    });
+
     const heartbeat = setInterval(() => {
       if (!res.writableEnded) {
         res.write(': ping\n\n');
@@ -5119,10 +5284,235 @@ export function createApiApp(): express.Express {
       activePollStreamClients = Math.max(0, activePollStreamClients - 1);
       clearInterval(heartbeat);
       unsubscribe();
+      unsubscribePolls();
     };
 
     req.on('close', cleanup);
     res.on('close', cleanup);
+  });
+
+  // Lookup single public poll by ID or customSlug (registered after /state, /votes, /stream)
+  app.get('/api/polls/:pollId', (req, res) => {
+    const key = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(key)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+    const poll = getPollFromStore(key);
+    if (!poll || (poll.status !== 'active' && poll.status !== 'closed')) {
+      res.status(404).json({ error: 'Poll not found.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, poll });
+  });
+
+  // Admin server-store poll CRUD routes (verified Firebase Auth + poll permissions)
+  app.get('/api/admin/polls', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      storage: 'server_store',
+      polls: listAllPollsFromStore(),
+    });
+  });
+
+  app.post('/api/admin/polls', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const parsed = serverPollBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+    const pollId = `poll_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const closesAtIso =
+      parsed.data.closesAt && Number.isFinite(Date.parse(parsed.data.closesAt))
+        ? new Date(Date.parse(parsed.data.closesAt)).toISOString()
+        : null;
+    const result = createPollInStore({
+      id: pollId,
+      customSlug: parsed.data.customSlug,
+      category: parsed.data.category,
+      question: parsed.data.question,
+      description: parsed.data.description,
+      actionLinkLabel: parsed.data.actionLinkLabel,
+      actionLinkUrl: parsed.data.actionLinkUrl,
+      options: parsed.data.options.map((o) => ({
+        id: o.id,
+        label: o.label,
+        subtitle: o.subtitle || '',
+        emoji: o.emoji || '',
+        imageUrl: o.imageUrl || '',
+        color: o.color.toUpperCase(),
+      })),
+      status: parsed.data.status,
+      pinned: parsed.data.pinned,
+      allowChangeVote: parsed.data.allowChangeVote,
+      resultsVisibility: parsed.data.resultsVisibility,
+      closesAt: closesAtIso,
+      protectedFromDelete: parsed.data.protectedFromDelete !== false,
+      archived: Boolean(parsed.data.archived),
+      liveUpdateNote: parsed.data.liveUpdateNote,
+      tags: Array.from(new Set(parsed.data.tags)).slice(0, 6),
+      design: {
+        ...parsed.data.design,
+        bannerImageUrl: parsed.data.design.bannerImageUrl || '',
+      },
+      createdBy: authResult.caller.uid,
+      updatedBy: authResult.caller.uid,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    if (result.poll.status === 'active') {
+      startPollSession(result.poll.id, {
+        closesAtMs: closesAtIso ? Date.parse(closesAtIso) : null,
+        reset: false,
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({ ok: true, poll: result.poll });
+  });
+
+  app.put('/api/admin/polls/:pollId', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const pollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+    const parsed = serverPollBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+    const closesAtIso =
+      parsed.data.closesAt && Number.isFinite(Date.parse(parsed.data.closesAt))
+        ? new Date(Date.parse(parsed.data.closesAt)).toISOString()
+        : null;
+    const result = updatePollInStore(
+      pollId,
+      {
+        customSlug: parsed.data.customSlug,
+        category: parsed.data.category,
+        question: parsed.data.question,
+        description: parsed.data.description,
+        actionLinkLabel: parsed.data.actionLinkLabel,
+        actionLinkUrl: parsed.data.actionLinkUrl,
+        options: parsed.data.options.map((o) => ({
+          id: o.id,
+          label: o.label,
+          subtitle: o.subtitle || '',
+          emoji: o.emoji || '',
+          imageUrl: o.imageUrl || '',
+          color: o.color.toUpperCase(),
+        })),
+        status: parsed.data.status,
+        pinned: parsed.data.pinned,
+        allowChangeVote: parsed.data.allowChangeVote,
+        resultsVisibility: parsed.data.resultsVisibility,
+        closesAt: closesAtIso,
+        protectedFromDelete: parsed.data.protectedFromDelete,
+        archived: Boolean(parsed.data.archived),
+        liveUpdateNote: parsed.data.liveUpdateNote,
+        tags: Array.from(new Set(parsed.data.tags)).slice(0, 6),
+        design: {
+          ...parsed.data.design,
+          bannerImageUrl: parsed.data.design.bannerImageUrl || '',
+        },
+        updatedBy: authResult.caller.uid,
+      },
+      authResult.caller.uid
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    if (result.poll.status === 'active' && !result.poll.archived) {
+      startPollSession(pollId, {
+        closesAtMs: closesAtIso ? Date.parse(closesAtIso) : null,
+        reset: false,
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, poll: result.poll });
+  });
+
+  app.post('/api/admin/polls/protect-all', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const updatedCount = protectAllPollsInStore(authResult.caller.uid);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, updatedCount });
+  });
+
+  app.patch('/api/admin/polls/:pollId', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const pollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+    const parsed = serverPollPatchSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+    const result = patchPollInStore(pollId, parsed.data, authResult.caller.uid);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    if (result.poll.status === 'active' && !result.poll.archived) {
+      startPollSession(pollId, {
+        closesAtMs: result.poll.closesAt ? Date.parse(result.poll.closesAt) : null,
+        reset: false,
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, poll: result.poll });
+  });
+
+  app.delete('/api/admin/polls/:pollId', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const pollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+    const result = deletePollFromStore(pollId);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    resetPollVotesInStore(pollId);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, deletedId: result.deletedId });
   });
 
   app.post('/api/polls/:pollId/vote', pollVoteLimiter, async (req, res) => {
@@ -5143,7 +5533,7 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const pollMeta = await readPublicPollFromFirestore(pollId);
+    const pollMeta = await readPollMetaForVoting(pollId);
     if (!pollMeta) {
       res.status(503).json({ error: 'Unable to verify poll status right now. Please try again.' });
       return;
@@ -5704,7 +6094,7 @@ export function createApiApp(): express.Express {
     const pollAlertCfg = getPollAlertConfig();
     if (pollAlertCfg.enabled && pollAlertCfg.notifyOnReset) {
       const origin = resolveAppOrigin(req);
-      void readPublicPollFromFirestore(pollId).then((meta) => {
+      void readPollMetaForVoting(pollId).then((meta) => {
         const slug = meta?.customSlug || pollId;
         return dispatchPollDiscordAlert({
           eventType: 'reset',
@@ -5760,7 +6150,7 @@ export function createApiApp(): express.Express {
     }
 
     const { optionId, delta, validOptionIds: requestedValidOptionIds } = parsedBody.data;
-    const pollMeta = await readPublicPollFromFirestore(pollId);
+    const pollMeta = await readPollMetaForVoting(pollId);
 
     let effectiveValidOptionIds = requestedValidOptionIds;
     if (pollMeta && pollMeta.exists && pollMeta.status !== 'draft' && pollMeta.optionIds.length > 0) {

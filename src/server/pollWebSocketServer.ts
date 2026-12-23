@@ -5,6 +5,10 @@ import {
   subscribeToPollVoteUpdates,
   type PollVoteStreamEvent,
 } from './pollVoteStore.js';
+import {
+  subscribeToPollConfigUpdates,
+  type PollConfigStreamEvent,
+} from './pollConfigStore.js';
 
 const WS_PATH = '/api/polls/ws';
 const MAX_WS_CLIENTS = 250;
@@ -68,6 +72,16 @@ export function attachPollWebSocketServer(server: http.Server): {
     const frame = {
       type: 'update',
       data: update,
+    };
+    for (const client of wss.clients) {
+      safeSend(client, frame);
+    }
+  });
+
+  const unsubscribeConfigs = subscribeToPollConfigUpdates((configEvent: PollConfigStreamEvent) => {
+    const frame = {
+      type: 'polls_changed',
+      data: configEvent,
     };
     for (const client of wss.clients) {
       safeSend(client, frame);
@@ -174,6 +188,7 @@ export function attachPollWebSocketServer(server: http.Server): {
   const close = () => {
     clearInterval(heartbeat);
     unsubscribeUpdates();
+    unsubscribeConfigs();
     server.off('upgrade', onUpgrade);
     for (const client of wss.clients) {
       try {

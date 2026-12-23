@@ -281,6 +281,25 @@ const KNOWN_STORES: readonly StoreDescriptor[] = [
     },
   },
   {
+    id: 'polls',
+    label: 'Community Polls (Server Store)',
+    fileName: 'polls.json',
+    summarize: (d) => {
+      const polls = d.polls && typeof d.polls === 'object' ? Object.keys(d.polls as Record<string, unknown>).length : 0;
+      return `${polls} poll${polls === 1 ? '' : 's'} saved`;
+    },
+  },
+  {
+    id: 'poll-votes',
+    label: 'Community Poll Votes (Server Store)',
+    fileName: 'poll-votes.json',
+    summarize: (d) => {
+      const sessions = d.sessions && typeof d.sessions === 'object' ? Object.values(d.sessions as Record<string, { totalVotes?: number }>) : [];
+      const total = sessions.reduce((sum, s) => sum + (typeof s?.totalVotes === 'number' ? s.totalVotes : 0), 0);
+      return `${sessions.length} poll${sessions.length === 1 ? '' : 's'} · ${total} vote${total === 1 ? '' : 's'}`;
+    },
+  },
+  {
     id: 'discord-relay',
     label: 'Discord Notification Relay',
     fileName: 'discord-relay.json',

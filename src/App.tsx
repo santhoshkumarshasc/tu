@@ -28,6 +28,8 @@ import {
 } from './types';
 import {
   castIpCommunityPollVote,
+  fetchAdminPollsFromServer,
+  fetchPublicPollsFromServer,
   fetchPublicPollState,
   getAdminSessionInfo,
   loadCachedRecruitmentConfig,
@@ -37,7 +39,6 @@ import {
   mapAdminInviteDoc,
   mapCustomAdminDoc,
   mapDiscordConfigDoc,
-  mapPollDoc,
   mapRecruitmentConfigDoc,
   mergePollWithTallies,
   recordCurrentGoogleLogin,
@@ -633,19 +634,11 @@ export function App() {
       setDiscordConfig(null);
     }
 
-    if (adminPermissions.customizeSite || adminPermissions.managePrograms) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'polls'), limit(500)),
-          (snap) => {
-            const sorted = snap.docs
-              .map((d) => mapPollDoc(d.data(), d.id))
-              .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
-            setAdminPolls(sorted);
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'polls')
-        )
-      );
+    const canManagePolls = Boolean(adminPermissions.customizeSite || adminPermissions.managePrograms);
+    if (canManagePolls) {
+      void fetchAdminPollsFromServer().then((list) => {
+        setAdminPolls(list);
+      });
     } else {
       setAdminPolls([]);
     }
@@ -655,30 +648,30 @@ export function App() {
     };
   }, [authReady, uid, isAdmin, adminPermissions]);
 
-  // Public real-time Community Polls listener (active + closed polls)
+  const canManageAdminPolls = Boolean(
+    isAdmin && adminPermissions && (adminPermissions.customizeSite || adminPermissions.managePrograms)
+  );
+  const canManageAdminPollsRef = useRef(canManageAdminPolls);
+  canManageAdminPollsRef.current = canManageAdminPolls;
+
+  const refreshAllPolls = async () => {
+    const publicList = await fetchPublicPollsFromServer();
+    setPublicPolls(publicList);
+    if (canManageAdminPollsRef.current) {
+      const adminList = await fetchAdminPollsFromServer();
+      setAdminPolls(adminList);
+    }
+  };
+
+  // Load public Community Polls from backend server store
   useEffect(() => {
-    const q = query(
-      collection(db, 'polls'),
-      where('status', 'in', ['active', 'closed']),
-      limit(500)
-    );
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const mapped = snap.docs
-          .map((d) => mapPollDoc(d.data(), d.id))
-          .sort((a, b) => {
-            if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-            if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
-            return (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0);
-          });
-        setPublicPolls(mapped);
-      },
-      () => {
-        // Ignore transient offline errors on public poll listener
-      }
-    );
-    return () => unsub();
+    let cancelled = false;
+    void fetchPublicPollsFromServer().then((list) => {
+      if (!cancelled) setPublicPolls(list);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Record website Google logins once per authenticated user session
@@ -706,12 +699,8 @@ export function App() {
     };
   }, [publicPolls.length, adminPolls.length, user?.uid]);
 
-  const hasAnyPolls = publicPolls.length > 0 || adminPolls.length > 0;
-
-  // Live Vote Data Sync via Server-Sent Events + fallback resync + tab visibility/focus resync
+  // Live Poll & Vote Sync via WebSocket (with SSE fallback) + reconnect / tab visibility resync
   useEffect(() => {
-    if (!hasAnyPolls) return;
-
     const unsubscribeStream = subscribeToLivePollStream({
       onSnapshot: (tallies) => {
         setPollTallies(tallies);
@@ -727,13 +716,19 @@ export function App() {
           });
         }
       },
+      onPollsChanged: () => {
+        void refreshAllPolls();
+        void refreshPollVoteState();
+      },
       onReconnect: () => {
+        void refreshAllPolls();
         void refreshPollVoteState();
       },
     });
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
+        void refreshAllPolls();
         void refreshPollVoteState();
       }
     };
@@ -746,7 +741,7 @@ export function App() {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [hasAnyPolls]);
+  }, []);
 
   const navigateTo = (nextView: ViewMode) => {
     setAuthError(null);

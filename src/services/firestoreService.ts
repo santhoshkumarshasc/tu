@@ -3406,6 +3406,117 @@ export interface SaveCommunityPollInput {
   design: PollDesignConfig;
 }
 
+function mapServerPollRecord(raw: Record<string, unknown>): CommunityPoll {
+  const toIsoDate = (v: unknown): Date | null => {
+    if (typeof v === 'string' && v.trim()) {
+      const ms = Date.parse(v);
+      return Number.isFinite(ms) ? new Date(ms) : null;
+    }
+    return toDate(v);
+  };
+  const rawOptions = Array.isArray(raw.options) ? raw.options : [];
+  const options: PollOption[] = rawOptions.map((o, idx) => {
+    const item = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
+    return {
+      id: String(item.id || `opt_${idx + 1}`),
+      label: String(item.label || `Option ${idx + 1}`),
+      subtitle: String(item.subtitle || ''),
+      emoji: String(item.emoji || ''),
+      imageUrl: typeof item.imageUrl === 'string' ? item.imageUrl : '',
+      color: typeof item.color === 'string' ? item.color : '#22C55E',
+    };
+  });
+  return {
+    id: String(raw.id || ''),
+    customSlug: String(raw.customSlug || ''),
+    category: String(raw.category || 'Community Poll'),
+    question: String(raw.question || ''),
+    description: String(raw.description || ''),
+    actionLinkLabel: String(raw.actionLinkLabel || ''),
+    actionLinkUrl: String(raw.actionLinkUrl || ''),
+    options,
+    optionCounts:
+      raw.optionCounts && typeof raw.optionCounts === 'object'
+        ? (raw.optionCounts as Record<string, number>)
+        : {},
+    totalVotes: typeof raw.totalVotes === 'number' && Number.isFinite(raw.totalVotes) ? raw.totalVotes : 0,
+    status: raw.status === 'closed' || raw.status === 'draft' ? raw.status : 'active',
+    pinned: Boolean(raw.pinned),
+    allowChangeVote: raw.allowChangeVote !== false,
+    resultsVisibility: raw.resultsVisibility === 'after_vote' ? 'after_vote' : 'always',
+    closesAt: toIsoDate(raw.closesAt),
+    protectedFromDelete: raw.protectedFromDelete !== false,
+    archived: Boolean(raw.archived),
+    liveUpdateNote: String(raw.liveUpdateNote || ''),
+    tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [],
+    revision: typeof raw.revision === 'number' && Number.isFinite(raw.revision) ? raw.revision : 1,
+    design: normalizePollDesign(raw.design as Partial<PollDesignConfig>),
+    createdBy: String(raw.createdBy || ''),
+    updatedBy: String(raw.updatedBy || ''),
+    createdAt: toIsoDate(raw.createdAt),
+    updatedAt: toIsoDate(raw.updatedAt),
+  };
+}
+
+export async function fetchPublicPollsFromServer(): Promise<CommunityPoll[]> {
+  try {
+    const resp = await fetch('/api/polls', { cache: 'no-store' });
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as { ok?: boolean; polls?: Record<string, unknown>[] };
+    if (!Array.isArray(json.polls)) return [];
+    return json.polls.map((p) => mapServerPollRecord(p)).filter((p) => Boolean(p.id));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAdminPollsFromServer(): Promise<CommunityPoll[]> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) return [];
+  try {
+    const token = await caller.getIdToken();
+    const resp = await fetch('/api/admin/polls', {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as { ok?: boolean; polls?: Record<string, unknown>[] };
+    if (!Array.isArray(json.polls)) return [];
+    return json.polls.map((p) => mapServerPollRecord(p)).filter((p) => Boolean(p.id));
+  } catch {
+    return [];
+  }
+}
+
+async function callAdminPollApi<T>(
+  path: string,
+  options: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown }
+): Promise<T> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  const token = await caller.getIdToken();
+  const resp = await fetch(path, {
+    method: options.method,
+    headers: {
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      Authorization: `Bearer ${token}`,
+    },
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+  let json: { ok?: boolean; error?: string } & Record<string, unknown> = {};
+  try {
+    json = (await resp.json()) as typeof json;
+  } catch {
+    // ignore malformed body
+  }
+  if (!resp.ok || json.ok === false) {
+    throw new Error(json.error || `Server poll request failed (${resp.status}).`);
+  }
+  return json as T;
+}
+
 export async function createCommunityPoll(input: SaveCommunityPollInput): Promise<CommunityPoll> {
   const caller = auth.currentUser;
   if (!caller || !caller.emailVerified) {
@@ -3429,7 +3540,6 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
     throw new Error(getFirstZodError(parsed));
   }
 
-  const pollId = makeSafeId('poll');
   const cleanOptions = parsed.data.options.map((opt, idx) => ({
     id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
     label: opt.label.trim().slice(0, 140),
@@ -3439,99 +3549,35 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
     color: opt.color.trim().toUpperCase(),
   }));
 
-  const optionCounts: Record<string, number> = {};
-  for (const opt of cleanOptions) {
-    optionCounts[opt.id] = 0;
-  }
-
-  const payload = {
-    id: pollId,
-    customSlug: (parsed.data.customSlug || '').trim().toLowerCase().slice(0, 48),
-    category: parsed.data.category.trim().slice(0, 40),
-    question: parsed.data.question.trim().slice(0, 240),
-    description: parsed.data.description.trim().slice(0, 600),
-    actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
-    actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
-    options: cleanOptions,
-    optionCounts,
-    totalVotes: 0,
-    status: parsed.data.status,
-    pinned: parsed.data.pinned,
-    allowChangeVote: parsed.data.allowChangeVote,
-    resultsVisibility: parsed.data.resultsVisibility,
-    closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
-    protectedFromDelete: parsed.data.protectedFromDelete !== false,
-    archived: Boolean(parsed.data.archived),
-    liveUpdateNote: (parsed.data.liveUpdateNote || '').trim().slice(0, 160),
-    tags: parsed.data.tags || [],
-    revision: 1,
-    design: {
-      ...parsed.data.design,
-      bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim(),
-    },
-    createdBy: caller.uid,
-    updatedBy: caller.uid,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  try {
-    await setDoc(doc(db, 'polls', pollId), payload);
-    if (payload.status === 'active') {
-      try {
-        const token = await caller.getIdToken();
-        await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/session`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            action: 'start',
-            closesAtMs: parsed.data.closesAt ? parsed.data.closesAt.getTime() : null,
-          }),
-        });
-      } catch {
-        // Ephemeral session initializes cleanly on first vote or sync
-      }
+  const data = await callAdminPollApi<{ ok: true; poll: Record<string, unknown> }>(
+    '/api/admin/polls',
+    {
+      method: 'POST',
+      body: {
+        customSlug: (parsed.data.customSlug || '').trim().toLowerCase().slice(0, 48),
+        category: parsed.data.category.trim().slice(0, 40),
+        question: parsed.data.question.trim().slice(0, 240),
+        description: parsed.data.description.trim().slice(0, 600),
+        actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
+        actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
+        options: cleanOptions,
+        status: parsed.data.status,
+        pinned: parsed.data.pinned,
+        allowChangeVote: parsed.data.allowChangeVote,
+        resultsVisibility: parsed.data.resultsVisibility,
+        closesAt: parsed.data.closesAt ? parsed.data.closesAt.toISOString() : null,
+        protectedFromDelete: parsed.data.protectedFromDelete !== false,
+        archived: Boolean(parsed.data.archived),
+        liveUpdateNote: (parsed.data.liveUpdateNote || '').trim().slice(0, 160),
+        tags: parsed.data.tags || [],
+        design: {
+          ...parsed.data.design,
+          bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim(),
+        },
+      },
     }
-    void writeActivityLog({
-      category: 'config',
-      action: 'Community Poll Created',
-      targetId: pollId,
-      summary: `Created poll "${payload.question.slice(0, 90)}" (${payload.status}, delete-protected: ${payload.protectedFromDelete ? 'on' : 'off'}).`,
-    }).catch(() => {});
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `polls/${pollId}`);
-  }
-
-  return {
-    id: pollId,
-    customSlug: payload.customSlug,
-    category: payload.category,
-    question: payload.question,
-    description: payload.description,
-    actionLinkLabel: payload.actionLinkLabel,
-    actionLinkUrl: payload.actionLinkUrl,
-    options: cleanOptions,
-    optionCounts,
-    totalVotes: 0,
-    status: payload.status,
-    pinned: payload.pinned,
-    allowChangeVote: payload.allowChangeVote,
-    resultsVisibility: payload.resultsVisibility,
-    closesAt: parsed.data.closesAt,
-    protectedFromDelete: payload.protectedFromDelete,
-    archived: payload.archived,
-    liveUpdateNote: payload.liveUpdateNote,
-    tags: payload.tags,
-    revision: 1,
-    design: payload.design,
-    createdBy: caller.uid,
-    updatedBy: caller.uid,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
+  );
+  return mapServerPollRecord(data.poll);
 }
 
 export async function updateCommunityPoll(
@@ -3560,53 +3606,20 @@ export async function updateCommunityPoll(
     throw new Error(getFirstZodError(parsed));
   }
 
-  let nextRevision = 1;
-  let totalVotesPreserved = 0;
-  const pollRef = doc(db, 'polls', pollId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(pollRef);
-      if (!snap.exists()) {
-        throw new Error('Poll no longer exists.');
-      }
-      const existingData = snap.data() as Record<string, unknown>;
-      const existingCounts =
-        existingData.optionCounts && typeof existingData.optionCounts === 'object'
-          ? (existingData.optionCounts as Record<string, unknown>)
-          : {};
-      const existingRev =
-        typeof existingData.revision === 'number' && Number.isFinite(existingData.revision)
-          ? Math.max(0, Math.floor(existingData.revision))
-          : 0;
-      nextRevision = existingRev + 1;
+  const cleanOptions = parsed.data.options.map((opt, idx) => ({
+    id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
+    label: opt.label.trim().slice(0, 140),
+    subtitle: (opt.subtitle || '').trim().slice(0, 200),
+    emoji: (opt.emoji || '').trim().slice(0, 24),
+    imageUrl: (opt.imageUrl || '').trim(),
+    color: opt.color.trim().toUpperCase(),
+  }));
 
-      const cleanOptions = parsed.data.options.map((opt, idx) => ({
-        id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
-        label: opt.label.trim().slice(0, 140),
-        subtitle: (opt.subtitle || '').trim().slice(0, 200),
-        emoji: (opt.emoji || '').trim().slice(0, 24),
-        imageUrl: (opt.imageUrl || '').trim(),
-        color: opt.color.trim().toUpperCase(),
-      }));
-
-      const nextCounts: Record<string, number> = {};
-      let nextTotal = 0;
-      for (const opt of cleanOptions) {
-        const countVal = Number(existingCounts[opt.id] ?? 0);
-        const safeCount = Number.isFinite(countVal) && countVal >= 0 ? Math.floor(countVal) : 0;
-        nextCounts[opt.id] = safeCount;
-        nextTotal += safeCount;
-      }
-      totalVotesPreserved = nextTotal;
-
-      const nextProtected =
-        typeof input.protectedFromDelete === 'boolean'
-          ? input.protectedFromDelete
-          : typeof existingData.protectedFromDelete === 'boolean'
-          ? existingData.protectedFromDelete
-          : true;
-
-      tx.update(pollRef, {
+  const data = await callAdminPollApi<{ ok: true; poll: Record<string, unknown> }>(
+    `/api/admin/polls/${encodeURIComponent(pollId)}`,
+    {
+      method: 'PUT',
+      body: {
         customSlug: (parsed.data.customSlug || '').trim().toLowerCase().slice(0, 48),
         category: parsed.data.category.trim().slice(0, 40),
         question: parsed.data.question.trim().slice(0, 240),
@@ -3614,179 +3627,67 @@ export async function updateCommunityPoll(
         actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
         actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
         options: cleanOptions,
-        optionCounts: {},
-        totalVotes: 0,
         status: parsed.data.status,
         pinned: parsed.data.pinned,
         allowChangeVote: parsed.data.allowChangeVote,
         resultsVisibility: parsed.data.resultsVisibility,
-        closesAt: parsed.data.closesAt ? Timestamp.fromDate(parsed.data.closesAt) : null,
-        protectedFromDelete: nextProtected,
+        closesAt: parsed.data.closesAt ? parsed.data.closesAt.toISOString() : null,
+        protectedFromDelete:
+          typeof input.protectedFromDelete === 'boolean' ? input.protectedFromDelete : undefined,
         archived: Boolean(parsed.data.archived),
         liveUpdateNote: (parsed.data.liveUpdateNote || '').trim().slice(0, 160),
         tags: parsed.data.tags || [],
-        revision: nextRevision,
         design: {
           ...parsed.data.design,
           bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim(),
         },
-        updatedBy: caller.uid,
-        updatedAt: serverTimestamp(),
-      });
-    });
-
-    if (parsed.data.status !== 'active' || parsed.data.archived) {
-      try {
-        const token = await caller.getIdToken();
-        await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/session`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ action: 'end' }),
-        });
-      } catch {
-        // Best-effort ephemeral session cleanup
-      }
+      },
     }
-
-    void writeActivityLog({
-      category: 'config',
-      action: 'Community Poll Updated',
-      targetId: pollId,
-      summary: `Updated live poll "${parsed.data.question.slice(0, 90)}" (rev ${nextRevision}).`,
-    }).catch(() => {});
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
-  }
-  return { revision: nextRevision, totalVotesPreserved };
+  );
+  const saved = mapServerPollRecord(data.poll);
+  return { revision: saved.revision || 1, totalVotesPreserved: saved.totalVotes || 0 };
 }
 
 export async function setCommunityPollStatus(pollId: string, status: PollStatus): Promise<void> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  try {
-    await updateDoc(doc(db, 'polls', pollId), {
-      status,
-      updatedBy: caller.uid,
-      updatedAt: serverTimestamp(),
-    });
-    try {
-      const token = await caller.getIdToken();
-      await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/session`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          action: status === 'active' ? 'start' : 'end',
-        }),
-      });
-    } catch {
-      // Best-effort ephemeral session sync
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
-  }
+  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
+    method: 'PATCH',
+    body: { status },
+  });
 }
 
 export async function toggleCommunityPollPinned(pollId: string, pinned: boolean): Promise<void> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  try {
-    await updateDoc(doc(db, 'polls', pollId), {
-      pinned,
-      updatedBy: caller.uid,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
-  }
+  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
+    method: 'PATCH',
+    body: { pinned },
+  });
 }
 
 export async function toggleCommunityPollDeleteProtection(
   pollId: string,
   protectedFromDelete: boolean
 ): Promise<void> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  try {
-    await updateDoc(doc(db, 'polls', pollId), {
-      protectedFromDelete,
-      updatedBy: caller.uid,
-      updatedAt: serverTimestamp(),
-    });
-    void writeActivityLog({
-      category: 'config',
-      action: protectedFromDelete ? 'Poll Delete Protection Enabled' : 'Poll Delete Protection Unlocked',
-      targetId: pollId,
-      summary: `${protectedFromDelete ? 'Locked' : 'Unlocked'} delete protection for poll ${pollId}.`,
-    }).catch(() => {});
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
-  }
+  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
+    method: 'PATCH',
+    body: { protectedFromDelete },
+  });
 }
 
-export async function protectAllCommunityPolls(polls: CommunityPoll[]): Promise<number> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  const unprotected = polls.filter((p) => p.protectedFromDelete !== true);
-  if (unprotected.length === 0) return 0;
-  try {
-    for (let i = 0; i < unprotected.length; i += 400) {
-      const batch = writeBatch(db);
-      for (const poll of unprotected.slice(i, i + 400)) {
-        batch.update(doc(db, 'polls', poll.id), {
-          protectedFromDelete: true,
-          updatedBy: caller.uid,
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
-    }
-    void writeActivityLog({
-      category: 'config',
-      action: 'All Polls Protected',
-      targetId: 'polls',
-      summary: `Enabled never-auto-delete protection on ${unprotected.length} poll(s).`,
-    }).catch(() => {});
-    return unprotected.length;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, 'polls');
-  }
+export async function protectAllCommunityPolls(_polls: CommunityPoll[]): Promise<number> {
+  const data = await callAdminPollApi<{ ok: true; updatedCount: number }>(
+    '/api/admin/polls/protect-all',
+    { method: 'POST' }
+  );
+  return typeof data.updatedCount === 'number' ? data.updatedCount : 0;
 }
 
 export async function toggleCommunityPollArchived(pollId: string, archived: boolean): Promise<void> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  try {
-    await updateDoc(doc(db, 'polls', pollId), {
+  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
+    method: 'PATCH',
+    body: {
       archived,
       ...(archived ? { pinned: false, status: 'closed' as PollStatus } : {}),
-      updatedBy: caller.uid,
-      updatedAt: serverTimestamp(),
-    });
-    void writeActivityLog({
-      category: 'config',
-      action: archived ? 'Community Poll Archived' : 'Community Poll Restored',
-      targetId: pollId,
-      summary: `${archived ? 'Archived' : 'Restored'} poll ${pollId} without deleting votes.`,
-    }).catch(() => {});
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
-  }
+    },
+  });
 }
 
 export async function extendCommunityPollCloseTime(
@@ -3794,63 +3695,19 @@ export async function extendCommunityPollCloseTime(
   nextClosesAt: Date | null,
   reopenIfClosed = true
 ): Promise<void> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  try {
-    await updateDoc(doc(db, 'polls', pollId), {
-      closesAt: nextClosesAt ? Timestamp.fromDate(nextClosesAt) : null,
+  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
+    method: 'PATCH',
+    body: {
+      closesAt: nextClosesAt ? nextClosesAt.toISOString() : null,
       ...(reopenIfClosed ? { status: 'active' as PollStatus, archived: false } : {}),
-      updatedBy: caller.uid,
-      updatedAt: serverTimestamp(),
-    });
-    void writeActivityLog({
-      category: 'config',
-      action: 'Community Poll Deadline Updated',
-      targetId: pollId,
-      summary: nextClosesAt
-        ? `Extended poll ${pollId} deadline to ${nextClosesAt.toISOString()}.`
-        : `Removed expiry deadline on poll ${pollId} (never expires).`,
-    }).catch(() => {});
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
-  }
+    },
+  });
 }
 
 export async function resetCommunityPollVotes(pollId: string): Promise<void> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  try {
-    const token = await caller.getIdToken();
-    const resp = await fetch(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-    if (!resp.ok) {
-      throw new Error('Failed to reset temporary poll votes.');
-    }
-
-    await updateDoc(doc(db, 'polls', pollId), {
-      optionCounts: {},
-      totalVotes: 0,
-      updatedBy: caller.uid,
-      updatedAt: serverTimestamp(),
-    });
-
-    void writeActivityLog({
-      category: 'config',
-      action: 'Community Poll Votes Reset',
-      targetId: pollId,
-      summary: `Cleared temporary votes for poll ${pollId}.`,
-    }).catch(() => {});
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `polls/${pollId}`);
-  }
+  await callAdminPollApi(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
+    method: 'POST',
+  });
 }
 
 export async function adjustAdminPollOptionVotes(
@@ -3915,46 +3772,9 @@ export async function adjustAdminPollOptionVotes(
 }
 
 export async function deleteCommunityPoll(pollId: string): Promise<void> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  try {
-    const pollRef = doc(db, 'polls', pollId);
-    const snap = await getDoc(pollRef);
-    if (snap.exists()) {
-      const data = snap.data() as Record<string, unknown>;
-      if (data.protectedFromDelete !== false) {
-        throw new Error(
-          'This poll is protected from deletion (Never Auto-Delete is ON). Unlock protection first before deleting.'
-        );
-      }
-    }
-
-    await deleteDoc(pollRef);
-    try {
-      const token = await caller.getIdToken();
-      await fetch(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-    } catch {
-      // Best-effort ephemeral session cleanup
-    }
-    void writeActivityLog({
-      category: 'config',
-      action: 'Community Poll Deleted',
-      targetId: pollId,
-      summary: `Deleted poll ${pollId}.`,
-    }).catch(() => {});
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('protected from deletion')) {
-      throw error;
-    }
-    handleFirestoreError(error, OperationType.DELETE, `polls/${pollId}`);
-  }
+  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
+    method: 'DELETE',
+  });
 }
 
 export interface PollServerTally {
@@ -4029,6 +3849,7 @@ export interface LivePollVoteUpdatePayload {
 export function subscribeToLivePollStream(callbacks: {
   onSnapshot: (tallies: Record<string, PollServerTally>) => void;
   onUpdate: (update: LivePollVoteUpdatePayload) => void;
+  onPollsChanged?: () => void;
   onReconnect?: () => void;
 }): () => void {
   if (typeof window === 'undefined') {
@@ -4170,6 +3991,10 @@ export function subscribeToLivePollStream(callbacks: {
       }
     });
 
+    source.addEventListener('polls_changed', () => {
+      callbacks.onPollsChanged?.();
+    });
+
     source.onerror = () => {
       if (closed) return;
       scheduleReconnect(wsFailedCount >= 2);
@@ -4224,6 +4049,8 @@ export function subscribeToLivePollStream(callbacks: {
           callbacks.onSnapshot(frame.data.tallies);
         } else if (frame.type === 'update' && frame.data?.pollId) {
           callbacks.onUpdate(frame.data as LivePollVoteUpdatePayload);
+        } else if (frame.type === 'polls_changed') {
+          callbacks.onPollsChanged?.();
         }
       } catch {
         // Ignore malformed WS frame

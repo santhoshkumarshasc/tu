@@ -20,7 +20,6 @@ test('normalizeClientIp unwraps IPv4-mapped IPv6 and collapses IPv6 to /64 prefi
 test('new poll session starts at zero and prevents duplicate votes without cookies', () => {
   const store = createPollVoteStore({
     secretOverride: 'test-ephemeral-secret-key-123',
-    syncExternalBroker: false,
   });
 
   const started = store.startPollSession('poll_ephemeral_1', { reset: true });
@@ -103,7 +102,6 @@ test('new poll session starts at zero and prevents duplicate votes without cooki
 test('switching vote with allowChangeVote updates single vote without increasing totalVotes', () => {
   const store = createPollVoteStore({
     secretOverride: 'test-ephemeral-switch-123',
-    syncExternalBroker: false,
   });
 
   const cast1 = store.castPollVote({
@@ -139,7 +137,6 @@ test('automatically destroys temporary vote data when poll closes or session TTL
     secretOverride: 'test-ephemeral-expiry-123',
     sessionTtlMs: 60_000,
     nowFn: () => fakeNow,
-    syncExternalBroker: false,
   });
 
   const closesAtMs = fakeNow + 10_000;
@@ -186,7 +183,6 @@ test('automatically destroys temporary vote data when poll closes or session TTL
 test('resetPollVotesInStore removes all temporary votes and allows re-voting', () => {
   const store = createPollVoteStore({
     secretOverride: 'test-ephemeral-reset-123',
-    syncExternalBroker: false,
   });
 
   const v1 = store.castPollVote({
@@ -220,7 +216,6 @@ test('resetPollVotesInStore removes all temporary votes and allows re-voting', (
 test('adjustPollOptionVotes updates temporary tallies in memory with zero floor', () => {
   const store = createPollVoteStore({
     secretOverride: 'test-ephemeral-adjust-123',
-    syncExternalBroker: false,
   });
 
   store.castPollVote({

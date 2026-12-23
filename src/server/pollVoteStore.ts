@@ -1,8 +1,10 @@
 import crypto from 'crypto';
+import path from 'path';
 import {
-  deleteEphemeralPollState,
-  publishEphemeralPollState,
-} from './ephemeralPollBroker.js';
+  getServerDataDir,
+  readResilientJson,
+  writeResilientJson,
+} from './resilientStore.js';
 
 export type PollVoterKind = 'google' | 'discord' | 'web';
 
@@ -40,10 +42,15 @@ export interface VoterIdentityInput {
 }
 
 export const DEFAULT_EPHEMERAL_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours max ephemeral session lifetime
+const DURABLE_NO_EXPIRY_MS = 10 * 365 * 24 * 60 * 60 * 1000; // 10 years when poll has no closing deadline
 const MAX_VOTES_PER_POLL = 50_000;
 const SWEEP_INTERVAL_MS = 15_000;
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_OPTION_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+
+export function getPollVoteStorePath(customDir?: string): string {
+  return path.join(customDir || getServerDataDir(), 'poll-votes.json');
+}
 
 export interface PollVoteStreamEvent {
   type: 'vote' | 'reset';
@@ -57,6 +64,8 @@ export interface PollVoteStreamEvent {
 
 declare global {
   var __tuEphemeralPollState: EphemeralPollMemoryState | undefined;
+  var __tuPollVoteLoadedFromFile: string | undefined;
+  var __tuPollVoteDirtyBlocked: boolean | undefined;
   var __tuPollVoteListeners: Set<(event: PollVoteStreamEvent) => void> | undefined;
   var __tuPollSweepTimer: ReturnType<typeof setInterval> | undefined;
 }
@@ -249,38 +258,140 @@ export function createPollVoteStore(options?: {
   secretOverride?: string;
   sessionTtlMs?: number;
   nowFn?: () => number;
-  syncExternalBroker?: boolean;
+  filePath?: string;
+  persistToDisk?: boolean;
 }) {
   const isDefaultSingleton =
-    !options?.secretOverride && !options?.nowFn && options?.sessionTtlMs === undefined;
-  const sessionTtlMs =
-    typeof options?.sessionTtlMs === 'number' && options.sessionTtlMs > 0
-      ? options.sessionTtlMs
-      : DEFAULT_EPHEMERAL_SESSION_TTL_MS;
+    !options?.secretOverride &&
+    !options?.nowFn &&
+    options?.sessionTtlMs === undefined &&
+    options?.filePath === undefined &&
+    options?.persistToDisk === undefined;
+  const persistToDisk = options?.persistToDisk ?? (isDefaultSingleton || Boolean(options?.filePath));
+  const resolvedFilePath = persistToDisk ? options?.filePath || getPollVoteStorePath() : '';
+  const hasExplicitSessionTtl = typeof options?.sessionTtlMs === 'number' && options.sessionTtlMs > 0;
+  const sessionTtlMs = hasExplicitSessionTtl
+    ? (options!.sessionTtlMs as number)
+    : DEFAULT_EPHEMERAL_SESSION_TTL_MS;
   const nowFn = options?.nowFn || (() => Date.now());
   const shouldBroadcast = isDefaultSingleton;
-  const shouldSyncBroker = options?.syncExternalBroker ?? isDefaultSingleton;
 
   let instanceState: EphemeralPollMemoryState | null = null;
+  let instanceDirtyBlocked = false;
+
+  const parseDiskState = (raw: unknown): EphemeralPollMemoryState | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const data = raw as Partial<EphemeralPollMemoryState>;
+    const hmacSecret =
+      typeof data.hmacSecret === 'string' && data.hmacSecret.length >= 16
+        ? data.hmacSecret
+        : generateSecret();
+    const sessions: Record<string, PollTallyRecord> = {};
+    if (data.sessions && typeof data.sessions === 'object') {
+      for (const [pollId, rec] of Object.entries(data.sessions)) {
+        if (!VALID_ID_RE.test(pollId) || !rec || typeof rec !== 'object') continue;
+        const votesById: Record<string, string> = {};
+        if (rec.votesById && typeof rec.votesById === 'object') {
+          for (const [vId, optId] of Object.entries(rec.votesById)) {
+            if (typeof optId === 'string' && VALID_OPTION_ID_RE.test(optId)) {
+              votesById[vId] = optId;
+            }
+          }
+        }
+        const identityToVoteId: Record<string, string> = {};
+        if (rec.identityToVoteId && typeof rec.identityToVoteId === 'object') {
+          for (const [k, vId] of Object.entries(rec.identityToVoteId)) {
+            if (typeof vId === 'string' && votesById[vId]) {
+              identityToVoteId[k] = vId;
+            }
+          }
+        }
+        const derived = recomputeCounts(votesById);
+        const expiresAtMs =
+          typeof rec.expiresAtMs === 'number' && Number.isFinite(rec.expiresAtMs)
+            ? rec.expiresAtMs
+            : nowFn() + DURABLE_NO_EXPIRY_MS;
+        sessions[pollId] = {
+          optionCounts: derived.optionCounts,
+          totalVotes: derived.totalVotes,
+          votesById,
+          identityToVoteId,
+          expiresAtMs,
+          updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : new Date(nowFn()).toISOString(),
+        };
+      }
+    }
+    return { hmacSecret, sessions };
+  };
 
   const getState = (): EphemeralPollMemoryState => {
     if (isDefaultSingleton) {
-      if (!globalThis.__tuEphemeralPollState) {
-        globalThis.__tuEphemeralPollState = {
+      if (
+        !globalThis.__tuEphemeralPollState ||
+        globalThis.__tuPollVoteLoadedFromFile !== resolvedFilePath
+      ) {
+        if (persistToDisk && resolvedFilePath) {
+          const readRes = readResilientJson<EphemeralPollMemoryState>(resolvedFilePath);
+          if (readRes.ok && readRes.data) {
+            globalThis.__tuEphemeralPollState = parseDiskState(readRes.data) || {
+              hmacSecret: generateSecret(),
+              sessions: {},
+            };
+            globalThis.__tuPollVoteDirtyBlocked = false;
+          } else if (!readRes.integrityOk) {
+            globalThis.__tuEphemeralPollState = { hmacSecret: generateSecret(), sessions: {} };
+            globalThis.__tuPollVoteDirtyBlocked = true;
+          } else {
+            globalThis.__tuEphemeralPollState = { hmacSecret: generateSecret(), sessions: {} };
+            globalThis.__tuPollVoteDirtyBlocked = false;
+          }
+        } else {
+          globalThis.__tuEphemeralPollState = {
+            hmacSecret: generateSecret(),
+            sessions: {},
+          };
+          globalThis.__tuPollVoteDirtyBlocked = false;
+        }
+        globalThis.__tuPollVoteLoadedFromFile = resolvedFilePath;
+      }
+      return globalThis.__tuEphemeralPollState;
+    }
+
+    if (!instanceState) {
+      if (persistToDisk && resolvedFilePath) {
+        const readRes = readResilientJson<EphemeralPollMemoryState>(resolvedFilePath);
+        if (readRes.ok && readRes.data) {
+          instanceState = parseDiskState(readRes.data) || {
+            hmacSecret: generateSecret(),
+            sessions: {},
+          };
+          instanceDirtyBlocked = false;
+        } else if (!readRes.integrityOk) {
+          instanceState = { hmacSecret: generateSecret(), sessions: {} };
+          instanceDirtyBlocked = true;
+        } else {
+          instanceState = { hmacSecret: generateSecret(), sessions: {} };
+          instanceDirtyBlocked = false;
+        }
+      } else {
+        instanceState = {
           hmacSecret: generateSecret(),
           sessions: {},
         };
       }
-      return globalThis.__tuEphemeralPollState;
-    }
-    if (!instanceState) {
-      instanceState = {
-        hmacSecret: generateSecret(),
-        sessions: {},
-      };
     }
     return instanceState;
   };
+
+  const persistState = (state: EphemeralPollMemoryState): void => {
+    if (!persistToDisk || !resolvedFilePath) return;
+    if (isDefaultSingleton ? globalThis.__tuPollVoteDirtyBlocked : instanceDirtyBlocked) return;
+    writeResilientJson(resolvedFilePath, state);
+  };
+
+  const effectiveDefaultTtlMs = persistToDisk && !hasExplicitSessionTtl
+    ? DURABLE_NO_EXPIRY_MS
+    : sessionTtlMs;
 
   const broadcastEvent = (event: PollVoteStreamEvent): void => {
     if (!shouldBroadcast) return;
@@ -295,6 +406,7 @@ export function createPollVoteStore(options?: {
     const existed = Boolean(state.sessions[pollId]);
     if (existed) {
       delete state.sessions[pollId];
+      persistState(state);
     }
     const updatedAt = new Date(nowFn()).toISOString();
     broadcastEvent({
@@ -305,9 +417,6 @@ export function createPollVoteStore(options?: {
       totalVotes: 0,
       updatedAt,
     });
-    if (shouldSyncBroker) {
-      void deleteEphemeralPollState(pollId);
-    }
     return existed;
   };
 
@@ -347,7 +456,7 @@ export function createPollVoteStore(options?: {
     }
 
     const state = getState();
-    const expiresAtMs = resolveSessionExpiryMs(params?.closesAtMs, now, sessionTtlMs);
+    const expiresAtMs = resolveSessionExpiryMs(params?.closesAtMs, now, effectiveDefaultTtlMs);
     const updatedAt = new Date(now).toISOString();
 
     if (params?.reset || !state.sessions[pollId]) {
@@ -359,6 +468,7 @@ export function createPollVoteStore(options?: {
         expiresAtMs,
         updatedAt,
       };
+      persistState(state);
       broadcastEvent({
         type: 'reset',
         event: 'session_started',
@@ -368,22 +478,10 @@ export function createPollVoteStore(options?: {
         expiresAtMs,
         updatedAt,
       });
-      if (shouldSyncBroker) {
-        void publishEphemeralPollState(
-          {
-            pollId,
-            optionCounts: {},
-            totalVotes: 0,
-            status: 'active',
-            expiresAtMs,
-            updatedAt,
-          },
-          now
-        );
-      }
     } else {
       state.sessions[pollId].expiresAtMs = expiresAtMs;
       state.sessions[pollId].updatedAt = updatedAt;
+      persistState(state);
     }
 
     const rec = state.sessions[pollId];
@@ -498,7 +596,7 @@ export function createPollVoteStore(options?: {
     const state = getState();
     const secret = resolveEffectiveSecret(state, process.env, options?.secretOverride);
     const identityKeys = buildIdentityKeys(secret, pollId, identity);
-    const expiresAtMs = resolveSessionExpiryMs(closesAtMs, now, sessionTtlMs);
+    const expiresAtMs = resolveSessionExpiryMs(closesAtMs, now, effectiveDefaultTtlMs);
 
     let record = state.sessions[pollId];
     if (!record) {
@@ -568,6 +666,7 @@ export function createPollVoteStore(options?: {
     record.totalVotes = derived.totalVotes;
     const updatedAt = new Date(now).toISOString();
     record.updatedAt = updatedAt;
+    persistState(state);
 
     broadcastEvent({
       type: 'vote',
@@ -578,20 +677,6 @@ export function createPollVoteStore(options?: {
       expiresAtMs: record.expiresAtMs,
       updatedAt,
     });
-
-    if (shouldSyncBroker) {
-      void publishEphemeralPollState(
-        {
-          pollId,
-          optionCounts: { ...record.optionCounts },
-          totalVotes: record.totalVotes,
-          status: 'active',
-          expiresAtMs: record.expiresAtMs,
-          updatedAt,
-        },
-        now
-      );
-    }
 
     return {
       ok: true,
@@ -630,7 +715,7 @@ export function createPollVoteStore(options?: {
 
     sweepExpiredPollSessions();
     const now = nowFn();
-    const expiresAtMs = resolveSessionExpiryMs(closesAtMs, now, sessionTtlMs);
+    const expiresAtMs = resolveSessionExpiryMs(closesAtMs, now, effectiveDefaultTtlMs);
     if (expiresAtMs <= now) {
       destroySession(pollId, 'session_ended');
       return { ok: false, status: 400, error: 'This poll session has ended.' };
@@ -710,6 +795,7 @@ export function createPollVoteStore(options?: {
     record.updatedAt = updatedAt;
 
     if (appliedDelta !== 0) {
+      persistState(state);
       broadcastEvent({
         type: 'vote',
         event: 'vote',
@@ -719,19 +805,6 @@ export function createPollVoteStore(options?: {
         expiresAtMs: record.expiresAtMs,
         updatedAt,
       });
-      if (shouldSyncBroker) {
-        void publishEphemeralPollState(
-          {
-            pollId,
-            optionCounts: { ...record.optionCounts },
-            totalVotes: record.totalVotes,
-            status: 'active',
-            expiresAtMs: record.expiresAtMs,
-            updatedAt,
-          },
-          now
-        );
-      }
     }
 
     return {
