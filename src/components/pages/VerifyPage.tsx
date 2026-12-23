@@ -9,6 +9,7 @@ import {
   Link2,
   Loader2,
   LogOut,
+  RefreshCw,
   Save,
   Search,
   Server,
@@ -24,6 +25,7 @@ import {
   type PlayerProfile,
   type RecruitmentConfig,
 } from '../../types';
+import { buildMinecraftSkinUrls } from '../../utils/minecraftSkin';
 
 interface DiscordSessionUser {
   id: string;
@@ -65,34 +67,228 @@ const DISCORD_SVG = (
   </svg>
 );
 
+const VERIFIED_SELF_STORAGE_KEY = 'tu_verified_self_profile_v1';
+const VERIFIED_PROFILES_CACHE_KEY = 'tu_verified_profiles_cache_v1';
+
+function saveVerifiedSelfProfile(profile: PlayerProfile): void {
+  try {
+    localStorage.setItem(VERIFIED_SELF_STORAGE_KEY, JSON.stringify(profile));
+    mergeVerifiedProfilesCache([profile]);
+  } catch {
+    // Ignore browser storage quota errors
+  }
+}
+
+function loadCachedSelfProfile(): PlayerProfile | null {
+  try {
+    const raw = localStorage.getItem(VERIFIED_SELF_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PlayerProfile | null;
+    return parsed && parsed.id && parsed.minecraftName ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeVerifiedProfilesCache(incoming: PlayerProfile[]): PlayerProfile[] {
+  try {
+    const raw = localStorage.getItem(VERIFIED_PROFILES_CACHE_KEY);
+    const existing: PlayerProfile[] = raw ? (JSON.parse(raw) as PlayerProfile[]) : [];
+    const byKey = new Map<string, PlayerProfile>();
+    for (const item of Array.isArray(existing) ? existing : []) {
+      if (item && item.id && item.minecraftName) {
+        byKey.set(item.minecraftName.toLowerCase(), item);
+      }
+    }
+    for (const item of incoming) {
+      if (item && item.id && item.minecraftName) {
+        byKey.set(item.minecraftName.toLowerCase(), item);
+      }
+    }
+    const merged = Array.from(byKey.values())
+      .sort((a, b) => (Date.parse(b.verifiedAt) || 0) - (Date.parse(a.verifiedAt) || 0))
+      .slice(0, 120);
+    localStorage.setItem(VERIFIED_PROFILES_CACHE_KEY, JSON.stringify(merged));
+    return merged;
+  } catch {
+    return incoming;
+  }
+}
+
+function loadCachedProfilesDirectory(): PlayerProfile[] {
+  try {
+    const raw = localStorage.getItem(VERIFIED_PROFILES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PlayerProfile[];
+    return Array.isArray(parsed) ? parsed.filter((p) => p && p.id && p.minecraftName) : [];
+  } catch {
+    return [];
+  }
+}
+
 function MinecraftAvatar({
   ign,
+  uuid,
   className = 'w-12 h-12 rounded-xl',
 }: {
   ign: string;
+  uuid?: string;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  const cleanIgn = ign.replace(/^\.+/, '').trim() || 'Steve';
+  const skin = useMemo(() => buildMinecraftSkinUrls(ign, uuid), [ign, uuid]);
+  const [attempt, setAttempt] = useState(0);
 
-  if (failed) {
+  useEffect(() => {
+    setAttempt(0);
+  }, [skin.skinKey, skin.cleanIgn]);
+
+  if (attempt >= skin.headUrls.length) {
     return (
       <div
         className={`${className} site-header-bg text-white flex items-center justify-center font-poster text-xl font-extrabold uppercase shrink-0`}
       >
-        {cleanIgn.slice(0, 2)}
+        {skin.cleanIgn.slice(0, 2)}
       </div>
     );
   }
 
   return (
     <img
-      src={`https://mc-heads.net/avatar/${encodeURIComponent(cleanIgn)}/96`}
-      alt={`${ign} Minecraft skin`}
+      src={skin.headUrls[attempt]}
+      alt={`${ign} Minecraft skin head`}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setAttempt((prev) => prev + 1)}
       className={`${className} object-cover bg-[#0B3B24] shrink-0`}
     />
+  );
+}
+
+function MinecraftSkinShowcase({
+  profile,
+  justVerified,
+}: {
+  profile: PlayerProfile;
+  justVerified: boolean;
+}) {
+  const skin = useMemo(
+    () => buildMinecraftSkinUrls(profile.minecraftName, profile.minecraftUuid),
+    [profile.minecraftName, profile.minecraftUuid]
+  );
+  const [pose, setPose] = useState<'body' | 'bust'>('body');
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const candidates = pose === 'body' ? skin.bodyUrls : skin.bustUrls;
+  const activeUrl =
+    attempt < candidates.length
+      ? `${candidates[attempt]}${candidates[attempt].includes('?') ? '&' : '?'}v=${reloadNonce}`
+      : '';
+
+  useEffect(() => {
+    setAttempt(0);
+    setLoaded(false);
+  }, [profile.id, profile.minecraftName, profile.minecraftUuid, pose, reloadNonce]);
+
+  return (
+    <div className="rounded-2xl border-2 site-ink-border bg-gradient-to-b from-[#071A12] via-[#0B2D1E] to-[#06140E] p-4 text-white space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-emerald-300">
+            {justVerified ? 'Skin Loaded & Auto-Saved' : 'Minecraft Player Skin'}
+          </span>
+          <span className="text-[10px] font-mono text-emerald-200/80">
+            {skin.hasJavaUuid
+              ? 'Java UUID'
+              : profile.edition === 'bedrock'
+              ? 'Bedrock IGN'
+              : 'IGN Lookup'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPose('body')}
+            className={`cursor-pointer px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border ${
+              pose === 'body'
+                ? 'bg-emerald-500 text-zinc-950 border-emerald-300'
+                : 'bg-white/10 text-emerald-100 border-white/20 hover:bg-white/20'
+            }`}
+          >
+            Full Skin
+          </button>
+          <button
+            type="button"
+            onClick={() => setPose('bust')}
+            className={`cursor-pointer px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border ${
+              pose === 'bust'
+                ? 'bg-emerald-500 text-zinc-950 border-emerald-300'
+                : 'bg-white/10 text-emerald-100 border-white/20 hover:bg-white/20'
+            }`}
+          >
+            3D Pose
+          </button>
+          <button
+            type="button"
+            title="Reload Minecraft Skin"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="cursor-pointer p-1 rounded bg-white/10 border border-white/20 text-emerald-100 hover:bg-white/20"
+          >
+            <RefreshCw className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      <div className="relative flex items-center justify-center min-h-[190px] rounded-xl bg-black/25 border border-white/10 p-3">
+        {!loaded && activeUrl && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-emerald-200/80">
+            <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+            <span>Loading {profile.minecraftName} skin...</span>
+          </div>
+        )}
+
+        {activeUrl ? (
+          <img
+            key={activeUrl}
+            src={activeUrl}
+            alt={`${profile.minecraftName} full Minecraft skin`}
+            referrerPolicy="no-referrer"
+            onLoad={() => setLoaded(true)}
+            onError={() => {
+              setLoaded(false);
+              setAttempt((prev) => prev + 1);
+            }}
+            className={`h-44 w-auto object-contain drop-shadow-[0_12px_18px_rgba(0,0,0,0.65)] transition-opacity duration-300 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        ) : (
+          <div className="flex flex-col items-center gap-2 text-center py-4">
+            <MinecraftAvatar
+              ign={profile.minecraftName}
+              uuid={profile.minecraftUuid}
+              className="w-16 h-16 rounded-2xl border-2 border-emerald-400/50"
+            />
+            <span className="text-xs font-semibold text-emerald-100/80">
+              Showing avatar for {profile.minecraftName}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[10px] text-emerald-100/80">
+        <span className="font-mono truncate">{profile.minecraftName}</span>
+        <a
+          href={skin.skinTextureUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-extrabold uppercase text-emerald-300 hover:underline shrink-0"
+        >
+          View Skin Texture
+        </a>
+      </div>
+    </div>
   );
 }
 
@@ -151,9 +347,11 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
 
   const [editingOwnProfile, setEditingOwnProfile] = useState(false);
   const [savingProfileEdit, setSavingProfileEdit] = useState(false);
+  const [justVerified, setJustVerified] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
   const [copiedProfileShare, setCopiedProfileShare] = useState(false);
+  const profileCardRef = useRef<HTMLDivElement | null>(null);
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -171,6 +369,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
       const data = (await resp.json()) as AuthStatusResponse;
       setAuthStatus(data);
       if (data.linkedProfile) {
+        saveVerifiedSelfProfile(data.linkedProfile);
         setBioInput(data.linkedProfile.bio || '');
         setFavoriteModeInput(data.linkedProfile.favoriteMode || 'Survival SMP');
         setClanInput(data.linkedProfile.clan || '');
@@ -185,22 +384,46 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
 
   const fetchProfiles = useCallback(async (queryText = '') => {
     try {
-      const url = queryText.trim()
-        ? `/api/profiles?q=${encodeURIComponent(queryText.trim())}`
+      const trimmedQ = queryText.trim();
+      const url = trimmedQ
+        ? `/api/profiles?q=${encodeURIComponent(trimmedQ)}`
         : '/api/profiles';
       const resp = await fetch(url);
       const data = (await resp.json()) as { ok: boolean; profiles?: PlayerProfile[] };
       if (data.ok && Array.isArray(data.profiles)) {
-        setProfiles(data.profiles);
+        if (!trimmedQ) {
+          if (data.profiles.length > 0) {
+            mergeVerifiedProfilesCache(data.profiles);
+            setProfiles(data.profiles);
+          } else {
+            const cached = loadCachedProfilesDirectory();
+            setProfiles(cached);
+          }
+        } else {
+          setProfiles(data.profiles);
+        }
       }
     } catch {
-      // Ignore transient network errors
+      if (!queryText.trim()) {
+        const cached = loadCachedProfilesDirectory();
+        if (cached.length > 0) {
+          setProfiles(cached);
+        }
+      }
     } finally {
       setProfilesLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    const cachedSelf = loadCachedSelfProfile();
+    if (cachedSelf) {
+      setSelectedProfile((prev) => prev || cachedSelf);
+    }
+    const cachedDir = loadCachedProfilesDirectory();
+    if (cachedDir.length > 0) {
+      setProfiles((prev) => (prev.length > 0 ? prev : cachedDir));
+    }
     void fetchAuthStatus();
     void fetchProfiles('');
   }, [fetchAuthStatus, fetchProfiles]);
@@ -513,6 +736,15 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
         // ignore storage errors
       }
       setSelectedProfile(data.profile);
+      setJustVerified(true);
+      saveVerifiedSelfProfile(data.profile);
+      setProfiles((prev) => {
+        const next = [
+          data.profile!,
+          ...prev.filter((p) => p.id !== data.profile!.id && p.minecraftName.toLowerCase() !== data.profile!.minecraftName.toLowerCase()),
+        ];
+        return next;
+      });
       const isGoogleLinked = data.profile.authMethod === 'google' || data.profile.discordId.startsWith('google:');
       const nickDetail =
         data.discordNicknameSync?.status === 'synced'
@@ -523,9 +755,12 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
       setVerifyFeedback({
         type: 'success',
         text: isGoogleLinked
-          ? `Verified! Minecraft player ${data.profile.minecraftName} is now linked with your Google account.${nickDetail}`
-          : `Verified! Minecraft player ${data.profile.minecraftName} is now connected with Discord @${data.profile.discordUsername}.${nickDetail}`,
+          ? `Verified & saved! Minecraft player ${data.profile.minecraftName} is now linked with your Google account and your player skin is loaded.${nickDetail}`
+          : `Verified & saved! Minecraft player ${data.profile.minecraftName} is now connected with Discord @${data.profile.discordUsername} and your player skin is loaded.${nickDetail}`,
       });
+      window.setTimeout(() => {
+        profileCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 120);
       await Promise.all([fetchAuthStatus(), fetchProfiles(searchQuery)]);
     } catch {
       setVerifyFeedback({
@@ -572,9 +807,10 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
       }
       setEditingOwnProfile(false);
       setSelectedProfile(data.profile);
+      saveVerifiedSelfProfile(data.profile);
       setVerifyFeedback({
         type: 'success',
-        text: 'Your public player profile has been updated.',
+        text: 'Your public player profile has been updated and auto-saved.',
       });
       await Promise.all([fetchAuthStatus(), fetchProfiles(searchQuery)]);
     } catch {
@@ -1156,11 +1392,15 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
                 highlightedProfile.authMethod === 'google' ||
                 highlightedProfile.discordId.startsWith('google:');
               return (
-              <div className="bg-white border-[3px] site-ink-border site-card-radius overflow-hidden shadow-[0_10px_0_var(--ink-color)]">
+              <div
+                ref={profileCardRef}
+                className="bg-white border-[3px] site-ink-border site-card-radius overflow-hidden shadow-[0_10px_0_var(--ink-color)]"
+              >
                 <div className="site-header-bg text-white px-6 py-5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3.5 min-w-0">
                     <MinecraftAvatar
                       ign={highlightedProfile.minecraftName}
+                      uuid={highlightedProfile.minecraftUuid}
                       className="w-14 h-14 rounded-2xl border-2 border-white/30"
                     />
                     <div className="min-w-0">
@@ -1179,6 +1419,11 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
                 </div>
 
                 <div className="p-6 space-y-4">
+                  <MinecraftSkinShowcase
+                    profile={highlightedProfile}
+                    justVerified={justVerified}
+                  />
+
                   {/* Linked Account Row */}
                   <div className="flex items-center justify-between gap-3 site-surface-bg border-2 site-ink-border rounded-2xl p-3.5">
                     <div className="flex items-center gap-3 min-w-0">
@@ -1458,6 +1703,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
                       <div className="flex items-center gap-3 min-w-0">
                         <MinecraftAvatar
                           ign={profile.minecraftName}
+                          uuid={profile.minecraftUuid}
                           className="w-12 h-12 rounded-xl border border-zinc-900/20"
                         />
                         <div className="min-w-0">

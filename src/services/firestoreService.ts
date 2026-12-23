@@ -3803,7 +3803,7 @@ export async function castIpCommunityPollVote(
 
 export async function fetchVerifiedPlayersFromFirestore(): Promise<PlayerProfile[]> {
   try {
-    const snap = await getDocs(collection(db, 'verified_players'));
+    const snap = await getDocs(query(collection(db, 'verified_players'), limit(500)));
     const list: PlayerProfile[] = [];
     snap.forEach((d) => {
       const data = d.data() as Record<string, unknown>;
@@ -3945,6 +3945,173 @@ export async function deleteVerifiedPlayerFromFirestore(profileId: string): Prom
     await deleteDoc(doc(db, 'verified_players', cleanId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `verified_players/${cleanId}`);
+  }
+}
+
+export interface VerifiedCloudSyncResult {
+  pushedToCloudCount: number;
+  pulledToServerCount: number;
+  profiles: PlayerProfile[];
+  lastCloudSavedAt: string | null;
+  lastServerResyncAt: string | null;
+}
+
+let activeVerifiedCloudSyncPromise: Promise<VerifiedCloudSyncResult> | null = null;
+
+function hasProfileDiff(server: PlayerProfile, cloud: PlayerProfile): boolean {
+  const sUpd = Date.parse(server.updatedAt || server.verifiedAt || '') || 0;
+  const cUpd = Date.parse(cloud.updatedAt || cloud.verifiedAt || '') || 0;
+  if (sUpd > cUpd) return true;
+  if ((server.minecraftUuid || '') && !cloud.minecraftUuid) return true;
+  if ((server.discordSyncedNickname || '') !== (cloud.discordSyncedNickname || '')) return true;
+  if ((server.discordNicknameSyncStatus || '') !== (cloud.discordNicknameSyncStatus || '')) return true;
+  if ((server.bio || '') !== (cloud.bio || '')) return true;
+  if ((server.clan || '') !== (cloud.clan || '')) return true;
+  if ((server.favoriteMode || '') !== (cloud.favoriteMode || '')) return true;
+  if ((server.playstyleTag || '') !== (cloud.playstyleTag || '')) return true;
+  return false;
+}
+
+export async function syncVerifiedPlayersWithCloud(options?: {
+  serverProfiles?: PlayerProfile[];
+}): Promise<VerifiedCloudSyncResult> {
+  if (activeVerifiedCloudSyncPromise) {
+    return activeVerifiedCloudSyncPromise;
+  }
+
+  activeVerifiedCloudSyncPromise = (async () => {
+    const caller = auth.currentUser;
+    if (!caller || !caller.emailVerified) {
+      return {
+        pushedToCloudCount: 0,
+        pulledToServerCount: 0,
+        profiles: options?.serverProfiles || [],
+        lastCloudSavedAt: null,
+        lastServerResyncAt: null,
+      };
+    }
+
+    const token = await caller.getIdToken();
+    let serverProfiles = options?.serverProfiles;
+    let lastCloudSavedAt: string | null = null;
+    let lastServerResyncAt: string | null = null;
+
+    if (!serverProfiles) {
+      const sumResp = await fetch('/api/admin/verification/summary', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!sumResp.ok) {
+        return {
+          pushedToCloudCount: 0,
+          pulledToServerCount: 0,
+          profiles: [],
+          lastCloudSavedAt: null,
+          lastServerResyncAt: null,
+        };
+      }
+      const sumData = (await sumResp.json()) as {
+        ok?: boolean;
+        profiles?: PlayerProfile[];
+        lastCloudSavedAt?: string | null;
+        lastServerResyncAt?: string | null;
+      };
+      serverProfiles = Array.isArray(sumData.profiles) ? sumData.profiles : [];
+      lastCloudSavedAt = sumData.lastCloudSavedAt ?? null;
+      lastServerResyncAt = sumData.lastServerResyncAt ?? null;
+    }
+
+    const cloudProfiles = await fetchVerifiedPlayersFromFirestore();
+
+    const cloudById = new Map<string, PlayerProfile>();
+    const cloudByIgn = new Map<string, PlayerProfile>();
+    for (const cp of cloudProfiles) {
+      cloudById.set(cp.id.toLowerCase(), cp);
+      cloudByIgn.set(cp.minecraftName.toLowerCase(), cp);
+    }
+
+    const serverById = new Map<string, PlayerProfile>();
+    const serverByIgn = new Map<string, PlayerProfile>();
+    for (const sp of serverProfiles) {
+      serverById.set(sp.id.toLowerCase(), sp);
+      serverByIgn.set(sp.minecraftName.toLowerCase(), sp);
+    }
+
+    const toPullToServer = cloudProfiles.filter(
+      (cp) => !serverById.has(cp.id.toLowerCase()) && !serverByIgn.has(cp.minecraftName.toLowerCase())
+    );
+
+    const toPushToCloud = serverProfiles.filter((sp) => {
+      const match =
+        cloudById.get(sp.id.toLowerCase()) || cloudByIgn.get(sp.minecraftName.toLowerCase());
+      return !match || hasProfileDiff(sp, match);
+    });
+
+    let mergedProfiles = serverProfiles;
+    let pushedToCloudCount = 0;
+    const pulledToServerCount = toPullToServer.length;
+
+    if (toPullToServer.length > 0) {
+      const pullResp = await fetch('/api/admin/verification/save-cloud', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ profiles: toPullToServer }),
+      });
+      if (pullResp.ok) {
+        const pullJson = (await pullResp.json()) as {
+          ok?: boolean;
+          profiles?: PlayerProfile[];
+          lastCloudSavedAt?: string | null;
+          lastServerResyncAt?: string | null;
+        };
+        if (pullJson.ok && Array.isArray(pullJson.profiles)) {
+          mergedProfiles = pullJson.profiles;
+          lastCloudSavedAt = pullJson.lastCloudSavedAt ?? lastCloudSavedAt;
+          lastServerResyncAt = pullJson.lastServerResyncAt ?? lastServerResyncAt;
+        }
+      }
+    }
+
+    if (toPushToCloud.length > 0) {
+      pushedToCloudCount = await saveVerifiedPlayersToFirestore(toPushToCloud);
+      const saveMetaResp = await fetch('/api/admin/verification/save-cloud', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ profiles: toPushToCloud }),
+      });
+      if (saveMetaResp.ok) {
+        const metaJson = (await saveMetaResp.json()) as {
+          ok?: boolean;
+          profiles?: PlayerProfile[];
+          lastCloudSavedAt?: string | null;
+          lastServerResyncAt?: string | null;
+        };
+        if (metaJson.ok) {
+          if (Array.isArray(metaJson.profiles)) mergedProfiles = metaJson.profiles;
+          lastCloudSavedAt = metaJson.lastCloudSavedAt ?? new Date().toISOString();
+          lastServerResyncAt = metaJson.lastServerResyncAt ?? lastServerResyncAt;
+        }
+      }
+    }
+
+    return {
+      pushedToCloudCount,
+      pulledToServerCount,
+      profiles: mergedProfiles,
+      lastCloudSavedAt,
+      lastServerResyncAt,
+    };
+  })();
+
+  try {
+    return await activeVerifiedCloudSyncPromise;
+  } finally {
+    activeVerifiedCloudSyncPromise = null;
   }
 }
 

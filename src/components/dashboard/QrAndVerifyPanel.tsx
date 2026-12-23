@@ -32,10 +32,10 @@ import {
 import { auth } from '../../firebase';
 import {
   deleteVerifiedPlayerFromFirestore,
-  fetchVerifiedPlayersFromFirestore,
   saveRecruitmentConfig,
   saveVerifiedPlayersToFirestore,
   sendTestVerifiedChannelNotification,
+  syncVerifiedPlayersWithCloud,
 } from '../../services/firestoreService';
 import type { PlayerProfile, RecruitmentConfig, UnregisteredPlayerRecord } from '../../types';
 import {
@@ -469,45 +469,27 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
         setOauthClientId(data.discordClientId);
       }
 
-      // Reconcile backend memory with Cloud Firestore if backend lost transient state across deploys
+      // Two-way auto-save between Server and Cloud Firestore
       try {
-        const cloudProfiles = await fetchVerifiedPlayersFromFirestore();
-        if (cloudProfiles.length > 0) {
-          const serverIds = new Set(data.profiles.map((p) => p.id.toLowerCase()));
-          const serverNames = new Set(data.profiles.map((p) => p.minecraftName.toLowerCase()));
-          const missingOnServer = cloudProfiles.some(
-            (cp) => !serverIds.has(cp.id.toLowerCase()) && !serverNames.has(cp.minecraftName.toLowerCase())
+        const syncRes = await syncVerifiedPlayersWithCloud({
+          serverProfiles: data.profiles,
+        });
+        if (syncRes.pulledToServerCount > 0 || syncRes.pushedToCloudCount > 0) {
+          setSummary((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  profiles: syncRes.profiles,
+                  registeredCount: syncRes.profiles.length,
+                  lastCloudSavedAt: syncRes.lastCloudSavedAt ?? prev.lastCloudSavedAt,
+                  lastServerResyncAt: syncRes.lastServerResyncAt ?? prev.lastServerResyncAt,
+                }
+              : prev
           );
-          if (missingOnServer) {
-            const syncResp = await fetch('/api/admin/verification/save-cloud', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ profiles: cloudProfiles }),
-            });
-            if (syncResp.ok) {
-              const syncJson = (await syncResp.json()) as {
-                ok?: boolean;
-                profiles?: PlayerProfile[];
-                lastCloudSavedAt?: string | null;
-                lastServerResyncAt?: string | null;
-              };
-              if (syncJson.ok && Array.isArray(syncJson.profiles)) {
-                setSummary((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        profiles: syncJson.profiles!,
-                        registeredCount: syncJson.profiles!.length,
-                        lastCloudSavedAt: syncJson.lastCloudSavedAt ?? prev.lastCloudSavedAt,
-                        lastServerResyncAt: syncJson.lastServerResyncAt ?? prev.lastServerResyncAt,
-                      }
-                    : prev
-                );
-              }
-            }
+          if (syncRes.pushedToCloudCount > 0) {
+            setActionNotice(
+              `Auto-saved ${syncRes.pushedToCloudCount} verified player record(s) to Cloud Firestore.`
+            );
           }
         }
       } catch {
@@ -2617,26 +2599,28 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
             </div>
           </div>
 
-          {(summary?.lastCloudSavedAt || summary?.lastServerResyncAt) && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
-              {summary?.lastCloudSavedAt && (
-                <span>
-                  Last Cloud Save:{' '}
-                  <strong className="text-zinc-900 dark:text-zinc-200">
-                    {new Date(summary.lastCloudSavedAt).toLocaleString()}
-                  </strong>
-                </span>
-              )}
-              {summary?.lastServerResyncAt && (
-                <span>
-                  Last Server Resync:{' '}
-                  <strong className="text-zinc-900 dark:text-zinc-200">
-                    {new Date(summary.lastServerResyncAt).toLocaleString()}
-                  </strong>
-                </span>
-              )}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-bold">
+              <Check className="w-3.5 h-3.5" />
+              Auto-Save Enabled
+            </span>
+            {summary?.lastCloudSavedAt && (
+              <span>
+                Last Cloud Save:{' '}
+                <strong className="text-zinc-900 dark:text-zinc-200">
+                  {new Date(summary.lastCloudSavedAt).toLocaleString()}
+                </strong>
+              </span>
+            )}
+            {summary?.lastServerResyncAt && (
+              <span>
+                Last Server Resync:{' '}
+                <strong className="text-zinc-900 dark:text-zinc-200">
+                  {new Date(summary.lastServerResyncAt).toLocaleString()}
+                </strong>
+              </span>
+            )}
+          </div>
 
           {/* Summary KPI Strip */}
           <div className="grid grid-cols-3 gap-3">

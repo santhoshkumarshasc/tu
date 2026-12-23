@@ -2709,6 +2709,11 @@ export function createApiApp(): express.Express {
       { name: 'Profile Link', value: params.profileUrl, inline: false },
     ];
     const footerText = `${params.channelName || 'Tamil Ulagam SMP'} · Player Verification`;
+    const cleanSkinIgn =
+      params.minecraftName.replace(/^\.+/, '').replace(/[^a-zA-Z0-9_ -]/g, '').trim() || 'Steve';
+    const playerSkinThumb =
+      cachedDiscordMedia.embedThumbnailUrl?.trim() ||
+      `https://mc-heads.net/avatar/${encodeURIComponent(cleanSkinIgn)}/128`;
 
     let channelResult: { ok: boolean; error?: string } | undefined;
     if (params.channelId && /^\d{15,24}$/.test(params.channelId.trim())) {
@@ -2723,6 +2728,7 @@ export function createApiApp(): express.Express {
         allowedUserIds: isDiscordUser ? [params.discordId] : [],
         embedColor,
         fallbackToSavedMedia: true,
+        embedThumbnailUrl: playerSkinThumb,
         title: renderedTitle,
         description: embedDescription,
         fields,
@@ -2739,6 +2745,7 @@ export function createApiApp(): express.Express {
           webhookUrl,
           botUsername: activeRelay?.botUsername,
           avatarUrl: activeRelay?.avatarUrl,
+          embedThumbnailUrl: playerSkinThumb,
           embedColor: embedColor || activeRelay?.embedColor || '#047857',
           title: renderedTitle,
           description: embedDescription,

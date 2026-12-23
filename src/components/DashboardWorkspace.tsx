@@ -45,6 +45,7 @@ import {
   acceptAdminInvite,
   fetchAdminInviteForAcceptance,
   fetchDiscordBotGatewayStatus,
+  syncVerifiedPlayersWithCloud,
 } from '../services/firestoreService';
 import { BrandLogo } from './BrandLogo';
 import { SiteCustomizerPanel } from './dashboard/SiteCustomizerPanel';
@@ -186,6 +187,25 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       window.clearInterval(timer);
     };
   }, [authReady, user, isAdmin, permissions.manageDiscord]);
+
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user ||
+      !isAdmin ||
+      (!permissions.customizeSite && !permissions.manageDiscord && !permissions.manageTeam)
+    ) {
+      return;
+    }
+    void syncVerifiedPlayersWithCloud().catch(() => undefined);
+  }, [
+    authReady,
+    user,
+    isAdmin,
+    permissions.customizeSite,
+    permissions.manageDiscord,
+    permissions.manageTeam,
+  ]);
 
   useEffect(() => {
     if (!authReady || !user || isAdmin || !inviteToken) {
