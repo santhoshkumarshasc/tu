@@ -1304,7 +1304,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                     ['navSmpLabel', 'Nav: SMP Hub', 'SMP'],
                     ['navLeaderboardLabel', 'Nav: Leaderboard', 'Leaderboard'],
                     ['navTeamLabel', 'Nav: Team', 'Team'],
-                    ['navPollsLabel', 'Nav: Polls', 'Polls'],
                     ['navAboutLabel', 'Nav: About', 'About'],
                     ['navRequirementsLabel', 'Nav: Rules', 'Rules'],
                     ['navVerifyLabel', 'Nav: Verify', 'Verify'],
@@ -1336,7 +1335,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                     ['showSmpNav', 'Show SMP Hub'],
                     ['showLeaderboardNav', 'Show Leaderboard'],
                     ['showTeamNav', 'Show Team'],
-                    ['showPollsNav', 'Show Polls'],
                     ['showAboutNav', 'Show About'],
                     ['showRulesNav', 'Show Rules'],
                     ['showSignInButton', 'Show Sign In Button'],
@@ -1469,15 +1467,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                 />
                 Show Fair-Play Shield Banner
               </label>
-              <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.showPollsSection !== false}
-                  onChange={(e) => updateField('showPollsSection', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600"
-                />
-                Show Community Polls Section
-              </label>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1488,16 +1477,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   value={draft.realmsSectionTitle || ''}
                   onChange={(e) => updateField('realmsSectionTitle', e.target.value)}
                   placeholder="FEATURED REALMS"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Community Polls Section Title</label>
-                <input
-                  type="text"
-                  value={draft.pollsSectionTitle || ''}
-                  onChange={(e) => updateField('pollsSectionTitle', e.target.value)}
-                  placeholder="COMMUNITY POLLS"
                   className={inputClass}
                 />
               </div>

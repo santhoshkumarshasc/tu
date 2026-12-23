@@ -263,15 +263,6 @@ const KNOWN_STORES: readonly StoreDescriptor[] = [
     },
   },
   {
-    id: 'poll-alert-config',
-    label: 'Poll Discord Alert Config',
-    fileName: 'poll-alert-config.json',
-    summarize: (d) => {
-      const cfg = d.config && typeof d.config === 'object' ? (d.config as { enabled?: boolean; deliveryMethod?: string }) : null;
-      return cfg ? `${cfg.enabled ? 'Enabled' : 'Disabled'} · ${cfg.deliveryMethod || 'webhook'}` : 'Default config';
-    },
-  },
-  {
     id: 'discord-bot-presence',
     label: 'Discord Bot Presence',
     fileName: 'discord-bot-presence.json',
@@ -281,22 +272,13 @@ const KNOWN_STORES: readonly StoreDescriptor[] = [
     },
   },
   {
-    id: 'polls',
-    label: 'Community Polls (Server Store)',
-    fileName: 'polls.json',
+    id: 'voting-store',
+    label: 'Community Voting Store',
+    fileName: 'voting-store.json',
     summarize: (d) => {
-      const polls = d.polls && typeof d.polls === 'object' ? Object.keys(d.polls as Record<string, unknown>).length : 0;
-      return `${polls} poll${polls === 1 ? '' : 's'} saved`;
-    },
-  },
-  {
-    id: 'poll-votes',
-    label: 'Community Poll Votes (Server Store)',
-    fileName: 'poll-votes.json',
-    summarize: (d) => {
-      const sessions = d.sessions && typeof d.sessions === 'object' ? Object.values(d.sessions as Record<string, { totalVotes?: number }>) : [];
-      const total = sessions.reduce((sum, s) => sum + (typeof s?.totalVotes === 'number' ? s.totalVotes : 0), 0);
-      return `${sessions.length} poll${sessions.length === 1 ? '' : 's'} · ${total} vote${total === 1 ? '' : 's'}`;
+      const campaigns = d.campaigns && typeof d.campaigns === 'object' ? Object.values(d.campaigns as Record<string, { totalVotes?: number }>) : [];
+      const total = campaigns.reduce((sum, c) => sum + (typeof c?.totalVotes === 'number' ? c.totalVotes : 0), 0);
+      return `${campaigns.length} campaign${campaigns.length === 1 ? '' : 's'} · ${total} vote${total === 1 ? '' : 's'}`;
     },
   },
   {

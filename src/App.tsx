@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  where,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, safeSignOut, testConnection } from './firebase';
 import {
@@ -17,18 +18,14 @@ import {
   type AdminInviteRecord,
   type AdminPermissions,
   type AdminRecord,
-  type CommunityPoll,
   type CustomAdminAccount,
   type DiscordNotificationConfig,
   type EmailDeliveryLog,
   type ModeratorApplication,
   type RecruitmentConfig,
+  type VotingCampaign,
 } from './types';
 import {
-  castIpCommunityPollVote,
-  fetchAdminPollsFromServer,
-  fetchPublicPollsFromServer,
-  fetchPublicPollState,
   getAdminSessionInfo,
   loadCachedRecruitmentConfig,
   mapActivityLogDoc,
@@ -40,13 +37,10 @@ import {
   mapDiscordConfigDoc,
   mapEmailLogDoc,
   mapRecruitmentConfigDoc,
-  mergePollWithTallies,
+  mapVotingCampaignDoc,
   recordCurrentGoogleLogin,
   saveCachedRecruitmentConfig,
-  subscribeToLivePollStream,
-  type PollServerTally,
 } from './services/firestoreService';
-import { applyLivePollTallyPatch } from './utils/pollVoting';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SiteLayout, type PublicPage } from './components/SiteLayout';
 import { DashboardWorkspace } from './components/DashboardWorkspace';
@@ -54,17 +48,16 @@ import { LegalAndNotFoundViews } from './components/LegalAndNotFoundViews';
 import { HomePage } from './components/pages/HomePage';
 import { SmpHubPage } from './components/pages/SmpHubPage';
 import { LeaderboardPage } from './components/pages/LeaderboardPage';
-import { PollsPage } from './components/pages/PollsPage';
 import { TeamPage } from './components/pages/TeamPage';
 import { AboutPage } from './components/pages/AboutPage';
 import { RequirementsPage } from './components/pages/RequirementsPage';
 import { VerifyPage } from './components/pages/VerifyPage';
+import { VotePage } from './components/pages/VotePage';
 
 type RouteView = PublicPage | 'admin' | 'privacy' | 'terms' | 'not_found';
 
 interface ParsedRoute {
   view: RouteView;
-  pollKey: string | null;
   inviteToken: string | null;
 }
 
@@ -99,34 +92,26 @@ function parseCurrentRoute(pathname: string, search: string): ParsedRoute {
   const inviteToken = params.get('invite')?.trim() || null;
 
   if (cleanPath === '/') {
-    return { view: inviteToken ? 'admin' : 'home', pollKey: null, inviteToken };
+    return { view: inviteToken ? 'admin' : 'home', inviteToken };
   }
-  if (cleanPath === '/smp') return { view: 'smp', pollKey: null, inviteToken };
-  if (cleanPath === '/leaderboard') return { view: 'leaderboard', pollKey: null, inviteToken };
-  if (cleanPath === '/polls') return { view: 'polls', pollKey: null, inviteToken };
-  const pollMatch = cleanPath.match(/^\/polls\/([^/?#]+)$/i);
-  if (pollMatch?.[1]) {
-    return {
-      view: 'polls',
-      pollKey: decodeURIComponent(pollMatch[1]).trim() || null,
-      inviteToken,
-    };
-  }
-  if (cleanPath === '/team') return { view: 'team', pollKey: null, inviteToken };
-  if (cleanPath === '/about') return { view: 'about', pollKey: null, inviteToken };
+  if (cleanPath === '/smp') return { view: 'smp', inviteToken };
+  if (cleanPath === '/leaderboard') return { view: 'leaderboard', inviteToken };
+  if (cleanPath === '/team') return { view: 'team', inviteToken };
+  if (cleanPath === '/about') return { view: 'about', inviteToken };
   if (cleanPath === '/rules' || cleanPath === '/requirements') {
-    return { view: 'requirements', pollKey: null, inviteToken };
+    return { view: 'requirements', inviteToken };
   }
-  if (cleanPath === '/verify') return { view: 'verify', pollKey: null, inviteToken };
+  if (cleanPath === '/verify') return { view: 'verify', inviteToken };
+  if (cleanPath === '/vote' || cleanPath === '/voting') return { view: 'vote', inviteToken };
   if (cleanPath === '/admin' || cleanPath === '/dashboard') {
-    return { view: 'admin', pollKey: null, inviteToken };
+    return { view: 'admin', inviteToken };
   }
-  if (cleanPath === '/privacy') return { view: 'privacy', pollKey: null, inviteToken };
-  if (cleanPath === '/terms') return { view: 'terms', pollKey: null, inviteToken };
-  return { view: 'not_found', pollKey: null, inviteToken };
+  if (cleanPath === '/privacy') return { view: 'privacy', inviteToken };
+  if (cleanPath === '/terms') return { view: 'terms', inviteToken };
+  return { view: 'not_found', inviteToken };
 }
 
-function routeToPath(view: RouteView, pollKey?: string | null): string {
+function routeToPath(view: RouteView): string {
   switch (view) {
     case 'home':
       return '/';
@@ -134,8 +119,6 @@ function routeToPath(view: RouteView, pollKey?: string | null): string {
       return '/smp';
     case 'leaderboard':
       return '/leaderboard';
-    case 'polls':
-      return pollKey ? `/polls/${encodeURIComponent(pollKey)}` : '/polls';
     case 'team':
       return '/team';
     case 'about':
@@ -144,6 +127,8 @@ function routeToPath(view: RouteView, pollKey?: string | null): string {
       return '/rules';
     case 'verify':
       return '/verify';
+    case 'vote':
+      return '/vote';
     case 'admin':
       return '/admin';
     case 'privacy':
@@ -193,7 +178,7 @@ function PortalApp() {
   const initialRoute = useMemo(
     () =>
       typeof window === 'undefined'
-        ? { view: 'home' as RouteView, pollKey: null, inviteToken: null }
+        ? { view: 'home' as RouteView, inviteToken: null }
         : parseCurrentRoute(window.location.pathname, window.location.search),
     []
   );
@@ -216,12 +201,6 @@ function PortalApp() {
     }
   });
 
-  // Live polls & server tallies
-  const [rawPolls, setRawPolls] = useState<CommunityPoll[]>([]);
-  const [adminRawPolls, setAdminRawPolls] = useState<CommunityPoll[]>([]);
-  const [pollTallies, setPollTallies] = useState<Record<string, PollServerTally>>({});
-  const [userPollVotes, setUserPollVotes] = useState<Record<string, string>>({});
-
   // Admin workspace data
   const [applications, setApplications] = useState<ModeratorApplication[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailDeliveryLog[]>([]);
@@ -231,15 +210,17 @@ function PortalApp() {
   const [discordConfig, setDiscordConfig] = useState<DiscordNotificationConfig | null>(null);
   const [inviteConfig, setInviteConfig] = useState<AdminInviteConfig | null>(null);
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [publicVotingCampaigns, setPublicVotingCampaigns] = useState<VotingCampaign[]>([]);
+  const [adminVotingCampaigns, setAdminVotingCampaigns] = useState<VotingCampaign[]>([]);
+  const [votingLoading, setVotingLoading] = useState(true);
 
-  const navigate = useCallback((view: RouteView, pollKey: string | null = null) => {
+  const navigate = useCallback((view: RouteView) => {
     setRoute((prev) => ({
       view,
-      pollKey,
       inviteToken: view === 'admin' ? prev.inviteToken : null,
     }));
     if (typeof window !== 'undefined') {
-      const nextPath = routeToPath(view, pollKey);
+      const nextPath = routeToPath(view);
       if (window.location.pathname !== nextPath) {
         window.history.pushState({}, '', nextPath);
       }
@@ -249,7 +230,7 @@ function PortalApp() {
 
   const handlePublicNavigate = useCallback(
     (page: PublicPage) => {
-      navigate(page, null);
+      navigate(page);
     },
     [navigate]
   );
@@ -313,6 +294,28 @@ function PortalApp() {
     return () => unsubscribe();
   }, []);
 
+  // Live Firestore subscription to active & closed voting campaigns
+  useEffect(() => {
+    const q = query(
+      collection(db, 'voting_campaigns'),
+      where('status', 'in', ['active', 'closed']),
+      limit(50)
+    );
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        setPublicVotingCampaigns(
+          snap.docs.map((d) => mapVotingCampaignDoc(d.data() as Record<string, unknown>, d.id))
+        );
+        setVotingLoading(false);
+      },
+      () => {
+        setVotingLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
   // Firebase Auth readiness & admin check
   const refreshAdminSession = useCallback(async (currentUser: User | null) => {
     if (!currentUser) {
@@ -347,48 +350,6 @@ function PortalApp() {
     );
     return () => unsubscribe();
   }, [refreshAdminSession]);
-
-  // Refresh public & admin polls + live tallies
-  const refreshPolls = useCallback(async () => {
-    const [publicList, state] = await Promise.all([
-      fetchPublicPollsFromServer(),
-      fetchPublicPollState(),
-    ]);
-    setRawPolls(publicList);
-    setPollTallies((prev) => ({ ...prev, ...state.tallies }));
-    setUserPollVotes(state.myVotes);
-    if (isAdmin) {
-      const adminList = await fetchAdminPollsFromServer();
-      setAdminRawPolls(adminList);
-    }
-  }, [isAdmin]);
-
-  useEffect(() => {
-    void refreshPolls();
-    const unsubscribe = subscribeToLivePollStream({
-      onSnapshot: (tallies) => {
-        setPollTallies((prev) => ({ ...prev, ...tallies }));
-      },
-      onUpdate: (update) => {
-        setPollTallies((prev) =>
-          applyLivePollTallyPatch(prev, {
-            type: update.type,
-            pollId: update.pollId,
-            optionCounts: update.optionCounts,
-            totalVotes: update.totalVotes,
-            updatedAt: update.updatedAt,
-          })
-        );
-      },
-      onPollsChanged: () => {
-        void refreshPolls();
-      },
-      onReconnect: () => {
-        void refreshPolls();
-      },
-    });
-    return () => unsubscribe();
-  }, [refreshPolls]);
 
   // Admin Firestore subscriptions (attached only when verified admin opens admin workspace)
   useEffect(() => {
@@ -455,39 +416,23 @@ function PortalApp() {
         () => {}
       )
     );
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'voting_campaigns'), limit(50)),
+        (snap) =>
+          setAdminVotingCampaigns(
+            snap.docs
+              .map((d) => mapVotingCampaignDoc(d.data() as Record<string, unknown>, d.id))
+              .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0))
+          ),
+        () => {}
+      )
+    );
 
     return () => {
       unsubs.forEach((fn) => fn());
     };
   }, [authReady, user, isAdmin, route.view]);
-
-  const mergedPublicPolls = useMemo(
-    () => rawPolls.map((poll) => mergePollWithTallies(poll, pollTallies[poll.id])),
-    [rawPolls, pollTallies]
-  );
-
-  const mergedAdminPolls = useMemo(
-    () =>
-      (adminRawPolls.length > 0 ? adminRawPolls : rawPolls).map((poll) =>
-        mergePollWithTallies(poll, pollTallies[poll.id])
-      ),
-    [adminRawPolls, rawPolls, pollTallies]
-  );
-
-  const handleVotePoll = useCallback(async (pollId: string, optionId: string) => {
-    const result = await castIpCommunityPollVote(pollId, optionId);
-    setUserPollVotes((prev) => ({
-      ...prev,
-      [result.pollId]: result.myVoteOptionId,
-    }));
-    setPollTallies((prev) => ({
-      ...prev,
-      [result.pollId]: {
-        optionCounts: result.optionCounts,
-        totalVotes: result.totalVotes,
-      },
-    }));
-  }, []);
 
   const handleSignIn = useCallback(async () => {
     await signInWithPopup(auth, googleProvider);
@@ -518,8 +463,7 @@ function PortalApp() {
         discordConfig={discordConfig}
         inviteConfig={inviteConfig}
         adminInvites={adminInvites}
-        polls={mergedAdminPolls}
-        onPollVotesChanged={refreshPolls}
+        votingCampaigns={adminVotingCampaigns}
         inviteToken={route.inviteToken}
         onClearInviteToken={() => setRoute((prev) => ({ ...prev, inviteToken: null }))}
         onAdminPromoted={() => refreshAdminSession(auth.currentUser)}
@@ -555,9 +499,6 @@ function PortalApp() {
       {activePage === 'home' && (
         <HomePage
           config={config}
-          polls={mergedPublicPolls}
-          userVotes={userPollVotes}
-          onVotePoll={handleVotePoll}
           onNavigate={handlePublicNavigate}
         />
       )}
@@ -571,17 +512,6 @@ function PortalApp() {
       {activePage === 'leaderboard' && (
         <LeaderboardPage config={config} onNavigate={handlePublicNavigate} />
       )}
-      {activePage === 'polls' && (
-        <PollsPage
-          config={config}
-          polls={mergedPublicPolls}
-          userVotes={userPollVotes}
-          onVote={handleVotePoll}
-          onNavigate={handlePublicNavigate}
-          focusedPollKey={route.pollKey}
-          onClearFocus={() => navigate('polls', null)}
-        />
-      )}
       {activePage === 'team' && (
         <TeamPage config={config} onNavigate={handlePublicNavigate} />
       )}
@@ -592,6 +522,14 @@ function PortalApp() {
         <RequirementsPage config={config} onNavigate={handlePublicNavigate} />
       )}
       {activePage === 'verify' && <VerifyPage config={config} />}
+      {activePage === 'vote' && (
+        <VotePage
+          config={config}
+          campaigns={publicVotingCampaigns}
+          campaignsLoading={votingLoading}
+          user={user}
+        />
+      )}
     </SiteLayout>
   );
 }

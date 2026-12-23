@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
-  BarChart3,
   Bell,
   CheckCircle2,
   ClipboardList,
@@ -23,6 +22,7 @@ import {
   ShieldCheck,
   Sun,
   Users,
+  Vote,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -34,13 +34,13 @@ import {
   type AdminInviteRecord,
   type AdminPermissions,
   type AdminRecord,
-  type CommunityPoll,
   type CustomAdminAccount,
   type DiscordBotGatewayState,
   type DiscordNotificationConfig,
   type EmailDeliveryLog,
   type ModeratorApplication,
   type RecruitmentConfig,
+  type VotingCampaign,
 } from '../types';
 import {
   acceptAdminInvite,
@@ -54,12 +54,12 @@ import { DiscordNotificationsPanel } from './dashboard/DiscordNotificationsPanel
 import { ActivityAndTeamPanel } from './dashboard/ActivityAndTeamPanel';
 import { AdvancedConfigPanel } from './dashboard/AdvancedConfigPanel';
 import { QrAndVerifyPanel } from './dashboard/QrAndVerifyPanel';
-import { PollsManagerPanel } from './dashboard/PollsManagerPanel';
 import { LoginUsersPanel } from './dashboard/LoginUsersPanel';
+import { VotingManagerPanel } from './dashboard/VotingManagerPanel';
 
 export type AdminTab =
   | 'customizer'
-  | 'polls'
+  | 'voting'
   | 'qr_verify'
   | 'login_users'
   | 'advanced'
@@ -85,8 +85,7 @@ interface DashboardWorkspaceProps {
   discordConfig: DiscordNotificationConfig | null;
   inviteConfig: AdminInviteConfig | null;
   adminInvites: AdminInviteRecord[];
-  polls?: CommunityPoll[];
-  onPollVotesChanged?: () => void | Promise<void>;
+  votingCampaigns?: VotingCampaign[];
   inviteToken: string | null;
   onClearInviteToken: () => void;
   onAdminPromoted: () => Promise<void>;
@@ -102,11 +101,11 @@ const TAB_META: Record<
     subtitle:
       'Customize light green theme colors, hero poster layout, Season 1 launch countdown, Leaderboard entries, Team members, and SMP details in real time.',
   },
-  polls: {
-    eyebrow: 'Custom Design, Backgrounds & Animated Voting',
-    title: 'COMMUNITY POLL STUDIO',
+  voting: {
+    eyebrow: 'Discord & Google Authenticated Voting',
+    title: 'VOTING STUDIO',
     subtitle:
-      'Create interactive community polls with custom backgrounds, card styles, option colors, and live button animations.',
+      'Create and customize community voting campaigns with login rules, colors, layouts, deadlines, live results, and voter participation logs.',
   },
   qr_verify: {
     eyebrow: 'QR Poster Studio & Minecraft Account Sync',
@@ -159,8 +158,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   discordConfig,
   inviteConfig,
   adminInvites,
-  polls = [],
-  onPollVotesChanged,
+  votingCampaigns = [],
   inviteToken,
   onClearInviteToken,
   onAdminPromoted,
@@ -264,10 +262,10 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       allowed: permissions.customizeSite,
     },
     {
-      id: 'polls',
-      label: 'Polls',
-      count: polls.filter((p) => p.status === 'active').length,
-      icon: <BarChart3 className="w-4 h-4 shrink-0" />,
+      id: 'voting',
+      label: 'Voting',
+      count: votingCampaigns.length,
+      icon: <Vote className="w-4 h-4 shrink-0" />,
       allowed: permissions.customizeSite || permissions.managePrograms,
     },
     {
@@ -832,9 +830,10 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               {activeTab === 'customizer' && permissions.customizeSite && (
                 <SiteCustomizerPanel config={config} />
               )}
-              {activeTab === 'polls' && (permissions.customizeSite || permissions.managePrograms) && (
-                <PollsManagerPanel polls={polls} onPollVotesChanged={onPollVotesChanged} />
-              )}
+              {activeTab === 'voting' &&
+                (permissions.customizeSite || permissions.managePrograms) && (
+                  <VotingManagerPanel config={config} campaigns={votingCampaigns} />
+                )}
               {activeTab === 'qr_verify' && (
                 <QrAndVerifyPanel config={config} />
               )}

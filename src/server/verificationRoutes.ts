@@ -239,6 +239,15 @@ function isAllowedMutationOrigin(req: express.Request): boolean {
   return Boolean(appUrl && originUrl.origin === appUrl);
 }
 
+export function getDiscordOAuthSessionFromRequest(req: express.Request): {
+  sessionId: string;
+  jti?: string;
+  expiresAt: number;
+  user: DiscordOAuthUser;
+} | null {
+  return getSessionFromRequest(req);
+}
+
 function getSessionFromRequest(req: express.Request): {
   sessionId: string;
   jti?: string;

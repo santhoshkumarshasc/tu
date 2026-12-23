@@ -38,11 +38,8 @@ interface DataStoreHealthResponse {
     corruptedCount: number;
     totalBytes: number;
   };
-  supabaseConfigured?: boolean;
-  supabaseCloudReady?: boolean;
   upgradedCount?: number;
   recoveredCount?: number;
-  supabaseMirroredKeys?: string[];
   error?: string;
 }
 
@@ -142,9 +139,6 @@ export const ServerDataStoreCard: React.FC = () => {
       if ((json.recoveredCount ?? 0) > 0) {
         parts.push(`recovered ${json.recoveredCount} file(s) from backup`);
       }
-      if (json.supabaseMirroredKeys && json.supabaseMirroredKeys.length > 0) {
-        parts.push(`mirrored ${json.supabaseMirroredKeys.length} snapshots to Supabase`);
-      }
       setFeedback({
         type: 'ok',
         text: `Data Store Check Complete: ${parts.join(', ')}.`,
@@ -214,20 +208,14 @@ export const ServerDataStoreCard: React.FC = () => {
             </h3>
           </div>
           <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1.5">
-            Atomic disk writes with SHA-256 integrity verification, rolling <code className="font-mono">.bak</code> auto-recovery, strict <code className="font-mono">0600</code> permissions, and optional Supabase cloud snapshots.
+            Atomic disk writes with SHA-256 integrity verification, rolling <code className="font-mono">.bak</code> auto-recovery, and strict <code className="font-mono">0600</code> permissions.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 site-btn-radius border px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider ${
-              data?.supabaseCloudReady
-                ? 'bg-emerald-100 text-emerald-900 border-emerald-700/40 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700'
-                : 'bg-zinc-100 text-zinc-700 border-zinc-400/50 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-600'
-            }`}
-          >
+          <span className="inline-flex items-center gap-1.5 site-btn-radius border px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider bg-zinc-100 text-zinc-700 border-zinc-400/50 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-600">
             <Cloud className="w-3.5 h-3.5 shrink-0" />
-            {data?.supabaseCloudReady ? 'Cloud Mirror Ready' : 'Local + .bak Active'}
+            Local + .bak Active
           </span>
 
           <button

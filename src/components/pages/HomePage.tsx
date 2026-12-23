@@ -12,20 +12,15 @@ import {
 import {
   DEFAULT_LAUNCH_COUNTDOWN,
   DEFAULT_SMP_CONFIG,
-  type CommunityPoll,
   type RecruitmentConfig,
 } from '../../types';
 import { BrandLogo } from '../BrandLogo';
-import { PollCard } from '../PollCard';
 import { resolveBrandTokens, type PublicPage } from '../SiteLayout';
 import { LaunchCountdown } from '../LaunchCountdown';
 import { getSeasonalScheduleStatus, resolveFestivalConfig } from '../../utils/festivalUtils';
 
 interface HomePageProps {
   config: RecruitmentConfig;
-  polls?: CommunityPoll[];
-  userVotes?: Record<string, string>;
-  onVotePoll?: (pollId: string, optionId: string) => Promise<void>;
   onNavigate: (page: PublicPage, programId?: string) => void;
 }
 
@@ -33,9 +28,6 @@ type RealmFilter = 'All' | 'Overworld' | 'Nether' | 'The End';
 
 export const HomePage: React.FC<HomePageProps> = ({
   config,
-  polls = [],
-  userVotes = {},
-  onVotePoll,
   onNavigate,
 }) => {
   const custom = config.siteCustomization;
@@ -107,16 +99,6 @@ export const HomePage: React.FC<HomePageProps> = ({
   const promoBody =
     custom.promoBannerBody?.trim() ||
     'Explore the Season 1 leaderboard, meet the moderators, or review the fair-play rules before diving into survival.';
-  const showPollsSection = custom.showPollsSection !== false && polls.length > 0;
-  const featuredPolls = [...polls]
-    .sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
-      return (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0);
-    })
-    .slice(0, 4);
-  const pollsSectionHeading =
-    custom.pollsSectionTitle?.trim() || 'COMMUNITY POLLS';
 
   return (
     <div className="pb-14 sm:pb-20">
@@ -451,54 +433,6 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             </div>
           </motion.div>
-        </section>
-      )}
-
-      {/* COMMUNITY POLLS SHOWCASE SECTION */}
-      {showPollsSection && (
-        <section className="site-container mt-14 sm:mt-18 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-1.5">
-              <p className="text-xs font-extrabold uppercase tracking-[0.2em] site-accent-text">
-                {config.channelName} · Live Community Voting
-              </p>
-              <h2 className="font-poster text-4xl sm:text-5xl font-extrabold uppercase tracking-wide site-ink-text leading-none">
-                {resolveBrandTokens(pollsSectionHeading, config.channelName)}
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('polls')}
-              className="cursor-pointer self-start sm:self-auto inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white site-ink-text border site-ink-soft-border text-xs font-extrabold uppercase tracking-wider site-shadow-card hover:site-surface-bg transition-colors"
-            >
-              View All Polls ({polls.length}) <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div
-            className={`grid gap-6 ${
-              featuredPolls.length === 1
-                ? 'grid-cols-1 max-w-2xl mx-auto'
-                : 'grid-cols-1 lg:grid-cols-2'
-            }`}
-          >
-            {featuredPolls.map((poll, idx) => (
-              <motion.div
-                key={poll.id}
-                initial={{ opacity: 0, y: 18 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.12 }}
-                transition={{ duration: 0.36, delay: Math.min(idx * 0.06, 0.24) }}
-              >
-                <PollCard
-                  poll={poll}
-                  userVoteOptionId={userVotes[poll.id] || null}
-                  onVote={onVotePoll}
-                />
-              </motion.div>
-            ))}
-          </div>
         </section>
       )}
 

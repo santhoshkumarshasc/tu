@@ -396,66 +396,70 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function isPollAdmin() {
+    function isVotingAdmin() {
       return hasAdminPermission('customizeSite') || hasAdminPermission('managePrograms');
     }
 
-    function isValidPollOptionItem(opt) {
+    function isValidVoteOption(opt) {
       return opt is map &&
         opt.keys().hasAll(['id', 'label', 'color']) &&
-        opt.id is string && opt.id.size() >= 1 && opt.id.size() <= 32 &&
-        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 140 &&
-        (!opt.keys().hasAny(['subtitle']) || (opt.subtitle is string && opt.subtitle.size() <= 200)) &&
-        (!opt.keys().hasAny(['emoji']) || (opt.emoji is string && opt.emoji.size() <= 24)) &&
-        (!opt.keys().hasAny(['imageUrl']) || (opt.imageUrl is string && opt.imageUrl.size() <= 45000)) &&
-        opt.color is string && opt.color.size() == 7;
+        opt.keys().hasOnly(['id', 'label', 'subtitle', 'color']) &&
+        opt.id is string && opt.id.size() >= 1 && opt.id.size() <= 40 && opt.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 120 &&
+        (!opt.keys().hasAny(['subtitle']) || (opt.subtitle is string && opt.subtitle.size() <= 180)) &&
+        opt.color is string && opt.color.size() == 7 && opt.color.matches('^#[0-9A-Fa-f]{6}$');
     }
 
-    function isValidPollOptionsList(arr) {
+    function isValidVoteOptionsList(arr) {
       return arr is list &&
         arr.size() >= 2 &&
-        arr.size() <= 6 &&
-        isValidPollOptionItem(arr[0]) &&
-        isValidPollOptionItem(arr[1]) &&
-        (arr.size() < 3 || isValidPollOptionItem(arr[2])) &&
-        (arr.size() < 4 || isValidPollOptionItem(arr[3])) &&
-        (arr.size() < 5 || isValidPollOptionItem(arr[4])) &&
-        (arr.size() < 6 || isValidPollOptionItem(arr[5]));
+        arr.size() <= 10 &&
+        isValidVoteOption(arr[0]) &&
+        isValidVoteOption(arr[1]) &&
+        (arr.size() < 3 || isValidVoteOption(arr[2])) &&
+        (arr.size() < 4 || isValidVoteOption(arr[3])) &&
+        (arr.size() < 5 || isValidVoteOption(arr[4])) &&
+        (arr.size() < 6 || isValidVoteOption(arr[5])) &&
+        (arr.size() < 7 || isValidVoteOption(arr[6])) &&
+        (arr.size() < 8 || isValidVoteOption(arr[7])) &&
+        (arr.size() < 9 || isValidVoteOption(arr[8])) &&
+        (arr.size() < 10 || isValidVoteOption(arr[9]));
     }
 
-    function isValidPoll(data) {
+    function isValidVotingCampaign(data) {
       return data is map &&
-        data.keys().hasAll(['id', 'question', 'options', 'optionCounts', 'totalVotes', 'status']) &&
+        data.keys().hasAll([
+          'id', 'title', 'status', 'loginMode', 'allowChangeVote',
+          'showResultsBeforeVote', 'cardLayout', 'accentColor', 'pinned',
+          'options', 'createdBy', 'updatedBy'
+        ]) &&
         data.keys().hasOnly([
-          'id', 'customSlug', 'category', 'question', 'description',
-          'actionLinkLabel', 'actionLinkUrl', 'options', 'optionCounts', 'totalVotes',
-          'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'closesAt',
-          'protectedFromDelete', 'archived', 'liveUpdateNote', 'tags', 'revision',
-          'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+          'id', 'title', 'description', 'category', 'status', 'loginMode',
+          'allowChangeVote', 'showResultsBeforeVote', 'cardLayout', 'accentColor',
+          'buttonLabel', 'bannerImageUrl', 'closesAt', 'pinned', 'options',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
-        (!data.keys().hasAny(['customSlug']) || (data.customSlug is string && data.customSlug.size() <= 48)) &&
-        (!data.keys().hasAny(['category']) || (data.category is string && data.category.size() <= 40)) &&
-        data.question is string && data.question.size() >= 1 && data.question.size() <= 240 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
         (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 600)) &&
-        (!data.keys().hasAny(['actionLinkLabel']) || (data.actionLinkLabel is string && data.actionLinkLabel.size() <= 40)) &&
-        (!data.keys().hasAny(['actionLinkUrl']) || (data.actionLinkUrl is string && data.actionLinkUrl.size() <= 300 && (data.actionLinkUrl == '' || data.actionLinkUrl.matches('^(/$|/[^/].*|https?://.+)$')))) &&
-        isValidPollOptionsList(data.options) &&
-        data.optionCounts is map && data.optionCounts.size() <= 12 &&
-        data.totalVotes is number && data.totalVotes >= 0 &&
+        (!data.keys().hasAny(['category']) || (data.category is string && data.category.size() <= 48)) &&
         data.status in ['active', 'closed', 'draft'] &&
-        (!data.keys().hasAny(['pinned']) || data.pinned is bool) &&
-        (!data.keys().hasAny(['allowChangeVote']) || data.allowChangeVote is bool) &&
-        (!data.keys().hasAny(['resultsVisibility']) || data.resultsVisibility in ['always', 'after_vote']) &&
+        data.loginMode in ['both', 'discord', 'google'] &&
+        data.allowChangeVote is bool &&
+        data.showResultsBeforeVote is bool &&
+        data.cardLayout in ['list', 'grid'] &&
+        data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9A-Fa-f]{6}$') &&
+        (!data.keys().hasAny(['buttonLabel']) || (data.buttonLabel is string && data.buttonLabel.size() <= 40)) &&
+        (!data.keys().hasAny(['bannerImageUrl']) || (
+          data.bannerImageUrl is string &&
+          data.bannerImageUrl.size() <= 500 &&
+          (data.bannerImageUrl == '' || data.bannerImageUrl.matches('^(/assets/[^\\s]+|https://[^\\s]+)$'))
+        )) &&
         (!data.keys().hasAny(['closesAt']) || data.closesAt == null || data.closesAt is timestamp) &&
-        (!data.keys().hasAny(['protectedFromDelete']) || data.protectedFromDelete is bool) &&
-        (!data.keys().hasAny(['archived']) || data.archived is bool) &&
-        (!data.keys().hasAny(['liveUpdateNote']) || (data.liveUpdateNote is string && data.liveUpdateNote.size() <= 160)) &&
-        (!data.keys().hasAny(['tags']) || (data.tags is list && data.tags.size() <= 6)) &&
-        (!data.keys().hasAny(['revision']) || (data.revision is number && data.revision >= 0)) &&
-        (!data.keys().hasAny(['design']) || data.design is map) &&
-        (!data.keys().hasAny(['createdBy']) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
-        (!data.keys().hasAny(['updatedBy']) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.pinned is bool &&
+        isValidVoteOptionsList(data.options) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
         (!data.keys().hasAny(['createdAt']) || data.createdAt == null || data.createdAt is timestamp) &&
         (!data.keys().hasAny(['updatedAt']) || data.updatedAt == null || data.updatedAt is timestamp);
     }
@@ -874,98 +878,34 @@ service cloud.firestore {
       allow delete: if isValidInviteId(inviteId) && hasAdminPermission('manageTeam');
     }
 
-    function isPollOpenForVoting(pollData) {
-      return pollData.status == 'open' &&
-        (
-          !('endsAt' in pollData) ||
-          pollData.endsAt == null ||
-          (pollData.endsAt is timestamp && request.time < pollData.endsAt)
-        );
-    }
-
-    function isValidSinglePollVote(data) {
-      return data.keys().hasAll(['optionId', 'createdAt']) &&
-        data.keys().hasOnly(['optionId', 'createdAt']) &&
-        data.optionId is string &&
-        data.optionId.size() >= 1 &&
-        data.optionId.size() <= 64 &&
-        data.optionId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.createdAt == request.time;
-    }
-
-    function isSummaryUpdatedForNewVote(pollId, optionId) {
-      let before = get(/databases/$(database)/documents/polls/$(pollId)/results/summary).data;
-      let after = getAfter(/databases/$(database)/documents/polls/$(pollId)/results/summary).data;
-      return optionId in before.counts &&
-        optionId in after.counts &&
-        before.counts[optionId] is int &&
-        after.counts[optionId] is int &&
-        after.counts[optionId] == before.counts[optionId] + 1 &&
-        after.counts.diff(before.counts).affectedKeys().hasOnly([optionId]) &&
-        before.total is int &&
-        after.total is int &&
-        after.total == before.total + 1 &&
-        after.diff(before).affectedKeys().hasOnly(['counts', 'total']);
-    }
-
-    function isValidSummaryIncrementBatch(pollId) {
-      let pollData = get(/databases/$(database)/documents/polls/$(pollId)).data;
-      let votePath = /databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid);
-      let voteAfter = getAfter(votePath).data;
-      return exists(/databases/$(database)/documents/polls/$(pollId)) &&
-        isPollOpenForVoting(pollData) &&
-        !exists(votePath) &&
-        existsAfter(votePath) &&
-        isValidSinglePollVote(voteAfter) &&
-        voteAfter.optionId in existing().counts &&
-        voteAfter.optionId in incoming().counts &&
-        existing().counts[voteAfter.optionId] is int &&
-        incoming().counts[voteAfter.optionId] is int &&
-        incoming().counts[voteAfter.optionId] == existing().counts[voteAfter.optionId] + 1 &&
-        incoming().counts.diff(existing().counts).affectedKeys().hasOnly([voteAfter.optionId]) &&
-        existing().total is int &&
-        incoming().total is int &&
-        incoming().total == existing().total + 1 &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['counts', 'total']);
-    }
-
-    // 9. Single Poll Page (No website edits to polls; one immutable vote per user; atomic batch count updates)
-    match /polls/{pollId} {
-      allow get: if isValidId(pollId);
-      allow list: if false;
-      allow create, update, delete: if false;
-
-      match /votes/{userId} {
-        allow get: if isValidId(pollId) &&
-          isValidId(userId) &&
-          isSignedIn() &&
-          request.auth.uid == userId;
-        allow list: if false;
-
-        allow create: if isValidId(pollId) &&
-          isValidId(userId) &&
-          isSignedIn() &&
-          request.auth.uid == userId &&
-          isValidSinglePollVote(incoming()) &&
-          !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(userId)) &&
-          exists(/databases/$(database)/documents/polls/$(pollId)) &&
-          isPollOpenForVoting(get(/databases/$(database)/documents/polls/$(pollId)).data) &&
-          exists(/databases/$(database)/documents/polls/$(pollId)/results/summary) &&
-          isSummaryUpdatedForNewVote(pollId, incoming().optionId);
-
-        allow update, delete: if false;
-      }
-
-      match /results/{docId} {
-        allow get: if isValidId(pollId) && docId == 'summary';
-        allow list: if false;
-        allow create, delete: if false;
-
-        allow update: if isValidId(pollId) &&
-          docId == 'summary' &&
-          isSignedIn() &&
-          isValidSummaryIncrementBatch(pollId);
-      }
+    // 9. Community Voting Campaigns (Admin-managed; public reads for active/closed; votes verified server-side via Discord OAuth / Google ID Token)
+    match /voting_campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (
+        resource.data.status in ['active', 'closed'] || isVotingAdmin()
+      );
+      allow list: if resource.data.status in ['active', 'closed'] || isVotingAdmin();
+      allow create: if isValidId(campaignId) &&
+        isVotingAdmin() &&
+        isValidVotingCampaign(incoming()) &&
+        incoming().id == campaignId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(campaignId) &&
+        isVotingAdmin() &&
+        isValidVotingCampaign(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'status', 'loginMode',
+          'allowChangeVote', 'showResultsBeforeVote', 'cardLayout', 'accentColor',
+          'buttonLabel', 'bannerImageUrl', 'closesAt', 'pinned', 'options',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(campaignId) && isVotingAdmin();
     }
 
     // 10. Verified Player Profiles (Non-PII Public Directory; Admin-Scoped Save & Delete)

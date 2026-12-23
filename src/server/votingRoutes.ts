@@ -1,0 +1,389 @@
+import type express from 'express';
+import { z } from 'zod';
+import { fromFirestoreValue, type FirestoreRestValue } from './firebaseStoreSync.js';
+import { getDiscordOAuthSessionFromRequest } from './verificationRoutes.js';
+import {
+  castVerifiedVote,
+  deleteCachedCampaignMeta,
+  getCachedCampaignMeta,
+  getVotingStateSnapshot,
+  listCampaignVoters,
+  resetCampaignVotes,
+  upsertCachedCampaignMeta,
+  type CachedVotingCampaignMeta,
+  type VoteCampaignStatus,
+  type VoteLoginMode,
+  type VoteProvider,
+} from './votingStore.js';
+
+export interface VotingRoutesDeps {
+  projectId: string;
+  firestoreDatabaseId: string;
+  createRateLimiter: (maxRequests: number, windowMs: number) => express.RequestHandler;
+  verifyGoogleIdToken: (idToken: string) => Promise<{
+    uid: string;
+    email: string;
+    displayName: string;
+    photoUrl: string;
+  } | null>;
+  verifyAdminWithPermission: (
+    req: express.Request,
+    perms?: Array<
+      | 'reviewApplications'
+      | 'deleteApplications'
+      | 'customizeSite'
+      | 'managePrograms'
+      | 'manageDiscord'
+      | 'manageEmails'
+      | 'manageTeam'
+    >
+  ) => Promise<
+    | { ok: true; caller: { uid: string; email: string; idToken?: string } }
+    | { ok: false; status: 401 | 403; error: string }
+  >;
+}
+
+const CAMPAIGN_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+const voteBodySchema = z.object({
+  optionId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{1,40}$/, 'Invalid voting option identifier.'),
+  preferredProvider: z.enum(['discord', 'google']).optional(),
+});
+
+const syncCampaignSchema = z.object({
+  id: z.string().trim().regex(CAMPAIGN_ID_RE, 'Invalid campaign ID.'),
+  title: z.string().trim().min(1).max(160),
+  status: z.enum(['active', 'closed', 'draft']),
+  loginMode: z.enum(['both', 'discord', 'google']),
+  allowChangeVote: z.boolean(),
+  closesAt: z.string().nullable().optional(),
+  optionIds: z
+    .array(z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/))
+    .min(2)
+    .max(10),
+});
+
+function extractBearerToken(req: express.Request): string {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return '';
+  return header.slice(7).trim();
+}
+
+async function fetchAuthoritativeCampaignFromFirestore(
+  deps: VotingRoutesDeps,
+  campaignId: string
+): Promise<CachedVotingCampaignMeta | null> {
+  if (!deps.projectId || !CAMPAIGN_ID_RE.test(campaignId)) return null;
+  const dbId = deps.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    deps.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/voting_campaigns/${encodeURIComponent(
+    campaignId
+  )}`;
+
+  try {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!resp.ok) {
+      return getCachedCampaignMeta(campaignId);
+    }
+    const docJson = (await resp.json()) as { fields?: Record<string, FirestoreRestValue> };
+    const fields = docJson.fields;
+    if (!fields) return getCachedCampaignMeta(campaignId);
+
+    const statusRaw = String(fromFirestoreValue(fields.status) || 'active');
+    const status: VoteCampaignStatus =
+      statusRaw === 'closed' || statusRaw === 'draft' ? statusRaw : 'active';
+    const loginRaw = String(fromFirestoreValue(fields.loginMode) || 'both');
+    const loginMode: VoteLoginMode =
+      loginRaw === 'discord' || loginRaw === 'google' ? loginRaw : 'both';
+    const rawOptions = fromFirestoreValue(fields.options);
+    const optionIds = Array.isArray(rawOptions)
+      ? rawOptions
+          .map((item) =>
+            item && typeof item === 'object' ? String((item as { id?: unknown }).id || '').trim() : ''
+          )
+          .filter((id) => /^[a-zA-Z0-9_-]{1,40}$/.test(id))
+      : [];
+    const closesRaw = fromFirestoreValue(fields.closesAt);
+    const closesAtMs =
+      typeof closesRaw === 'string' && closesRaw.trim()
+        ? Date.parse(closesRaw)
+        : null;
+
+    const meta: CachedVotingCampaignMeta = {
+      id: campaignId,
+      title: String(fromFirestoreValue(fields.title) || campaignId).slice(0, 160),
+      status,
+      loginMode,
+      allowChangeVote: Boolean(fromFirestoreValue(fields.allowChangeVote)),
+      closesAtMs: closesAtMs !== null && Number.isFinite(closesAtMs) ? closesAtMs : null,
+      optionIds,
+      updatedAt: new Date().toISOString(),
+    };
+    upsertCachedCampaignMeta(meta);
+    return meta;
+  } catch {
+    return getCachedCampaignMeta(campaignId);
+  }
+}
+
+async function resolveVoterIdentities(
+  req: express.Request,
+  deps: VotingRoutesDeps
+): Promise<{
+  discord: { voterKey: string; provider: 'discord'; displayName: string } | null;
+  google: { voterKey: string; provider: 'google'; displayName: string } | null;
+}> {
+  const discordSession = getDiscordOAuthSessionFromRequest(req);
+  const discord = discordSession
+    ? {
+        voterKey: `discord:${discordSession.user.id}`,
+        provider: 'discord' as const,
+        displayName:
+          discordSession.user.globalName || discordSession.user.username || 'Discord User',
+      }
+    : null;
+
+  const bearer = extractBearerToken(req);
+  let google: { voterKey: string; provider: 'google'; displayName: string } | null = null;
+  if (bearer) {
+    const verifiedGoogle = await deps.verifyGoogleIdToken(bearer);
+    if (verifiedGoogle) {
+      google = {
+        voterKey: `google:${verifiedGoogle.uid}`,
+        provider: 'google' as const,
+        displayName: verifiedGoogle.displayName || 'Google User',
+      };
+    }
+  }
+
+  return { discord, google };
+}
+
+export function registerVotingRoutes(app: express.Express, deps: VotingRoutesDeps): void {
+  const voteLimiter = deps.createRateLimiter(30, 60_000);
+
+  app.get('/api/voting/state', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawIds = typeof req.query.ids === 'string' ? req.query.ids : '';
+    const campaignIds = rawIds
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => CAMPAIGN_ID_RE.test(s))
+      .slice(0, 50);
+
+    const identities = await resolveVoterIdentities(req, deps);
+    const voterKeys: string[] = [];
+    if (identities.discord) voterKeys.push(identities.discord.voterKey);
+    if (identities.google) voterKeys.push(identities.google.voterKey);
+
+    const snapshot = getVotingStateSnapshot(campaignIds, voterKeys);
+    res.json({
+      ok: true,
+      tallies: snapshot.tallies,
+      myVotes: snapshot.myVotes,
+      auth: {
+        discordConnected: Boolean(identities.discord),
+        discordName: identities.discord?.displayName || null,
+        googleConnected: Boolean(identities.google),
+        googleName: identities.google?.displayName || null,
+      },
+    });
+  });
+
+  app.post('/api/voting/:campaignId/vote', voteLimiter, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const campaignId = String(req.params.campaignId || '').trim();
+    if (!CAMPAIGN_ID_RE.test(campaignId)) {
+      res.status(400).json({ ok: false, error: 'Invalid voting campaign ID.' });
+      return;
+    }
+
+    const parsedBody = voteBodySchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsedBody.error.issues[0]?.message || 'Invalid vote request.',
+      });
+      return;
+    }
+
+    const meta = await fetchAuthoritativeCampaignFromFirestore(deps, campaignId);
+    if (!meta || meta.optionIds.length < 2) {
+      res.status(404).json({
+        ok: false,
+        error: 'Voting campaign not found or not yet published.',
+      });
+      return;
+    }
+
+    const identities = await resolveVoterIdentities(req, deps);
+    const { preferredProvider } = parsedBody.data;
+
+    let chosenIdentity: { voterKey: string; provider: VoteProvider; displayName: string } | null =
+      null;
+
+    if (meta.loginMode === 'discord') {
+      chosenIdentity = identities.discord;
+      if (!chosenIdentity) {
+        res.status(401).json({
+          ok: false,
+          error: 'Please sign in with Discord to cast your vote.',
+        });
+        return;
+      }
+    } else if (meta.loginMode === 'google') {
+      chosenIdentity = identities.google;
+      if (!chosenIdentity) {
+        res.status(401).json({
+          ok: false,
+          error: 'Please sign in with Google to cast your vote.',
+        });
+        return;
+      }
+    } else {
+      if (preferredProvider === 'discord' && identities.discord) {
+        chosenIdentity = identities.discord;
+      } else if (preferredProvider === 'google' && identities.google) {
+        chosenIdentity = identities.google;
+      } else {
+        chosenIdentity = identities.discord || identities.google;
+      }
+      if (!chosenIdentity) {
+        res.status(401).json({
+          ok: false,
+          error: 'Please sign in with Discord or Google to vote.',
+        });
+        return;
+      }
+    }
+
+    const result = castVerifiedVote({
+      campaignId,
+      voterKey: chosenIdentity.voterKey,
+      provider: chosenIdentity.provider,
+      displayName: chosenIdentity.displayName,
+      optionId: parsedBody.data.optionId,
+      validOptionIds: meta.optionIds,
+      loginMode: meta.loginMode,
+      allowChangeVote: meta.allowChangeVote,
+      status: meta.status,
+      closesAtMs: meta.closesAtMs,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      campaignId,
+      changed: result.changed,
+      optionCounts: result.optionCounts,
+      totalVotes: result.totalVotes,
+      myVote: result.myVote,
+    });
+  });
+
+  app.post('/api/admin/voting/campaigns/sync', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const parsed = syncCampaignSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid campaign sync payload.',
+      });
+      return;
+    }
+
+    const closesAtMs =
+      parsed.data.closesAt && parsed.data.closesAt.trim()
+        ? Date.parse(parsed.data.closesAt)
+        : null;
+
+    upsertCachedCampaignMeta({
+      id: parsed.data.id,
+      title: parsed.data.title,
+      status: parsed.data.status,
+      loginMode: parsed.data.loginMode,
+      allowChangeVote: parsed.data.allowChangeVote,
+      closesAtMs: closesAtMs !== null && Number.isFinite(closesAtMs) ? closesAtMs : null,
+      optionIds: parsed.data.optionIds,
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.json({ ok: true, id: parsed.data.id });
+  });
+
+  app.delete('/api/admin/voting/:campaignId/cache', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const campaignId = String(req.params.campaignId || '').trim();
+    if (!CAMPAIGN_ID_RE.test(campaignId)) {
+      res.status(400).json({ ok: false, error: 'Invalid campaign ID.' });
+      return;
+    }
+
+    deleteCachedCampaignMeta(campaignId);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/voting/:campaignId/reset', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const campaignId = String(req.params.campaignId || '').trim();
+    if (!CAMPAIGN_ID_RE.test(campaignId)) {
+      res.status(400).json({ ok: false, error: 'Invalid campaign ID.' });
+      return;
+    }
+
+    resetCampaignVotes(campaignId);
+    res.json({ ok: true, campaignId });
+  });
+
+  app.get('/api/admin/voting/:campaignId/voters', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const campaignId = String(req.params.campaignId || '').trim();
+    if (!CAMPAIGN_ID_RE.test(campaignId)) {
+      res.status(400).json({ ok: false, error: 'Invalid campaign ID.' });
+      return;
+    }
+
+    const voters = listCampaignVoters(campaignId);
+    res.json({ ok: true, campaignId, voters });
+  });
+}

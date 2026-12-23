@@ -32,11 +32,9 @@ interface FirebaseStorageVaultCardProps {
 }
 
 const STORE_LABELS: Record<string, string> = {
-  'poll-votes': 'Poll Votes & Receipts',
   'login-users': 'Portal Login Users',
   'mc-leaderboard': 'Synced Leaderboard Stats',
   'verification-roster': 'Minecraft Verification Roster',
-  'poll-alerts': 'Poll Discord Alert Config',
 };
 
 const KIND_LABELS: Record<CloudBackupRecord['kind'], { label: string; className: string }> = {
@@ -334,7 +332,7 @@ export const FirebaseStorageVaultCard: React.FC<FirebaseStorageVaultCardProps> =
 
         {snapshots.length === 0 ? (
           <div className="site-surface-bg dark:bg-[#241A1F] site-btn-radius border border-dashed border-zinc-900/20 dark:border-zinc-700 p-4 text-xs text-zinc-600 dark:text-zinc-400">
-            No server stores have been mirrored to Firestore yet. Click <strong className="font-extrabold">Sync Stores to Firebase</strong> to push redacted snapshots of your poll tallies, login stats, leaderboard, verification roster, and alert settings.
+            No server stores have been mirrored to Firestore yet. Click <strong className="font-extrabold">Sync Stores to Firebase</strong> to push redacted snapshots of your login stats, leaderboard, and verification roster.
           </div>
         ) : (
           <div className="divide-y divide-zinc-900/10 dark:divide-zinc-800 border border-zinc-900/15 dark:border-zinc-700 site-btn-radius overflow-hidden">

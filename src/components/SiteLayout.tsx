@@ -7,7 +7,7 @@ import { FestivalDecorations } from './FestivalDecorations';
 import { WeatherAnimationOverlay } from './WeatherAnimationOverlay';
 import { resolveFestivalConfig, shouldRenderWeatherOverlay } from '../utils/festivalUtils';
 
-export type PublicPage = 'home' | 'smp' | 'leaderboard' | 'polls' | 'team' | 'about' | 'requirements' | 'verify';
+export type PublicPage = 'home' | 'smp' | 'leaderboard' | 'team' | 'about' | 'requirements' | 'verify' | 'vote';
 
 interface SiteLayoutProps {
   activePage: PublicPage;
@@ -68,11 +68,11 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 
   const showSmpNav = custom.showSmpNav !== false;
   const showLeaderboardNav = custom.showLeaderboardNav !== false;
-  const showPollsNav = custom.showPollsNav !== false;
   const showTeamNav = custom.showTeamNav !== false;
   const showAboutNav = custom.showAboutNav !== false;
   const showRulesNav = custom.showRulesNav !== false;
   const showVerifyNav = custom.showVerifyNav === true;
+  const showVoteNav = custom.showVoteNav !== false;
   const showSignInButton = custom.showSignInButton !== false;
   const showHeaderCta = custom.showHeaderCta !== false;
   const showFooterExploreLinks = custom.showFooterExploreLinks !== false;
@@ -144,15 +144,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 {custom.navLeaderboardLabel || 'LEADERBOARD'}
               </button>
             )}
-            {showPollsNav && (
-              <button
-                type="button"
-                onClick={() => handleNav('polls')}
-                className={navLinkClass('polls')}
-              >
-                {custom.navPollsLabel || 'POLLS'}
-              </button>
-            )}
             {showTeamNav && (
               <button type="button" onClick={() => handleNav('team')} className={navLinkClass('team')}>
                 {custom.navTeamLabel || 'TEAM'}
@@ -179,6 +170,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 className={navLinkClass('verify')}
               >
                 {custom.navVerifyLabel || 'VERIFY'}
+              </button>
+            )}
+            {showVoteNav && (
+              <button
+                type="button"
+                onClick={() => handleNav('vote')}
+                className={navLinkClass('vote')}
+              >
+                {custom.navVoteLabel || 'VOTE'}
               </button>
             )}
             {isAdmin && onOpenAdmin && (
@@ -258,11 +258,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                   {custom.navLeaderboardLabel || 'LEADERBOARD'}
                 </button>
               )}
-              {showPollsNav && (
-                <button type="button" onClick={() => handleNav('polls')} className="text-left py-1.5 uppercase hover:opacity-80">
-                  {custom.navPollsLabel || 'POLLS'}
-                </button>
-              )}
               {showTeamNav && (
                 <button type="button" onClick={() => handleNav('team')} className="text-left py-1.5 uppercase hover:opacity-80">
                   {custom.navTeamLabel || 'TEAM'}
@@ -289,6 +284,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                   className="text-left py-1.5 uppercase hover:opacity-80"
                 >
                   {custom.navVerifyLabel || 'VERIFY'}
+                </button>
+              )}
+              {showVoteNav && (
+                <button
+                  type="button"
+                  onClick={() => handleNav('vote')}
+                  className="text-left py-1.5 uppercase hover:opacity-80"
+                >
+                  {custom.navVoteLabel || 'VOTE'}
                 </button>
               )}
               {isAdmin && onOpenAdmin && (
@@ -437,11 +441,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       {custom.navLeaderboardLabel || 'LEADERBOARD'}
                     </button>
                   )}
-                  {showPollsNav && (
-                    <button type="button" onClick={() => handleNav('polls')} className="cursor-pointer uppercase hover:text-white">
-                      {custom.navPollsLabel || 'POLLS'}
-                    </button>
-                  )}
                   {showTeamNav && (
                     <button type="button" onClick={() => handleNav('team')} className="cursor-pointer uppercase hover:text-white">
                       {custom.navTeamLabel || 'TEAM'}
@@ -468,6 +467,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       className="cursor-pointer uppercase hover:text-white"
                     >
                       {custom.navVerifyLabel || 'VERIFY'}
+                    </button>
+                  )}
+                  {showVoteNav && (
+                    <button
+                      type="button"
+                      onClick={() => handleNav('vote')}
+                      className="cursor-pointer uppercase hover:text-white"
+                    >
+                      {custom.navVoteLabel || 'VOTE'}
                     </button>
                   )}
                 </div>

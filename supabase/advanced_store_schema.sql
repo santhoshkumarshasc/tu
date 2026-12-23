@@ -1,6 +1,6 @@
 -- Tamil Ulagam SMP — Advanced Server Data Store Mirror Schema for Supabase (PostgreSQL)
 -- Optional: Run this in Supabase Dashboard -> SQL Editor if you want all server data stores
--- (login users, synced leaderboard, verification roster summary, poll alerts) mirrored to Supabase.
+-- (login users, synced leaderboard, verification roster summary) mirrored to Supabase.
 
 create table if not exists public.portal_store_snapshots (
   store_key text primary key check (store_key ~ '^[a-z0-9_-]{2,64}$'),

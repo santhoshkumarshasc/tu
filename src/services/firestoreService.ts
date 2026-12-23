@@ -30,7 +30,6 @@ import {
   DEFAULT_ADMIN_INVITE_CONFIG,
   DEFAULT_DISCORD_CONFIG,
   DEFAULT_LAUNCH_COUNTDOWN,
-  DEFAULT_POLL_DESIGN,
   DEFAULT_PROGRAMS,
   DEFAULT_RECRUITMENT_CONFIG,
   DEFAULT_REVIEWER_PERMISSIONS,
@@ -45,7 +44,6 @@ import {
   type AdminInviteRecord,
   type AdminInviteStatus,
   type AdminPermissions,
-  type CommunityPoll,
   type DiscordBotGatewayState,
   type DiscordBotPresenceConfig,
   type DiscordBotSavedStatus,
@@ -62,19 +60,22 @@ import {
   type ModeratorApplication,
   type ModeratorApplicationInput,
   type PlayerProfile,
-  type PollDesignConfig,
-  type PollOption,
-  type PollStatus,
   type PreferredContactMethod,
   type RecruitmentConfig,
   type SiteCustomization,
+  type VotingCampaign,
+  type VotingCardLayout,
+  type VotingLoginMode,
+  type VotingOption,
+  type VotingStatus,
+  type VotingTally,
+  type VotingUserBallot,
 } from '../types';
 import {
   adminInviteConfigSchema,
   adminPermissionsSchema,
   adminReviewUpdateSchema,
   applicationSubmissionSchema,
-  communityPollSchema,
   createAdminInviteSchema,
   customAdminAccountSchema,
   directMessageSchema,
@@ -86,6 +87,7 @@ import {
   recruitmentConfigSchema,
   trackingLookupSchema,
   updateAdminMemberPermissionsSchema,
+  votingCampaignSchema,
 } from '../validation/schemas';
 import {
   isDataImageUrl,
@@ -3271,870 +3273,6 @@ export function mapAdminInviteDoc(data: Record<string, unknown>): AdminInviteRec
   };
 }
 
-function normalizePollDesign(raw: unknown): PollDesignConfig {
-  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const hexOr = (val: unknown, fallback: string) =>
-    typeof val === 'string' && /^#[0-9A-Fa-f]{6}$/.test(val.trim()) ? val.trim().toUpperCase() : fallback;
-  return {
-    cardStyle: (['poster', 'glass', 'neon_frame', 'minimal'].includes(String(src.cardStyle || ''))
-      ? String(src.cardStyle)
-      : DEFAULT_POLL_DESIGN.cardStyle) as PollDesignConfig['cardStyle'],
-    optionRadius: (['sharp', 'rounded', 'pill'].includes(String(src.optionRadius || ''))
-      ? String(src.optionRadius)
-      : DEFAULT_POLL_DESIGN.optionRadius) as PollDesignConfig['optionRadius'],
-    backgroundType: (['solid', 'gradient', 'mesh', 'pattern', 'image'].includes(
-      String(src.backgroundType || '')
-    )
-      ? String(src.backgroundType)
-      : DEFAULT_POLL_DESIGN.backgroundType) as PollDesignConfig['backgroundType'],
-    bgColor1: hexOr(src.bgColor1, DEFAULT_POLL_DESIGN.bgColor1),
-    bgColor2: hexOr(src.bgColor2, DEFAULT_POLL_DESIGN.bgColor2),
-    bgPattern: (['none', 'grid', 'diagonal', 'dots'].includes(String(src.bgPattern || ''))
-      ? String(src.bgPattern)
-      : DEFAULT_POLL_DESIGN.bgPattern) as PollDesignConfig['bgPattern'],
-    bgImageUrl: typeof src.bgImageUrl === 'string' ? src.bgImageUrl : '',
-    bannerImageUrl: typeof src.bannerImageUrl === 'string' ? src.bannerImageUrl : '',
-    bgOverlayOpacity:
-      typeof src.bgOverlayOpacity === 'number' && Number.isFinite(src.bgOverlayOpacity)
-        ? Math.min(90, Math.max(20, Math.round(src.bgOverlayOpacity)))
-        : DEFAULT_POLL_DESIGN.bgOverlayOpacity,
-    accentColor: hexOr(src.accentColor, DEFAULT_POLL_DESIGN.accentColor),
-    textTone: (['auto', 'light', 'dark'].includes(String(src.textTone || ''))
-      ? String(src.textTone)
-      : DEFAULT_POLL_DESIGN.textTone) as PollDesignConfig['textTone'],
-    buttonAnimation: ([
-      'sheen_sweep',
-      'pulse_glow',
-      'slide_fill',
-      'bounce_pop',
-      'lift_3d',
-    ].includes(String(src.buttonAnimation || ''))
-      ? String(src.buttonAnimation)
-      : DEFAULT_POLL_DESIGN.buttonAnimation) as PollDesignConfig['buttonAnimation'],
-    animationSpeed: (['slow', 'normal', 'fast'].includes(String(src.animationSpeed || ''))
-      ? String(src.animationSpeed)
-      : DEFAULT_POLL_DESIGN.animationSpeed) as PollDesignConfig['animationSpeed'],
-  };
-}
-
-export function mapPollDoc(data: Record<string, unknown>, docId?: string): CommunityPoll {
-  const options: PollOption[] = Array.isArray(data.options)
-    ? data.options
-        .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
-        .slice(0, 10)
-        .map((o, idx) => ({
-          id: String(o.id || `opt_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32),
-          label: String(o.label || `Option ${idx + 1}`),
-          subtitle: typeof o.subtitle === 'string' ? o.subtitle : '',
-          emoji: typeof o.emoji === 'string' ? o.emoji : '',
-          imageUrl: typeof o.imageUrl === 'string' ? o.imageUrl : '',
-          color:
-            typeof o.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(o.color.trim())
-              ? o.color.trim().toUpperCase()
-              : '#22C55E',
-        }))
-    : [];
-
-  const rawCounts =
-    data.optionCounts && typeof data.optionCounts === 'object'
-      ? (data.optionCounts as Record<string, unknown>)
-      : {};
-  const optionCounts: Record<string, number> = {};
-  for (const opt of options) {
-    const val = Number(rawCounts[opt.id] ?? 0);
-    optionCounts[opt.id] = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
-  }
-  const computedTotal = Object.values(optionCounts).reduce((acc, n) => acc + n, 0);
-  const rawTotal = Number(data.totalVotes);
-  const totalVotes = Number.isFinite(rawTotal) && rawTotal >= 0 ? Math.floor(rawTotal) : computedTotal;
-
-  return {
-    id: String(data.id || docId || ''),
-    customSlug: typeof data.customSlug === 'string' ? data.customSlug.trim().toLowerCase() : '',
-    category: String(data.category || ''),
-    question: String(data.question || ''),
-    description: String(data.description || ''),
-    actionLinkLabel: typeof data.actionLinkLabel === 'string' ? data.actionLinkLabel : '',
-    actionLinkUrl: typeof data.actionLinkUrl === 'string' ? data.actionLinkUrl : '',
-    options,
-    optionCounts,
-    totalVotes,
-    status: (['active', 'closed', 'draft'].includes(String(data.status || ''))
-      ? String(data.status)
-      : 'active') as PollStatus,
-    pinned: Boolean(data.pinned),
-    allowChangeVote: data.allowChangeVote !== false,
-    resultsVisibility:
-      data.resultsVisibility === 'after_vote' ? 'after_vote' : 'always',
-    closesAt: toDate(data.closesAt),
-    protectedFromDelete:
-      typeof data.protectedFromDelete === 'boolean' ? data.protectedFromDelete : true,
-    archived: Boolean(data.archived),
-    liveUpdateNote: typeof data.liveUpdateNote === 'string' ? data.liveUpdateNote : '',
-    tags: Array.isArray(data.tags)
-      ? data.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 6)
-      : [],
-    revision:
-      typeof data.revision === 'number' && Number.isFinite(data.revision) && data.revision >= 0
-        ? Math.floor(data.revision)
-        : 0,
-    design: normalizePollDesign(data.design),
-    createdBy: String(data.createdBy || ''),
-    updatedBy: String(data.updatedBy || ''),
-    createdAt: toDate(data.createdAt),
-    updatedAt: toDate(data.updatedAt),
-  };
-}
-
-export interface SaveCommunityPollInput {
-  customSlug?: string;
-  category: string;
-  question: string;
-  description: string;
-  actionLinkLabel?: string;
-  actionLinkUrl?: string;
-  options: PollOption[];
-  status: PollStatus;
-  pinned: boolean;
-  allowChangeVote: boolean;
-  resultsVisibility: 'always' | 'after_vote';
-  closesAt: Date | null;
-  protectedFromDelete?: boolean;
-  archived?: boolean;
-  liveUpdateNote?: string;
-  tags?: string[];
-  design: PollDesignConfig;
-}
-
-function mapServerPollRecord(raw: Record<string, unknown>): CommunityPoll {
-  const toIsoDate = (v: unknown): Date | null => {
-    if (typeof v === 'string' && v.trim()) {
-      const ms = Date.parse(v);
-      return Number.isFinite(ms) ? new Date(ms) : null;
-    }
-    return toDate(v);
-  };
-  const rawOptions = Array.isArray(raw.options) ? raw.options : [];
-  const options: PollOption[] = rawOptions.map((o, idx) => {
-    const item = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
-    return {
-      id: String(item.id || `opt_${idx + 1}`),
-      label: String(item.label || `Option ${idx + 1}`),
-      subtitle: String(item.subtitle || ''),
-      emoji: String(item.emoji || ''),
-      imageUrl: typeof item.imageUrl === 'string' ? item.imageUrl : '',
-      color: typeof item.color === 'string' ? item.color : '#22C55E',
-    };
-  });
-  return {
-    id: String(raw.id || ''),
-    customSlug: String(raw.customSlug || ''),
-    category: String(raw.category || 'Community Poll'),
-    question: String(raw.question || ''),
-    description: String(raw.description || ''),
-    actionLinkLabel: String(raw.actionLinkLabel || ''),
-    actionLinkUrl: String(raw.actionLinkUrl || ''),
-    options,
-    optionCounts:
-      raw.optionCounts && typeof raw.optionCounts === 'object'
-        ? (raw.optionCounts as Record<string, number>)
-        : {},
-    totalVotes: typeof raw.totalVotes === 'number' && Number.isFinite(raw.totalVotes) ? raw.totalVotes : 0,
-    status: raw.status === 'closed' || raw.status === 'draft' ? raw.status : 'active',
-    pinned: Boolean(raw.pinned),
-    allowChangeVote: raw.allowChangeVote !== false,
-    resultsVisibility: raw.resultsVisibility === 'after_vote' ? 'after_vote' : 'always',
-    closesAt: toIsoDate(raw.closesAt),
-    protectedFromDelete: raw.protectedFromDelete !== false,
-    archived: Boolean(raw.archived),
-    liveUpdateNote: String(raw.liveUpdateNote || ''),
-    tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [],
-    revision: typeof raw.revision === 'number' && Number.isFinite(raw.revision) ? raw.revision : 1,
-    design: normalizePollDesign(raw.design as Partial<PollDesignConfig>),
-    createdBy: String(raw.createdBy || ''),
-    updatedBy: String(raw.updatedBy || ''),
-    createdAt: toIsoDate(raw.createdAt),
-    updatedAt: toIsoDate(raw.updatedAt),
-  };
-}
-
-export async function fetchPublicPollsFromServer(): Promise<CommunityPoll[]> {
-  try {
-    const resp = await fetch('/api/polls', { cache: 'no-store' });
-    if (!resp.ok) return [];
-    const json = (await resp.json()) as { ok?: boolean; polls?: Record<string, unknown>[] };
-    if (!Array.isArray(json.polls)) return [];
-    return json.polls.map((p) => mapServerPollRecord(p)).filter((p) => Boolean(p.id));
-  } catch {
-    return [];
-  }
-}
-
-export async function fetchAdminPollsFromServer(): Promise<CommunityPoll[]> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) return [];
-  try {
-    const token = await caller.getIdToken();
-    const resp = await fetch('/api/admin/polls', {
-      cache: 'no-store',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!resp.ok) return [];
-    const json = (await resp.json()) as { ok?: boolean; polls?: Record<string, unknown>[] };
-    if (!Array.isArray(json.polls)) return [];
-    return json.polls.map((p) => mapServerPollRecord(p)).filter((p) => Boolean(p.id));
-  } catch {
-    return [];
-  }
-}
-
-async function callAdminPollApi<T>(
-  path: string,
-  options: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown }
-): Promise<T> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-  const token = await caller.getIdToken();
-  const resp = await fetch(path, {
-    method: options.method,
-    headers: {
-      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: `Bearer ${token}`,
-    },
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-  let json: { ok?: boolean; error?: string } & Record<string, unknown> = {};
-  try {
-    json = (await resp.json()) as typeof json;
-  } catch {
-    // ignore malformed body
-  }
-  if (!resp.ok || json.ok === false) {
-    throw new Error(json.error || `Server poll request failed (${resp.status}).`);
-  }
-  return json as T;
-}
-
-export async function createCommunityPoll(input: SaveCommunityPollInput): Promise<CommunityPoll> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required to create polls.');
-  }
-  const cleanTags = Array.isArray(input.tags)
-    ? Array.from(new Set(input.tags.map((t) => t.trim().slice(0, 24)).filter(Boolean))).slice(0, 6)
-    : [];
-  const parsed = communityPollSchema.safeParse({
-    ...input,
-    customSlug: (input.customSlug || '').trim().toLowerCase(),
-    actionLinkLabel: (input.actionLinkLabel || '').trim(),
-    actionLinkUrl: (input.actionLinkUrl || '').trim(),
-    protectedFromDelete: input.protectedFromDelete !== false,
-    archived: Boolean(input.archived),
-    liveUpdateNote: (input.liveUpdateNote || '').trim(),
-    tags: cleanTags,
-    design: normalizePollDesign(input.design),
-  });
-  if (!parsed.success) {
-    throw new Error(getFirstZodError(parsed));
-  }
-
-  const cleanOptions = parsed.data.options.map((opt, idx) => ({
-    id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
-    label: opt.label.trim().slice(0, 140),
-    subtitle: (opt.subtitle || '').trim().slice(0, 200),
-    emoji: (opt.emoji || '').trim().slice(0, 24),
-    imageUrl: (opt.imageUrl || '').trim(),
-    color: opt.color.trim().toUpperCase(),
-  }));
-
-  const data = await callAdminPollApi<{ ok: true; poll: Record<string, unknown> }>(
-    '/api/admin/polls',
-    {
-      method: 'POST',
-      body: {
-        customSlug: (parsed.data.customSlug || '').trim().toLowerCase().slice(0, 48),
-        category: parsed.data.category.trim().slice(0, 40),
-        question: parsed.data.question.trim().slice(0, 240),
-        description: parsed.data.description.trim().slice(0, 600),
-        actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
-        actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
-        options: cleanOptions,
-        status: parsed.data.status,
-        pinned: parsed.data.pinned,
-        allowChangeVote: parsed.data.allowChangeVote,
-        resultsVisibility: parsed.data.resultsVisibility,
-        closesAt: parsed.data.closesAt ? parsed.data.closesAt.toISOString() : null,
-        protectedFromDelete: parsed.data.protectedFromDelete !== false,
-        archived: Boolean(parsed.data.archived),
-        liveUpdateNote: (parsed.data.liveUpdateNote || '').trim().slice(0, 160),
-        tags: parsed.data.tags || [],
-        design: {
-          ...parsed.data.design,
-          bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim(),
-        },
-      },
-    }
-  );
-  return mapServerPollRecord(data.poll);
-}
-
-export async function updateCommunityPoll(
-  pollId: string,
-  input: SaveCommunityPollInput
-): Promise<{ revision: number; totalVotesPreserved: number }> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required to update polls.');
-  }
-  const cleanTags = Array.isArray(input.tags)
-    ? Array.from(new Set(input.tags.map((t) => t.trim().slice(0, 24)).filter(Boolean))).slice(0, 6)
-    : [];
-  const parsed = communityPollSchema.safeParse({
-    ...input,
-    customSlug: (input.customSlug || '').trim().toLowerCase(),
-    actionLinkLabel: (input.actionLinkLabel || '').trim(),
-    actionLinkUrl: (input.actionLinkUrl || '').trim(),
-    protectedFromDelete: input.protectedFromDelete,
-    archived: Boolean(input.archived),
-    liveUpdateNote: (input.liveUpdateNote || '').trim(),
-    tags: cleanTags,
-    design: normalizePollDesign(input.design),
-  });
-  if (!parsed.success) {
-    throw new Error(getFirstZodError(parsed));
-  }
-
-  const cleanOptions = parsed.data.options.map((opt, idx) => ({
-    id: opt.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || `opt_${idx + 1}`,
-    label: opt.label.trim().slice(0, 140),
-    subtitle: (opt.subtitle || '').trim().slice(0, 200),
-    emoji: (opt.emoji || '').trim().slice(0, 24),
-    imageUrl: (opt.imageUrl || '').trim(),
-    color: opt.color.trim().toUpperCase(),
-  }));
-
-  const data = await callAdminPollApi<{ ok: true; poll: Record<string, unknown> }>(
-    `/api/admin/polls/${encodeURIComponent(pollId)}`,
-    {
-      method: 'PUT',
-      body: {
-        customSlug: (parsed.data.customSlug || '').trim().toLowerCase().slice(0, 48),
-        category: parsed.data.category.trim().slice(0, 40),
-        question: parsed.data.question.trim().slice(0, 240),
-        description: parsed.data.description.trim().slice(0, 600),
-        actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
-        actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
-        options: cleanOptions,
-        status: parsed.data.status,
-        pinned: parsed.data.pinned,
-        allowChangeVote: parsed.data.allowChangeVote,
-        resultsVisibility: parsed.data.resultsVisibility,
-        closesAt: parsed.data.closesAt ? parsed.data.closesAt.toISOString() : null,
-        protectedFromDelete:
-          typeof input.protectedFromDelete === 'boolean' ? input.protectedFromDelete : undefined,
-        archived: Boolean(parsed.data.archived),
-        liveUpdateNote: (parsed.data.liveUpdateNote || '').trim().slice(0, 160),
-        tags: parsed.data.tags || [],
-        design: {
-          ...parsed.data.design,
-          bannerImageUrl: (parsed.data.design.bannerImageUrl || '').trim(),
-        },
-      },
-    }
-  );
-  const saved = mapServerPollRecord(data.poll);
-  return { revision: saved.revision || 1, totalVotesPreserved: saved.totalVotes || 0 };
-}
-
-export async function setCommunityPollStatus(pollId: string, status: PollStatus): Promise<void> {
-  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
-    method: 'PATCH',
-    body: { status },
-  });
-}
-
-export async function toggleCommunityPollPinned(pollId: string, pinned: boolean): Promise<void> {
-  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
-    method: 'PATCH',
-    body: { pinned },
-  });
-}
-
-export async function toggleCommunityPollDeleteProtection(
-  pollId: string,
-  protectedFromDelete: boolean
-): Promise<void> {
-  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
-    method: 'PATCH',
-    body: { protectedFromDelete },
-  });
-}
-
-export async function protectAllCommunityPolls(_polls: CommunityPoll[]): Promise<number> {
-  const data = await callAdminPollApi<{ ok: true; updatedCount: number }>(
-    '/api/admin/polls/protect-all',
-    { method: 'POST' }
-  );
-  return typeof data.updatedCount === 'number' ? data.updatedCount : 0;
-}
-
-export async function toggleCommunityPollArchived(pollId: string, archived: boolean): Promise<void> {
-  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
-    method: 'PATCH',
-    body: {
-      archived,
-      ...(archived ? { pinned: false, status: 'closed' as PollStatus } : {}),
-    },
-  });
-}
-
-export async function extendCommunityPollCloseTime(
-  pollId: string,
-  nextClosesAt: Date | null,
-  reopenIfClosed = true
-): Promise<void> {
-  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
-    method: 'PATCH',
-    body: {
-      closesAt: nextClosesAt ? nextClosesAt.toISOString() : null,
-      ...(reopenIfClosed ? { status: 'active' as PollStatus, archived: false } : {}),
-    },
-  });
-}
-
-export async function resetCommunityPollVotes(pollId: string): Promise<void> {
-  await callAdminPollApi(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
-    method: 'POST',
-  });
-}
-
-export async function adjustAdminPollOptionVotes(
-  pollId: string,
-  optionId: string,
-  delta: number,
-  validOptionIds?: string[]
-): Promise<{
-  pollId: string;
-  optionId: string;
-  appliedDelta: number;
-  optionCounts: Record<string, number>;
-  totalVotes: number;
-}> {
-  const caller = auth.currentUser;
-  if (!caller || !caller.emailVerified) {
-    throw new Error('Verified administrator sign-in is required.');
-  }
-
-  const token = await caller.getIdToken();
-  const resp = await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/adjust-votes`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      optionId,
-      delta,
-      ...(Array.isArray(validOptionIds) && validOptionIds.length > 0 ? { validOptionIds } : {}),
-    }),
-  });
-
-  let data: {
-    ok?: boolean;
-    error?: string;
-    pollId?: string;
-    optionId?: string;
-    appliedDelta?: number;
-    optionCounts?: Record<string, number>;
-    totalVotes?: number;
-  } = {};
-  try {
-    data = (await resp.json()) as typeof data;
-  } catch {
-    // ignore malformed JSON
-  }
-
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || 'Unable to update poll option votes.');
-  }
-
-  return {
-    pollId: data.pollId || pollId,
-    optionId: data.optionId || optionId,
-    appliedDelta: typeof data.appliedDelta === 'number' ? data.appliedDelta : delta,
-    optionCounts:
-      data.optionCounts && typeof data.optionCounts === 'object' ? data.optionCounts : {},
-    totalVotes:
-      typeof data.totalVotes === 'number' && Number.isFinite(data.totalVotes) ? data.totalVotes : 0,
-  };
-}
-
-export async function deleteCommunityPoll(pollId: string): Promise<void> {
-  await callAdminPollApi(`/api/admin/polls/${encodeURIComponent(pollId)}`, {
-    method: 'DELETE',
-  });
-}
-
-export interface PollServerTally {
-  optionCounts: Record<string, number>;
-  totalVotes: number;
-}
-
-export function mergePollWithTallies(
-  poll: CommunityPoll,
-  serverTally?: PollServerTally | null
-): CommunityPoll {
-  // Single source of truth: ONLY live ephemeral server tallies (zero permanent DB vote accumulation)
-  const mergedCounts: Record<string, number> = {};
-  let mergedTotal = 0;
-  for (const opt of poll.options) {
-    const liveCount = serverTally
-      ? Math.max(0, Math.floor(Number(serverTally.optionCounts[opt.id] ?? 0) || 0))
-      : 0;
-    mergedCounts[opt.id] = liveCount;
-    mergedTotal += liveCount;
-  }
-  return {
-    ...poll,
-    optionCounts: mergedCounts,
-    totalVotes: mergedTotal,
-  };
-}
-
-export async function fetchPublicPollState(): Promise<{
-  tallies: Record<string, PollServerTally>;
-  myVotes: Record<string, string>;
-}> {
-  try {
-    const headers: Record<string, string> = {};
-    const currentUser = auth.currentUser;
-    if (currentUser) {
-      try {
-        headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
-      } catch {
-        // Proceed with cookie + IP identity if token refresh fails
-      }
-    }
-    const resp = await fetch('/api/polls/state', {
-      cache: 'no-store',
-      headers,
-    });
-    if (!resp.ok) {
-      return { tallies: {}, myVotes: {} };
-    }
-    const json = (await resp.json()) as {
-      ok?: boolean;
-      tallies?: Record<string, PollServerTally>;
-      myVotes?: Record<string, string>;
-    };
-    return {
-      tallies: json.tallies && typeof json.tallies === 'object' ? json.tallies : {},
-      myVotes: json.myVotes && typeof json.myVotes === 'object' ? json.myVotes : {},
-    };
-  } catch {
-    return { tallies: {}, myVotes: {} };
-  }
-}
-
-export interface LivePollVoteUpdatePayload {
-  type: 'vote' | 'reset';
-  pollId: string;
-  optionCounts: Record<string, number>;
-  totalVotes: number;
-  updatedAt?: string;
-}
-
-export function subscribeToLivePollStream(callbacks: {
-  onSnapshot: (tallies: Record<string, PollServerTally>) => void;
-  onUpdate: (update: LivePollVoteUpdatePayload) => void;
-  onPollsChanged?: () => void;
-  onReconnect?: () => void;
-}): () => void {
-  if (typeof window === 'undefined') {
-    return () => {};
-  }
-
-  let closed = false;
-  let ws: WebSocket | null = null;
-  let source: EventSource | null = null;
-  let reconnectTimer: number | null = null;
-  let fallbackPollTimer: number | null = null;
-  let wsPingTimer: number | null = null;
-  let hasConnectedOnce = false;
-  let reconnectAttempts = 0;
-  let wsFailedCount = 0;
-
-  const clearTimers = () => {
-    if (fallbackPollTimer !== null) {
-      window.clearInterval(fallbackPollTimer);
-      fallbackPollTimer = null;
-    }
-    if (wsPingTimer !== null) {
-      window.clearInterval(wsPingTimer);
-      wsPingTimer = null;
-    }
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-  };
-
-  const closeConnections = () => {
-    if (ws) {
-      try {
-        ws.onopen = null;
-        ws.onmessage = null;
-        ws.onerror = null;
-        ws.onclose = null;
-        ws.close();
-      } catch {
-        // ignore
-      }
-      ws = null;
-    }
-    if (source) {
-      try {
-        source.close();
-      } catch {
-        // ignore
-      }
-      source = null;
-    }
-  };
-
-  const stopFallbackPoll = () => {
-    if (fallbackPollTimer !== null) {
-      window.clearInterval(fallbackPollTimer);
-      fallbackPollTimer = null;
-    }
-  };
-
-  const startFallbackPoll = () => {
-    if (closed || !callbacks.onReconnect || fallbackPollTimer !== null) return;
-    fallbackPollTimer = window.setInterval(() => {
-      if (!closed) {
-        callbacks.onReconnect?.();
-      }
-    }, 10_000);
-  };
-
-  const handleOpen = () => {
-    reconnectAttempts = 0;
-    stopFallbackPoll();
-    if (hasConnectedOnce) {
-      callbacks.onReconnect?.();
-    }
-    hasConnectedOnce = true;
-  };
-
-  const scheduleReconnect = (useSseFallback: boolean) => {
-    if (closed) return;
-    closeConnections();
-    if (wsPingTimer !== null) {
-      window.clearInterval(wsPingTimer);
-      wsPingTimer = null;
-    }
-    startFallbackPoll();
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-    }
-    const delayMs = Math.min(15_000, 1200 * Math.pow(1.5, Math.min(reconnectAttempts, 6)));
-    reconnectAttempts += 1;
-    reconnectTimer = window.setTimeout(() => {
-      if (useSseFallback) {
-        connectSse();
-      } else {
-        connectWebSocket();
-      }
-    }, delayMs);
-  };
-
-  const connectSse = () => {
-    if (closed) return;
-    if (typeof EventSource === 'undefined') {
-      startFallbackPoll();
-      return;
-    }
-    closeConnections();
-    try {
-      source = new EventSource('/api/polls/stream');
-    } catch {
-      scheduleReconnect(true);
-      return;
-    }
-
-    source.addEventListener('open', handleOpen);
-
-    source.addEventListener('snapshot', (ev) => {
-      try {
-        const parsed = JSON.parse((ev as MessageEvent).data) as {
-          tallies?: Record<string, PollServerTally>;
-        };
-        if (parsed?.tallies && typeof parsed.tallies === 'object') {
-          callbacks.onSnapshot(parsed.tallies);
-        }
-      } catch {
-        // Ignore malformed snapshot frame
-      }
-    });
-
-    source.addEventListener('update', (ev) => {
-      try {
-        const parsed = JSON.parse((ev as MessageEvent).data) as LivePollVoteUpdatePayload;
-        if (parsed?.pollId) {
-          callbacks.onUpdate(parsed);
-        }
-      } catch {
-        // Ignore malformed update frame
-      }
-    });
-
-    source.addEventListener('polls_changed', () => {
-      callbacks.onPollsChanged?.();
-    });
-
-    source.onerror = () => {
-      if (closed) return;
-      scheduleReconnect(wsFailedCount >= 2);
-    };
-  };
-
-  const connectWebSocket = () => {
-    if (closed) return;
-    if (typeof WebSocket === 'undefined') {
-      connectSse();
-      return;
-    }
-    closeConnections();
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/api/polls/ws`;
-    let opened = false;
-    try {
-      ws = new WebSocket(wsUrl);
-    } catch {
-      wsFailedCount += 1;
-      connectSse();
-      return;
-    }
-
-    ws.onopen = () => {
-      opened = true;
-      wsFailedCount = 0;
-      handleOpen();
-      if (wsPingTimer !== null) {
-        window.clearInterval(wsPingTimer);
-      }
-      wsPingTimer = window.setInterval(() => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          try {
-            ws.send('ping');
-          } catch {
-            // ignore
-          }
-        }
-      }, 20_000);
-    };
-
-    ws.onmessage = (ev) => {
-      try {
-        const frame = JSON.parse(String(ev.data)) as {
-          type?: string;
-          data?: {
-            tallies?: Record<string, PollServerTally>;
-          } & Partial<LivePollVoteUpdatePayload>;
-        };
-        if (frame.type === 'snapshot' && frame.data?.tallies && typeof frame.data.tallies === 'object') {
-          callbacks.onSnapshot(frame.data.tallies);
-        } else if (frame.type === 'update' && frame.data?.pollId) {
-          callbacks.onUpdate(frame.data as LivePollVoteUpdatePayload);
-        } else if (frame.type === 'polls_changed') {
-          callbacks.onPollsChanged?.();
-        }
-      } catch {
-        // Ignore malformed WS frame
-      }
-    };
-
-    ws.onclose = () => {
-      if (closed) return;
-      if (!opened) {
-        wsFailedCount += 1;
-        connectSse();
-        return;
-      }
-      scheduleReconnect(false);
-    };
-
-    ws.onerror = () => {
-      // onclose handles fallback / reconnect cleanly
-    };
-  };
-
-  connectWebSocket();
-
-  return () => {
-    closed = true;
-    clearTimers();
-    closeConnections();
-  };
-}
-
-export async function castIpCommunityPollVote(
-  pollId: string,
-  optionId: string
-): Promise<{
-  pollId: string;
-  myVoteOptionId: string;
-  optionCounts: Record<string, number>;
-  totalVotes: number;
-}> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const currentUser = auth.currentUser;
-  if (currentUser) {
-    try {
-      headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
-    } catch {
-      // Proceed with cookie + IP identity if token refresh fails
-    }
-  }
-  const resp = await fetch(`/api/polls/${encodeURIComponent(pollId)}/vote`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ optionId }),
-  });
-
-  let data: {
-    ok?: boolean;
-    error?: string;
-    pollId?: string;
-    myVoteOptionId?: string;
-    optionCounts?: Record<string, number>;
-    totalVotes?: number;
-  } = {};
-  try {
-    data = (await resp.json()) as typeof data;
-  } catch {
-    // fallback if response body is not JSON
-  }
-
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || 'Unable to record vote right now. Please try again.');
-  }
-
-  return {
-    pollId: data.pollId || pollId,
-    myVoteOptionId: data.myVoteOptionId || optionId,
-    optionCounts:
-      data.optionCounts && typeof data.optionCounts === 'object' ? data.optionCounts : {},
-    totalVotes:
-      typeof data.totalVotes === 'number' && Number.isFinite(data.totalVotes)
-        ? data.totalVotes
-        : 0,
-  };
-}
-
 export interface AdminLoginUserEntry {
   id: string;
   provider: 'google' | 'discord_oauth' | 'discord_lookup';
@@ -4916,5 +4054,402 @@ export async function syncServerStoresToFirebase(): Promise<{
   };
 }
 
+export interface SaveVotingCampaignInput {
+  id?: string;
+  title: string;
+  description: string;
+  category: string;
+  status: VotingStatus;
+  loginMode: VotingLoginMode;
+  allowChangeVote: boolean;
+  showResultsBeforeVote: boolean;
+  cardLayout: VotingCardLayout;
+  accentColor: string;
+  buttonLabel: string;
+  bannerImageUrl: string;
+  closesAt: Date | null;
+  pinned: boolean;
+  options: VotingOption[];
+}
 
+export interface VotingStateResponse {
+  tallies: Record<string, VotingTally>;
+  myVotes: Record<string, VotingUserBallot>;
+  auth: {
+    discordConnected: boolean;
+    discordName: string | null;
+    googleConnected: boolean;
+    googleName: string | null;
+  };
+}
 
+export interface VotingVoterRecord {
+  provider: 'discord' | 'google';
+  displayName: string;
+  optionId: string;
+  votedAt: string;
+}
+
+export function mapVotingCampaignDoc(
+  raw: Record<string, unknown>,
+  docId?: string
+): VotingCampaign {
+  const options: VotingOption[] = Array.isArray(raw.options)
+    ? raw.options
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .slice(0, 10)
+        .map((item, idx) => ({
+          id: String(item.id || `opt_${idx + 1}`).slice(0, 40),
+          label: String(item.label || `Option ${idx + 1}`).slice(0, 120),
+          subtitle: item.subtitle ? String(item.subtitle).slice(0, 180) : '',
+          color:
+            typeof item.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(item.color)
+              ? item.color.toUpperCase()
+              : '#15803D',
+        }))
+    : [];
+
+  const statusVal = String(raw.status || 'active');
+  const loginVal = String(raw.loginMode || 'both');
+  const layoutVal = String(raw.cardLayout || 'list');
+
+  return {
+    id: String(raw.id || docId || ''),
+    title: String(raw.title || ''),
+    description: String(raw.description || ''),
+    category: String(raw.category || 'Community Vote'),
+    status: (statusVal === 'closed' || statusVal === 'draft' ? statusVal : 'active') as VotingStatus,
+    loginMode: (loginVal === 'discord' || loginVal === 'google' ? loginVal : 'both') as VotingLoginMode,
+    allowChangeVote: Boolean(raw.allowChangeVote),
+    showResultsBeforeVote: raw.showResultsBeforeVote !== false,
+    cardLayout: (layoutVal === 'grid' ? 'grid' : 'list') as VotingCardLayout,
+    accentColor:
+      typeof raw.accentColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(raw.accentColor)
+        ? raw.accentColor.toUpperCase()
+        : '#15803D',
+    buttonLabel: String(raw.buttonLabel || 'Cast Vote').slice(0, 40),
+    bannerImageUrl: typeof raw.bannerImageUrl === 'string' ? raw.bannerImageUrl : '',
+    closesAt: toDate(raw.closesAt),
+    pinned: Boolean(raw.pinned),
+    options,
+    createdBy: String(raw.createdBy || ''),
+    updatedBy: String(raw.updatedBy || ''),
+    createdAt: toDate(raw.createdAt),
+    updatedAt: toDate(raw.updatedAt),
+  };
+}
+
+async function syncCampaignMetaToServer(
+  campaign: {
+    id: string;
+    title: string;
+    status: VotingStatus;
+    loginMode: VotingLoginMode;
+    allowChangeVote: boolean;
+    closesAt: Date | null;
+    options: VotingOption[];
+  },
+  idToken: string
+): Promise<void> {
+  try {
+    await fetch('/api/admin/voting/campaigns/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        id: campaign.id,
+        title: campaign.title,
+        status: campaign.status,
+        loginMode: campaign.loginMode,
+        allowChangeVote: campaign.allowChangeVote,
+        closesAt: campaign.closesAt ? campaign.closesAt.toISOString() : null,
+        optionIds: campaign.options.map((o) => o.id),
+      }),
+    });
+  } catch {
+    // Non-fatal: server will read directly from Firestore REST API on vote submission
+  }
+}
+
+export async function saveVotingCampaign(input: SaveVotingCampaignInput): Promise<VotingCampaign> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+
+  const parsed = votingCampaignSchema.safeParse({
+    ...input,
+    accentColor: (input.accentColor || '#15803D').trim().toUpperCase(),
+    options: input.options.map((opt) => ({
+      id: opt.id.trim(),
+      label: opt.label.trim(),
+      subtitle: (opt.subtitle || '').trim(),
+      color: (opt.color || '#15803D').trim().toUpperCase(),
+    })),
+  });
+  if (!parsed.success) {
+    throw new Error(getFirstZodError(parsed));
+  }
+
+  const isEdit = Boolean(input.id && /^[a-zA-Z0-9_-]{1,128}$/.test(input.id));
+  const campaignId = isEdit ? String(input.id) : makeSafeId('vote');
+  const docRef = doc(db, 'voting_campaigns', campaignId);
+  const docPath = `voting_campaigns/${campaignId}`;
+
+  const data = parsed.data;
+  const cleanOptions = data.options.map((o) => ({
+    id: o.id,
+    label: o.label,
+    subtitle: o.subtitle || '',
+    color: o.color,
+  }));
+
+  try {
+    if (isEdit) {
+      await updateDoc(docRef, {
+        title: data.title,
+        description: data.description,
+        category: data.category,
+        status: data.status,
+        loginMode: data.loginMode,
+        allowChangeVote: data.allowChangeVote,
+        showResultsBeforeVote: data.showResultsBeforeVote,
+        cardLayout: data.cardLayout,
+        accentColor: data.accentColor,
+        buttonLabel: data.buttonLabel || 'Cast Vote',
+        bannerImageUrl: data.bannerImageUrl || '',
+        closesAt: data.closesAt ? Timestamp.fromDate(data.closesAt) : null,
+        pinned: data.pinned,
+        options: cleanOptions,
+        updatedBy: caller.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        id: campaignId,
+        title: data.title,
+        description: data.description,
+        category: data.category,
+        status: data.status,
+        loginMode: data.loginMode,
+        allowChangeVote: data.allowChangeVote,
+        showResultsBeforeVote: data.showResultsBeforeVote,
+        cardLayout: data.cardLayout,
+        accentColor: data.accentColor,
+        buttonLabel: data.buttonLabel || 'Cast Vote',
+        bannerImageUrl: data.bannerImageUrl || '',
+        closesAt: data.closesAt ? Timestamp.fromDate(data.closesAt) : null,
+        pinned: data.pinned,
+        options: cleanOptions,
+        createdBy: caller.uid,
+        updatedBy: caller.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const token = await caller.getIdToken();
+    await syncCampaignMetaToServer(
+      {
+        id: campaignId,
+        title: data.title,
+        status: data.status,
+        loginMode: data.loginMode,
+        allowChangeVote: data.allowChangeVote,
+        closesAt: data.closesAt,
+        options: cleanOptions,
+      },
+      token
+    );
+
+    void writeActivityLog({
+      category: 'config',
+      action: isEdit ? 'Voting Campaign Updated' : 'Voting Campaign Created',
+      targetId: campaignId,
+      summary: `${isEdit ? 'Updated' : 'Created'} vote "${data.title.slice(0, 100)}".`,
+    }).catch(() => {});
+
+    return {
+      id: campaignId,
+      title: data.title,
+      description: data.description,
+      category: data.category,
+      status: data.status,
+      loginMode: data.loginMode,
+      allowChangeVote: data.allowChangeVote,
+      showResultsBeforeVote: data.showResultsBeforeVote,
+      cardLayout: data.cardLayout,
+      accentColor: data.accentColor,
+      buttonLabel: data.buttonLabel || 'Cast Vote',
+      bannerImageUrl: data.bannerImageUrl || '',
+      closesAt: data.closesAt,
+      pinned: data.pinned,
+      options: cleanOptions,
+      createdBy: caller.uid,
+      updatedBy: caller.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, docPath);
+  }
+}
+
+export async function deleteVotingCampaign(campaignId: string): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  const docPath = `voting_campaigns/${campaignId}`;
+  try {
+    await deleteDoc(doc(db, 'voting_campaigns', campaignId));
+    const token = await caller.getIdToken();
+    await fetch(`/api/admin/voting/${encodeURIComponent(campaignId)}/cache`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+    void writeActivityLog({
+      category: 'config',
+      action: 'Voting Campaign Deleted',
+      targetId: campaignId,
+      summary: 'Deleted voting campaign.',
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function fetchVotingState(campaignIds: string[]): Promise<VotingStateResponse> {
+  const cleanIds = Array.from(
+    new Set(campaignIds.map((id) => id.trim()).filter((id) => /^[a-zA-Z0-9_-]{1,128}$/.test(id)))
+  );
+  const headers: Record<string, string> = {};
+  if (auth.currentUser) {
+    try {
+      headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+    } catch {
+      // Proceed with Discord cookie only
+    }
+  }
+  const qs = cleanIds.length > 0 ? `?ids=${encodeURIComponent(cleanIds.join(','))}` : '';
+  const resp = await fetch(`/api/voting/state${qs}`, {
+    headers,
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    throw new Error('Unable to load live voting counts.');
+  }
+  const json = (await resp.json()) as {
+    ok?: boolean;
+    tallies?: Record<string, VotingTally>;
+    myVotes?: Record<string, VotingUserBallot>;
+    auth?: VotingStateResponse['auth'];
+  };
+  return {
+    tallies: json.tallies && typeof json.tallies === 'object' ? json.tallies : {},
+    myVotes: json.myVotes && typeof json.myVotes === 'object' ? json.myVotes : {},
+    auth: json.auth || {
+      discordConnected: false,
+      discordName: null,
+      googleConnected: false,
+      googleName: null,
+    },
+  };
+}
+
+export async function castVotingBallot(params: {
+  campaignId: string;
+  optionId: string;
+  preferredProvider?: 'discord' | 'google';
+}): Promise<{
+  campaignId: string;
+  changed: boolean;
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+  myVote: VotingUserBallot;
+}> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (auth.currentUser) {
+    try {
+      headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+    } catch {
+      // Proceed with Discord cookie if Google token refresh fails
+    }
+  }
+  const resp = await fetch(`/api/voting/${encodeURIComponent(params.campaignId)}/vote`, {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+    body: JSON.stringify({
+      optionId: params.optionId,
+      preferredProvider: params.preferredProvider,
+    }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    campaignId?: string;
+    changed?: boolean;
+    optionCounts?: Record<string, number>;
+    totalVotes?: number;
+    myVote?: VotingUserBallot;
+  };
+  if (!resp.ok || !json.ok || !json.myVote) {
+    throw new Error(json.error || 'Could not save your vote. Please try again.');
+  }
+  return {
+    campaignId: json.campaignId || params.campaignId,
+    changed: Boolean(json.changed),
+    optionCounts: json.optionCounts && typeof json.optionCounts === 'object' ? json.optionCounts : {},
+    totalVotes: typeof json.totalVotes === 'number' ? json.totalVotes : 0,
+    myVote: json.myVote,
+  };
+}
+
+export async function resetVotingCampaignVotes(campaignId: string): Promise<void> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  const token = await caller.getIdToken();
+  const resp = await fetch(`/api/admin/voting/${encodeURIComponent(campaignId)}/reset`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!resp.ok || !json.ok) {
+    throw new Error(json.error || 'Failed to reset campaign votes.');
+  }
+  void writeActivityLog({
+    category: 'config',
+    action: 'Voting Campaign Reset',
+    targetId: campaignId,
+    summary: 'Cleared all votes for campaign.',
+  }).catch(() => {});
+}
+
+export async function fetchVotingCampaignVoters(
+  campaignId: string
+): Promise<VotingVoterRecord[]> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  const token = await caller.getIdToken();
+  const resp = await fetch(`/api/admin/voting/${encodeURIComponent(campaignId)}/voters`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    voters?: VotingVoterRecord[];
+  };
+  if (!resp.ok || !json.ok) {
+    throw new Error(json.error || 'Unable to load voter list.');
+  }
+  return Array.isArray(json.voters) ? json.voters : [];
+}
