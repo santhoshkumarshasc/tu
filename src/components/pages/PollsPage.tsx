@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, BarChart3, Search } from 'lucide-react';
 import type { CommunityPoll, RecruitmentConfig } from '../../types';
@@ -28,6 +28,12 @@ export const PollsPage: React.FC<PollsPageProps> = ({
 }) => {
   const [filterTab, setFilterTab] = useState<PollFilterTab>('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const normalizedFocusKey = (focusedPollKey || '').trim().toLowerCase();
   const focusedPoll = useMemo(() => {
@@ -46,19 +52,19 @@ export const PollsPage: React.FC<PollsPageProps> = ({
     let closed = 0;
     let totalVotes = 0;
     for (const p of polls) {
-      const expired = Boolean(p.closesAt && p.closesAt.getTime() <= Date.now());
+      const expired = Boolean(p.closesAt && p.closesAt.getTime() <= nowMs);
       if (p.status === 'active' && !expired && !p.archived) active += 1;
       else closed += 1;
       totalVotes += p.totalVotes;
     }
     return { all: polls.length, active, closed, totalVotes };
-  }, [polls]);
+  }, [polls, nowMs]);
 
   const filteredPolls = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return polls.filter((poll) => {
       if (focusedPoll && poll.id === focusedPoll.id) return false;
-      const expired = Boolean(pExpired(poll));
+      const expired = Boolean(poll.closesAt && poll.closesAt.getTime() <= nowMs);
       const effectiveActive = poll.status === 'active' && !expired && !poll.archived;
       if (filterTab === 'active' && !effectiveActive) return false;
       if (filterTab === 'closed' && effectiveActive) return false;
@@ -71,7 +77,7 @@ export const PollsPage: React.FC<PollsPageProps> = ({
         poll.options.some((opt) => opt.label.toLowerCase().includes(q))
       );
     });
-  }, [polls, filterTab, searchTerm, focusedPoll]);
+  }, [polls, filterTab, searchTerm, focusedPoll, nowMs]);
 
   return (
     <div className="pb-16 sm:pb-24">
@@ -259,7 +265,3 @@ export const PollsPage: React.FC<PollsPageProps> = ({
     </div>
   );
 };
-
-function pExpired(p: CommunityPoll): boolean {
-  return Boolean(p.closesAt && p.closesAt.getTime() <= Date.now());
-}

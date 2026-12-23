@@ -571,6 +571,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
 
       if (draft.editingId) {
         const res = await updateCommunityPoll(draft.editingId, payload);
+        await onPollVotesChanged?.();
         if (draft.notifyDiscordOnUpdate && payload.status === 'active') {
           void announceNewPollToDiscord({
             pollId: draft.editingId,
@@ -585,9 +586,11 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
           `Updated live poll "${draft.question.trim()}" (rev ${res.revision}) · ${res.totalVotesPreserved.toLocaleString()} existing vote(s) preserved.`
         );
       } else {
-        await createCommunityPoll(payload);
+        const created = await createCommunityPoll(payload);
+        await onPollVotesChanged?.();
         if (payload.status === 'active') {
           void announceNewPollToDiscord({
+            pollId: created.id,
             slug: payload.customSlug || undefined,
             question: payload.question.trim(),
             options: payload.options.map((o) => o.label.trim()).filter(Boolean),
@@ -614,6 +617,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     setErrorMessage(null);
     try {
       await setCommunityPollStatus(poll.id, nextStatus);
+      await onPollVotesChanged?.();
       setStatusMessage(`Marked "${poll.question}" as ${nextStatus}.`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to update poll status.');
@@ -627,6 +631,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     setErrorMessage(null);
     try {
       await toggleCommunityPollPinned(poll.id, !poll.pinned);
+      await onPollVotesChanged?.();
       setStatusMessage(
         !poll.pinned
           ? `Pinned "${poll.question}" to the Homepage showcase.`
@@ -645,6 +650,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     setErrorMessage(null);
     try {
       await toggleCommunityPollDeleteProtection(poll.id, nextProtected);
+      await onPollVotesChanged?.();
       setStatusMessage(
         nextProtected
           ? `Locked Never Auto-Delete protection on "${poll.question}".`
@@ -662,6 +668,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     setErrorMessage(null);
     try {
       const count = await protectAllCommunityPolls(polls);
+      await onPollVotesChanged?.();
       setStatusMessage(
         count > 0
           ? `Enabled Never Auto-Delete protection on ${count} poll${count === 1 ? '' : 's'}.`
@@ -680,6 +687,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     setErrorMessage(null);
     try {
       await toggleCommunityPollArchived(poll.id, nextArchived);
+      await onPollVotesChanged?.();
       setStatusMessage(
         nextArchived
           ? `Archived "${poll.question}" safely — all votes and results are kept forever.`
@@ -698,6 +706,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     try {
       if (hoursToAdd === null) {
         await extendCommunityPollCloseTime(poll.id, null, true);
+        await onPollVotesChanged?.();
         setStatusMessage(`Removed expiry from "${poll.question}" — it stays live until you close it.`);
       } else {
         const baseMs =
@@ -706,6 +715,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
             : Date.now();
         const nextDate = new Date(baseMs + hoursToAdd * 3_600_000);
         await extendCommunityPollCloseTime(poll.id, nextDate, true);
+        await onPollVotesChanged?.();
         setStatusMessage(
           `Extended "${poll.question}" by +${hoursToAdd >= 24 ? `${Math.round(hoursToAdd / 24)}d` : `${hoursToAdd}h`} (live & saved).`
         );

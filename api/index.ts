@@ -31,9 +31,11 @@ import {
   endPollSession,
   getAllPollTalliesSnapshot,
   getPublicPollStateForVoter,
+  getRecentPollVotesSnapshot,
   resetPollVotesInStore,
   startPollSession,
   subscribeToPollVoteUpdates,
+  type PublicPollTally,
 } from '../src/server/pollVoteStore.js';
 import {
   createPollInStore,
@@ -45,6 +47,7 @@ import {
   protectAllPollsInStore,
   subscribeToPollConfigUpdates,
   updatePollInStore,
+  type ServerPollRecord,
 } from '../src/server/pollConfigStore.js';
 import {
   checkPortalStoreSnapshotsReady,
@@ -5160,13 +5163,46 @@ export function createApiApp(): express.Express {
     closesAt: z.string().trim().nullable().optional(),
   });
 
-  async function readPollMetaForVoting(pollId: string) {
+  function enrichPollWithLiveTallies(
+    poll: ServerPollRecord,
+    talliesMap?: Record<string, PublicPollTally>
+  ): ServerPollRecord {
+    const map = talliesMap || getAllPollTalliesSnapshot();
+    const tally = map[poll.id];
+    const optionCounts: Record<string, number> = {};
+    let totalVotes = 0;
+    for (const opt of poll.options) {
+      const cnt = tally ? Math.max(0, Math.floor(Number(tally.optionCounts[opt.id] ?? 0) || 0)) : 0;
+      optionCounts[opt.id] = cnt;
+      totalVotes += cnt;
+    }
+    return {
+      ...poll,
+      optionCounts,
+      totalVotes,
+    };
+  }
+
+  async function readPollMetaForVoting(pollId: string): Promise<{
+    id: string;
+    exists: boolean;
+    status: string;
+    archived: boolean;
+    question: string;
+    customSlug: string;
+    allowChangeVote: boolean;
+    closesAtMs: number | null;
+    optionIds: string[];
+    optionLabels: Record<string, string>;
+  } | null> {
     const local = getPollFromStore(pollId);
     if (local) {
       const closesAtMs = local.closesAt ? Date.parse(local.closesAt) : null;
       return {
+        id: local.id,
         exists: true,
         status: local.status,
+        archived: Boolean(local.archived),
         question: local.question,
         customSlug: local.customSlug,
         allowChangeVote: local.allowChangeVote,
@@ -5175,7 +5211,13 @@ export function createApiApp(): express.Express {
         optionLabels: Object.fromEntries(local.options.map((o) => [o.id, o.label])),
       };
     }
-    return readPublicPollFromFirestore(pollId);
+    const remote = await readPublicPollFromFirestore(pollId);
+    if (!remote) return null;
+    return {
+      ...remote,
+      id: pollId,
+      archived: false,
+    };
   }
 
   function clearLegacyPollVoterCookie(req: express.Request, res: express.Response): void {
@@ -5184,13 +5226,14 @@ export function createApiApp(): express.Express {
     }
   }
 
-  // Public server-store poll list (active + closed polls)
+  // Public server-store poll list (active + closed polls) enriched with live tallies
   app.get('/api/polls', (_req, res) => {
+    const tallies = getAllPollTalliesSnapshot();
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       storage: 'server_store',
-      polls: listPublicPollsFromStore(),
+      polls: listPublicPollsFromStore().map((p) => enrichPollWithLiveTallies(p, tallies)),
     });
   });
 
@@ -5219,19 +5262,23 @@ export function createApiApp(): express.Express {
       ok: true,
       tallies: state.tallies,
       myVotes: state.myVotes,
-      recentVotes: [],
+      recentVotes: state.recentVotes,
     });
   });
 
   app.get('/api/polls/votes', (req, res) => {
     const rawPollId = typeof req.query.pollId === 'string' ? req.query.pollId.trim() : '';
-    const pollId = rawPollId && /^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId) ? rawPollId : null;
+    const lookupKey = rawPollId && /^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId) ? rawPollId : null;
+    const resolvedPollId = lookupKey ? getPollFromStore(lookupKey)?.id || lookupKey : null;
+    const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+    const safeLimit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
+    const votes = getRecentPollVotesSnapshot(resolvedPollId ?? undefined, safeLimit);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
-      pollId,
-      count: 0,
-      votes: [],
+      pollId: resolvedPollId,
+      count: votes.length,
+      votes,
     });
   });
 
@@ -5259,7 +5306,7 @@ export function createApiApp(): express.Express {
 
     writeEvent('snapshot', {
       tallies: getAllPollTalliesSnapshot(),
-      recentVotes: [],
+      recentVotes: getRecentPollVotesSnapshot(undefined, 40),
       updatedAt: new Date().toISOString(),
     });
 
@@ -5304,7 +5351,7 @@ export function createApiApp(): express.Express {
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, poll });
+    res.json({ ok: true, poll: enrichPollWithLiveTallies(poll) });
   });
 
   // Admin server-store poll CRUD routes (verified Firebase Auth + poll permissions)
@@ -5314,11 +5361,12 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
+    const tallies = getAllPollTalliesSnapshot();
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       storage: 'server_store',
-      polls: listAllPollsFromStore(),
+      polls: listAllPollsFromStore().map((p) => enrichPollWithLiveTallies(p, tallies)),
     });
   });
 
@@ -5449,7 +5497,7 @@ export function createApiApp(): express.Express {
       });
     }
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, poll: result.poll });
+    res.json({ ok: true, poll: enrichPollWithLiveTallies(result.poll) });
   });
 
   app.post('/api/admin/polls/protect-all', async (req, res) => {
@@ -5491,7 +5539,7 @@ export function createApiApp(): express.Express {
       });
     }
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, poll: result.poll });
+    res.json({ ok: true, poll: enrichPollWithLiveTallies(result.poll) });
   });
 
   app.delete('/api/admin/polls/:pollId', async (req, res) => {
@@ -5542,17 +5590,20 @@ export function createApiApp(): express.Express {
       res.status(404).json({ error: 'This poll is no longer available.' });
       return;
     }
+    if (pollMeta.archived) {
+      res.status(400).json({ error: 'This poll is archived and no longer accepting votes.' });
+      return;
+    }
     if (pollMeta.status !== 'active') {
-      endPollSession(pollId);
       res.status(400).json({ error: 'Voting on this poll has closed.' });
       return;
     }
     if (pollMeta.closesAtMs !== null && pollMeta.closesAtMs <= Date.now()) {
-      endPollSession(pollId);
       res.status(400).json({ error: 'This poll has reached its closing time.' });
       return;
     }
 
+    const canonicalPollId = pollMeta.id || pollId;
     clearLegacyPollVoterCookie(req, res);
     const clientIp = extractTrustedClientIp(req);
     const verifiedUser = req.headers.authorization?.startsWith('Bearer ')
@@ -5566,13 +5617,13 @@ export function createApiApp(): express.Express {
         email: verifiedUser.email,
         displayName: verifiedUser.email ? verifiedUser.email.split('@')[0] : 'Google User',
         role: isBootstrappedAdminEmail(verifiedUser.email) ? 'owner' : 'player',
-        lastPath: `/polls/${pollId}`,
+        lastPath: `/polls/${pollMeta.customSlug || canonicalPollId}`,
       });
     }
 
     const receiptTag = crypto
       .createHash('sha256')
-      .update(`${pollId}:${verifiedUser?.uid || clientIp}`)
+      .update(`${canonicalPollId}:${verifiedUser?.uid || clientIp}`)
       .digest('hex')
       .slice(0, 4)
       .toUpperCase();
@@ -5583,7 +5634,7 @@ export function createApiApp(): express.Express {
       : `Web Voter · #${receiptTag}`;
 
     const result = castPollVote({
-      pollId,
+      pollId: canonicalPollId,
       optionId: parsedBody.data.optionId,
       identity: {
         rawClientIp: clientIp,
@@ -5632,6 +5683,75 @@ export function createApiApp(): express.Express {
     res.json(result);
   });
 
+  app.get('/api/admin/polls/storage-status', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const polls = listAllPollsFromStore();
+    const tallies = getAllPollTalliesSnapshot();
+    const health = inspectServerDataStores();
+    const pollsHealth = health.stores.find((h) => h.id === 'polls') || null;
+    const votesHealth = health.stores.find((h) => h.id === 'poll-votes') || null;
+
+    let activeCount = 0;
+    let closedCount = 0;
+    let draftCount = 0;
+    let archivedCount = 0;
+    let protectedCount = 0;
+    let totalVotes = 0;
+    for (const p of polls) {
+      if (p.archived) archivedCount += 1;
+      if (p.status === 'active') activeCount += 1;
+      else if (p.status === 'closed') closedCount += 1;
+      else draftCount += 1;
+      if (p.protectedFromDelete !== false) protectedCount += 1;
+      totalVotes += tallies[p.id]?.totalVotes ?? 0;
+    }
+
+    const integrityOk =
+      (pollsHealth ? pollsHealth.integrityOk : true) &&
+      (votesHealth ? votesHealth.integrityOk : true);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      storage: 'server_store',
+      integrityOk,
+      pollsCount: polls.length,
+      activeCount,
+      closedCount,
+      draftCount,
+      archivedCount,
+      protectedCount,
+      totalVotes,
+      recentEventsCount: getRecentPollVotesSnapshot(undefined, 100).length,
+      pollsStore: pollsHealth
+        ? {
+            status: pollsHealth.status,
+            hasPrimary: pollsHealth.hasPrimary,
+            hasBackup: pollsHealth.hasBackup,
+            sizeBytes: pollsHealth.sizeBytes,
+            updatedAt: pollsHealth.updatedAt,
+          }
+        : null,
+      votesStore: votesHealth
+        ? {
+            status: votesHealth.status,
+            hasPrimary: votesHealth.hasPrimary,
+            hasBackup: votesHealth.hasBackup,
+            sizeBytes: votesHealth.sizeBytes,
+            updatedAt: votesHealth.updatedAt,
+          }
+        : null,
+    });
+  });
+
   app.get('/api/admin/polls/supabase-status', async (req, res) => {
     const authResult = await verifyAdminWithPermission(req, [
       'customizeSite',
@@ -5648,7 +5768,7 @@ export function createApiApp(): express.Express {
       configured: false,
       tablesReady: false,
       localVoteCount: 0,
-      error: 'Permanent database vote storage has been removed. Live voting now uses ephemeral in-memory sessions.',
+      error: 'External database vote storage is disabled. Polls and votes now use resilient checksummed server storage.',
     });
   });
 
@@ -5665,7 +5785,7 @@ export function createApiApp(): express.Express {
     res.setHeader('Cache-Control', 'no-store');
     res.status(410).json({
       ok: false,
-      error: 'Permanent database vote syncing has been disabled. Votes are kept only in temporary memory during active polls.',
+      error: 'External database vote syncing is disabled. Polls and votes are automatically persisted to server storage.',
     });
   });
 
@@ -5680,11 +5800,12 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
-    const pollId = String(req.params.pollId || '').trim();
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+    const rawPollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId)) {
       res.status(400).json({ error: 'Invalid poll identifier.' });
       return;
     }
+    const pollId = getPollFromStore(rawPollId)?.id || rawPollId;
     const parsedBody = adminPollSessionSchema.safeParse(req.body ?? {});
     if (!parsedBody.success) {
       res.status(400).json({ error: getFirstZodError(parsedBody) });
@@ -5702,7 +5823,8 @@ export function createApiApp(): express.Express {
     }
     if (action === 'end') {
       endPollSession(pollId);
-      res.json({ ok: true, pollId, action, tally: { optionCounts: {}, totalVotes: 0 } });
+      const preserved = getAllPollTalliesSnapshot()[pollId] || { optionCounts: {}, totalVotes: 0 };
+      res.json({ ok: true, pollId, action, tally: preserved });
       return;
     }
     resetPollVotesInStore(pollId);
@@ -6084,11 +6206,12 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
-    const pollId = String(req.params.pollId || '').trim();
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+    const rawPollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId)) {
       res.status(400).json({ error: 'Invalid poll identifier.' });
       return;
     }
+    const pollId = getPollFromStore(rawPollId)?.id || rawPollId;
     resetPollVotesInStore(pollId);
 
     const pollAlertCfg = getPollAlertConfig();
@@ -6137,8 +6260,8 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const pollId = String(req.params.pollId || '').trim();
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+    const rawPollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId)) {
       res.status(400).json({ error: 'Invalid poll identifier.' });
       return;
     }
@@ -6150,10 +6273,11 @@ export function createApiApp(): express.Express {
     }
 
     const { optionId, delta, validOptionIds: requestedValidOptionIds } = parsedBody.data;
-    const pollMeta = await readPollMetaForVoting(pollId);
+    const pollMeta = await readPollMetaForVoting(rawPollId);
+    const pollId = pollMeta?.id || rawPollId;
 
     let effectiveValidOptionIds = requestedValidOptionIds;
-    if (pollMeta && pollMeta.exists && pollMeta.status !== 'draft' && pollMeta.optionIds.length > 0) {
+    if (pollMeta && pollMeta.exists && pollMeta.optionIds.length > 0) {
       if (!pollMeta.optionIds.includes(optionId)) {
         res.status(400).json({ error: 'Selected poll option is not valid for this poll.' });
         return;

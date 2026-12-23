@@ -95,8 +95,12 @@ test('new poll session starts at zero and prevents duplicate votes without cooki
   assert.equal(uidDup.ok, false);
   if (!uidDup.ok) assert.equal(uidDup.status, 409);
 
-  // Permanent voting history is never retained
-  assert.deepEqual(store.getRecentPollVotesSnapshot('poll_ephemeral_1', 50), []);
+  // Bounded anonymous vote activity is recorded without PII (no raw IP or UID)
+  const history = store.getRecentPollVotesSnapshot('poll_ephemeral_1', 50);
+  assert.equal(history.length, 3);
+  assert.equal(history[0].action, 'cast');
+  assert.equal(JSON.stringify(history).includes('203.0.113.10'), false);
+  assert.equal(JSON.stringify(history).includes('firebase_uid_123'), false);
 });
 
 test('switching vote with allowChangeVote updates single vote without increasing totalVotes', () => {

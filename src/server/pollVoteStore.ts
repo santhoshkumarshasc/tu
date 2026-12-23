@@ -31,6 +31,7 @@ export interface PollTallyRecord {
 interface EphemeralPollMemoryState {
   hmacSecret: string;
   sessions: Record<string, PollTallyRecord>;
+  voteHistory: PollVoteActivityRecord[];
 }
 
 export interface VoterIdentityInput {
@@ -44,6 +45,7 @@ export interface VoterIdentityInput {
 export const DEFAULT_EPHEMERAL_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours max ephemeral session lifetime
 const DURABLE_NO_EXPIRY_MS = 10 * 365 * 24 * 60 * 60 * 1000; // 10 years when poll has no closing deadline
 const MAX_VOTES_PER_POLL = 50_000;
+const MAX_VOTE_HISTORY = 150;
 const SWEEP_INTERVAL_MS = 15_000;
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_OPTION_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
@@ -60,6 +62,7 @@ export interface PollVoteStreamEvent {
   totalVotes: number;
   expiresAtMs?: number;
   updatedAt: string;
+  voteEvent?: PollVoteActivityRecord;
 }
 
 declare global {
@@ -321,7 +324,39 @@ export function createPollVoteStore(options?: {
         };
       }
     }
-    return { hmacSecret, sessions };
+    const voteHistory: PollVoteActivityRecord[] = [];
+    if (Array.isArray(data.voteHistory)) {
+      for (const item of data.voteHistory.slice(0, MAX_VOTE_HISTORY)) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Partial<PollVoteActivityRecord>;
+        if (
+          typeof r.id !== 'string' ||
+          typeof r.pollId !== 'string' ||
+          !VALID_ID_RE.test(r.pollId) ||
+          typeof r.optionId !== 'string' ||
+          !VALID_OPTION_ID_RE.test(r.optionId) ||
+          typeof r.votedAt !== 'string'
+        ) {
+          continue;
+        }
+        voteHistory.push({
+          id: r.id.slice(0, 64),
+          pollId: r.pollId,
+          optionId: r.optionId,
+          ...(typeof r.previousOptionId === 'string' && VALID_OPTION_ID_RE.test(r.previousOptionId)
+            ? { previousOptionId: r.previousOptionId }
+            : {}),
+          action: r.action === 'switched' ? 'switched' : 'cast',
+          voterKind: r.voterKind === 'google' || r.voterKind === 'discord' ? r.voterKind : 'web',
+          voterLabel:
+            typeof r.voterLabel === 'string' && r.voterLabel.trim()
+              ? r.voterLabel.trim().slice(0, 64)
+              : 'Web Voter',
+          votedAt: r.votedAt,
+        });
+      }
+    }
+    return { hmacSecret, sessions, voteHistory };
   };
 
   const getState = (): EphemeralPollMemoryState => {
@@ -336,19 +371,29 @@ export function createPollVoteStore(options?: {
             globalThis.__tuEphemeralPollState = parseDiskState(readRes.data) || {
               hmacSecret: generateSecret(),
               sessions: {},
+              voteHistory: [],
             };
             globalThis.__tuPollVoteDirtyBlocked = false;
           } else if (!readRes.integrityOk) {
-            globalThis.__tuEphemeralPollState = { hmacSecret: generateSecret(), sessions: {} };
+            globalThis.__tuEphemeralPollState = {
+              hmacSecret: generateSecret(),
+              sessions: {},
+              voteHistory: [],
+            };
             globalThis.__tuPollVoteDirtyBlocked = true;
           } else {
-            globalThis.__tuEphemeralPollState = { hmacSecret: generateSecret(), sessions: {} };
+            globalThis.__tuEphemeralPollState = {
+              hmacSecret: generateSecret(),
+              sessions: {},
+              voteHistory: [],
+            };
             globalThis.__tuPollVoteDirtyBlocked = false;
           }
         } else {
           globalThis.__tuEphemeralPollState = {
             hmacSecret: generateSecret(),
             sessions: {},
+            voteHistory: [],
           };
           globalThis.__tuPollVoteDirtyBlocked = false;
         }
@@ -364,19 +409,21 @@ export function createPollVoteStore(options?: {
           instanceState = parseDiskState(readRes.data) || {
             hmacSecret: generateSecret(),
             sessions: {},
+            voteHistory: [],
           };
           instanceDirtyBlocked = false;
         } else if (!readRes.integrityOk) {
-          instanceState = { hmacSecret: generateSecret(), sessions: {} };
+          instanceState = { hmacSecret: generateSecret(), sessions: {}, voteHistory: [] };
           instanceDirtyBlocked = true;
         } else {
-          instanceState = { hmacSecret: generateSecret(), sessions: {} };
+          instanceState = { hmacSecret: generateSecret(), sessions: {}, voteHistory: [] };
           instanceDirtyBlocked = false;
         }
       } else {
         instanceState = {
           hmacSecret: generateSecret(),
           sessions: {},
+          voteHistory: [],
         };
       }
     }
@@ -404,7 +451,9 @@ export function createPollVoteStore(options?: {
   ): boolean => {
     const state = getState();
     const existed = Boolean(state.sessions[pollId]);
-    if (existed) {
+    const prevHistoryLen = state.voteHistory.length;
+    state.voteHistory = state.voteHistory.filter((item) => item.pollId !== pollId);
+    if (existed || state.voteHistory.length !== prevHistoryLen) {
       delete state.sessions[pollId];
       persistState(state);
     }
@@ -421,9 +470,13 @@ export function createPollVoteStore(options?: {
   };
 
   /**
-   * Immediately purges all expired ephemeral poll sessions and broadcasts their termination.
+   * Purges expired sessions ONLY in non-persistent ephemeral test mode.
+   * Persistent disk mode keeps saved vote tallies intact on close/expiry until an admin explicitly resets or deletes.
    */
   const sweepExpiredPollSessions = (): string[] => {
+    if (persistToDisk && !hasExplicitSessionTtl) {
+      return [];
+    }
     const state = getState();
     const now = nowFn();
     const expiredIds: string[] = [];
@@ -446,16 +499,23 @@ export function createPollVoteStore(options?: {
     sweepExpiredPollSessions();
 
     const now = nowFn();
+    const state = getState();
     if (
       typeof params?.closesAtMs === 'number' &&
       Number.isFinite(params.closesAtMs) &&
       params.closesAtMs <= now
     ) {
-      destroySession(pollId, 'session_ended');
-      return null;
+      if (params?.reset) {
+        destroySession(pollId, 'reset');
+        return null;
+      }
+      // Preserve existing saved votes for closed/expired polls
+      const existing = state.sessions[pollId];
+      return existing
+        ? { optionCounts: { ...existing.optionCounts }, totalVotes: existing.totalVotes }
+        : null;
     }
 
-    const state = getState();
     const expiresAtMs = resolveSessionExpiryMs(params?.closesAtMs, now, effectiveDefaultTtlMs);
     const updatedAt = new Date(now).toISOString();
 
@@ -468,6 +528,9 @@ export function createPollVoteStore(options?: {
         expiresAtMs,
         updatedAt,
       };
+      if (params?.reset) {
+        state.voteHistory = state.voteHistory.filter((item) => item.pollId !== pollId);
+      }
       persistState(state);
       broadcastEvent({
         type: 'reset',
@@ -493,15 +556,27 @@ export function createPollVoteStore(options?: {
 
   const endPollSession = (pollId: string): boolean => {
     if (!VALID_ID_RE.test(pollId)) return false;
+    if (persistToDisk && !hasExplicitSessionTtl) {
+      const state = getState();
+      const existing = state.sessions[pollId];
+      if (!existing) return false;
+      existing.updatedAt = new Date(nowFn()).toISOString();
+      persistState(state);
+      return true;
+    }
     return destroySession(pollId, 'session_ended');
   };
 
   const getRecentPollVotesSnapshot = (
-    _pollId?: string,
-    _limit = 60
+    pollId?: string,
+    limit = 60
   ): PollVoteActivityRecord[] => {
-    // Permanent voting history is intentionally disabled — ephemeral mode stores zero history.
-    return [];
+    const state = getState();
+    const safeLimit = Math.min(100, Math.max(1, Math.floor(limit || 60)));
+    const filtered = pollId
+      ? state.voteHistory.filter((item) => item.pollId === pollId)
+      : state.voteHistory;
+    return filtered.slice(0, safeLimit).map((item) => ({ ...item }));
   };
 
   const getPublicPollStateForVoter = (
@@ -537,7 +612,7 @@ export function createPollVoteStore(options?: {
     return {
       tallies,
       myVotes,
-      recentVotes: [],
+      recentVotes: state.voteHistory.slice(0, 40).map((item) => ({ ...item })),
     };
   };
 
@@ -582,11 +657,15 @@ export function createPollVoteStore(options?: {
     const now = nowFn();
 
     if (status && status !== 'active') {
-      destroySession(pollId, 'session_ended');
+      if (!persistToDisk || hasExplicitSessionTtl) {
+        destroySession(pollId, 'session_ended');
+      }
       return { ok: false, status: 400, error: 'Voting on this poll has closed.' };
     }
     if (typeof closesAtMs === 'number' && Number.isFinite(closesAtMs) && closesAtMs <= now) {
-      destroySession(pollId, 'session_ended');
+      if (!persistToDisk || hasExplicitSessionTtl) {
+        destroySession(pollId, 'session_ended');
+      }
       return { ok: false, status: 400, error: 'This poll has reached its closing time.' };
     }
     if (!validOptionIds.includes(optionId)) {
@@ -613,7 +692,7 @@ export function createPollVoteStore(options?: {
       record.expiresAtMs = expiresAtMs;
     }
 
-    // Check every ephemeral identity key to prevent duplicate votes during the active poll session
+    // Check every identity key to prevent duplicate votes during the poll
     const matchedVoteIds: string[] = [];
     for (const key of identityKeys) {
       const existingVoteId = record.identityToVoteId[key];
@@ -623,6 +702,7 @@ export function createPollVoteStore(options?: {
     }
 
     let changed = false;
+    let previousOptionId: string | undefined;
     if (matchedVoteIds.length > 0) {
       const canonicalVoteId = matchedVoteIds[0];
       const existingOptionId = record.votesById[canonicalVoteId];
@@ -648,6 +728,7 @@ export function createPollVoteStore(options?: {
         };
       }
 
+      previousOptionId = existingOptionId;
       record.votesById[canonicalVoteId] = optionId;
       changed = true;
     } else {
@@ -666,6 +747,26 @@ export function createPollVoteStore(options?: {
     record.totalVotes = derived.totalVotes;
     const updatedAt = new Date(now).toISOString();
     record.updatedAt = updatedAt;
+
+    const safeLabel = (identity.voterLabel || '').trim().slice(0, 64) || 'Web Voter';
+    const voteEvent: PollVoteActivityRecord = {
+      id: `va_${crypto.randomBytes(6).toString('hex')}`,
+      pollId,
+      optionId,
+      ...(previousOptionId ? { previousOptionId } : {}),
+      action: changed ? 'switched' : 'cast',
+      voterKind:
+        identity.voterKind === 'google' || identity.voterKind === 'discord'
+          ? identity.voterKind
+          : 'web',
+      voterLabel: safeLabel,
+      votedAt: updatedAt,
+    };
+    state.voteHistory.unshift(voteEvent);
+    if (state.voteHistory.length > MAX_VOTE_HISTORY) {
+      state.voteHistory.length = MAX_VOTE_HISTORY;
+    }
+
     persistState(state);
 
     broadcastEvent({
@@ -676,6 +777,7 @@ export function createPollVoteStore(options?: {
       totalVotes: record.totalVotes,
       expiresAtMs: record.expiresAtMs,
       updatedAt,
+      voteEvent,
     });
 
     return {
@@ -715,9 +817,11 @@ export function createPollVoteStore(options?: {
 
     sweepExpiredPollSessions();
     const now = nowFn();
-    const expiresAtMs = resolveSessionExpiryMs(closesAtMs, now, effectiveDefaultTtlMs);
+    const expiresAtMs =
+      persistToDisk && !hasExplicitSessionTtl
+        ? now + DURABLE_NO_EXPIRY_MS
+        : resolveSessionExpiryMs(closesAtMs, now, effectiveDefaultTtlMs);
     if (expiresAtMs <= now) {
-      destroySession(pollId, 'session_ended');
       return { ok: false, status: 400, error: 'This poll session has ended.' };
     }
 

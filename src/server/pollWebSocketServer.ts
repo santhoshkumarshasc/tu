@@ -2,6 +2,7 @@ import type http from 'http';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   getAllPollTalliesSnapshot,
+  getRecentPollVotesSnapshot,
   subscribeToPollVoteUpdates,
   type PollVoteStreamEvent,
 } from './pollVoteStore.js';
@@ -149,12 +150,12 @@ export function attachPollWebSocketServer(server: http.Server): {
       ws.isAlive = true;
     });
 
-    // Send authoritative live ephemeral snapshot immediately on connect
+    // Send authoritative live snapshot immediately on connect
     safeSend(ws, {
       type: 'snapshot',
       data: {
         tallies: getAllPollTalliesSnapshot(),
-        recentVotes: [],
+        recentVotes: getRecentPollVotesSnapshot(undefined, 40),
         updatedAt: new Date().toISOString(),
       },
     });
@@ -169,7 +170,7 @@ export function attachPollWebSocketServer(server: http.Server): {
           type: 'snapshot',
           data: {
             tallies: getAllPollTalliesSnapshot(),
-            recentVotes: [],
+            recentVotes: getRecentPollVotesSnapshot(undefined, 40),
             updatedAt: new Date().toISOString(),
           },
         });

@@ -1,15 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Database, Loader2, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Database, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { auth } from '../../firebase';
 
-interface SupabaseStatusView {
-  configured: boolean;
-  reachable: boolean;
-  tablesReady: boolean;
-  keyType: 'secret' | 'publishable' | 'unset';
-  host: string;
-  rowCount: number | null;
-  localVoteCount: number;
+interface StoreHealthSummary {
+  status: 'verified' | 'legacy' | 'backup_recovered' | 'corrupted' | 'empty';
+  hasPrimary: boolean;
+  hasBackup: boolean;
+  sizeBytes: number;
+  updatedAt: string | null;
+}
+
+interface PollStorageStatusView {
+  storage: string;
+  integrityOk: boolean;
+  pollsCount: number;
+  activeCount: number;
+  closedCount: number;
+  draftCount: number;
+  archivedCount: number;
+  protectedCount: number;
+  totalVotes: number;
+  recentEventsCount: number;
+  pollsStore: StoreHealthSummary | null;
+  votesStore: StoreHealthSummary | null;
   error?: string;
 }
 
@@ -18,30 +31,31 @@ interface SupabaseVoteDbCardProps {
 }
 
 export const SupabaseVoteDbCard: React.FC<SupabaseVoteDbCardProps> = ({ onSynced }) => {
-  const [status, setStatus] = useState<SupabaseStatusView | null>(null);
+  const [status, setStatus] = useState<PollStorageStatusView | null>(null);
   const [checking, setChecking] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const checkStatus = useCallback(async () => {
     const caller = auth.currentUser;
     if (!caller) return;
     setChecking(true);
+    setNotice(null);
     try {
       const token = await caller.getIdToken();
-      const resp = await fetch('/api/admin/polls/supabase-status', {
+      const resp = await fetch('/api/admin/polls/storage-status', {
         cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const json = (await resp.json()) as SupabaseStatusView & { ok?: boolean };
+      const json = (await resp.json()) as PollStorageStatusView & { ok?: boolean };
       if (!resp.ok || !json.ok) {
-        throw new Error(json.error || 'Could not check Supabase voting database status.');
+        throw new Error(json.error || 'Could not check server poll storage status.');
       }
       setStatus(json);
     } catch (err) {
       setNotice({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to check Supabase status.',
+        text: err instanceof Error ? err.message : 'Unable to check server poll storage status.',
       });
     } finally {
       setChecking(false);
@@ -52,56 +66,43 @@ export const SupabaseVoteDbCard: React.FC<SupabaseVoteDbCardProps> = ({ onSynced
     void checkStatus();
   }, [checkStatus]);
 
-  const handleSync = async () => {
-    const caller = auth.currentUser;
-    if (!caller) return;
-    setSyncing(true);
+  const handleRefresh = async () => {
+    setRefreshing(true);
     setNotice(null);
     try {
-      const token = await caller.getIdToken();
-      const resp = await fetch('/api/admin/polls/supabase-sync', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = (await resp.json()) as {
-        ok?: boolean;
-        addedVotes?: number;
-        updatedVotes?: number;
-        pushedVotes?: number;
-        error?: string;
-      };
-      if (!resp.ok || !json.ok) {
-        throw new Error(json.error || 'Sync failed.');
-      }
-      setNotice({
-        type: 'ok',
-        text: `Synced! Pulled ${json.addedVotes ?? 0} new / ${json.updatedVotes ?? 0} updated, pushed ${json.pushedVotes ?? 0} vote(s) to Supabase.`,
-      });
       await onSynced?.();
       await checkStatus();
+      setNotice({
+        type: 'ok',
+        text: 'Live polls, vote tallies, and storage checksums refreshed.',
+      });
     } catch (err) {
       setNotice({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Supabase sync failed.',
+        text: err instanceof Error ? err.message : 'Refresh failed.',
       });
     } finally {
-      setSyncing(false);
+      setRefreshing(false);
     }
   };
 
   const badgeLabel = !status
     ? 'Checking...'
-    : !status.configured
-      ? 'Not Configured'
-      : status.tablesReady
-        ? 'Connected & Ready'
-        : status.reachable
-          ? 'Schema Needed'
-          : 'Unreachable';
+    : status.integrityOk
+      ? 'Healthy & Verified'
+      : 'Check Integrity';
 
-  const badgeClass = status?.tablesReady
-    ? 'bg-emerald-100 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
-    : 'bg-amber-100 dark:bg-amber-950/60 border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200';
+  const badgeClass =
+    !status || status.integrityOk
+      ? 'bg-emerald-100 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+      : 'bg-amber-100 dark:bg-amber-950/60 border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200';
+
+  const backupSummary = status
+    ? [
+        status.pollsStore?.hasBackup ? 'polls backup OK' : 'polls backup pending',
+        status.votesStore?.hasBackup ? 'votes backup OK' : 'votes ready',
+      ].join(' · ')
+    : '';
 
   return (
     <div
@@ -116,22 +117,19 @@ export const SupabaseVoteDbCard: React.FC<SupabaseVoteDbCardProps> = ({ onSynced
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-poster text-lg sm:text-xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-none">
-                Supabase Voting Database
+                Poll &amp; Vote Server Storage
               </h3>
               <span
-                className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border ${badgeClass}`}
+                className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border ${badgeClass}`}
               >
+                {status?.integrityOk ? <ShieldCheck className="w-3 h-3" /> : null}
                 {badgeLabel}
               </span>
             </div>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 truncate">
-              {status?.host
-                ? `${status.host} · ${
-                    status.rowCount !== null
-                      ? `${status.rowCount.toLocaleString()} Supabase votes`
-                      : `${status.localVoteCount.toLocaleString()} local votes`
-                  } · Key: ${status.keyType}`
-                : 'Persistent PostgreSQL voting storage via Supabase REST API.'}
+              {status
+                ? `${status.pollsCount} poll${status.pollsCount === 1 ? '' : 's'} (${status.protectedCount} protected) · ${status.totalVotes.toLocaleString()} saved vote${status.totalVotes === 1 ? '' : 's'} · ${backupSummary}`
+                : 'SHA-256 checksummed server storage with automatic shadow backups.'}
             </p>
           </div>
         </div>
@@ -149,12 +147,12 @@ export const SupabaseVoteDbCard: React.FC<SupabaseVoteDbCardProps> = ({ onSynced
 
           <button
             type="button"
-            disabled={syncing || !status?.tablesReady}
-            onClick={() => void handleSync()}
+            disabled={refreshing}
+            onClick={() => void handleRefresh()}
             className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white hover:opacity-90 disabled:opacity-40"
           >
-            {syncing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Database className="w-3 h-3" />}
-            Sync Votes
+            {refreshing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Database className="w-3 h-3" />}
+            Refresh Polls
           </button>
         </div>
       </div>

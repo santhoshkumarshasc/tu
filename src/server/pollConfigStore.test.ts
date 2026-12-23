@@ -224,5 +224,48 @@ test('pollVoteStore persists votes, tallies, and duplicate checks across restart
   assert.equal(dup.ok, false);
   if (!dup.ok) assert.equal(dup.status, 409);
 
+  // Anonymous vote activity persists across restart without PII
+  const history = store2.getRecentPollVotesSnapshot('poll_persist', 20);
+  assert.equal(history.length, 1);
+  assert.equal(history[0].optionId, 'opt_1');
+  assert.equal(history[0].action, 'cast');
+  assert.equal(JSON.stringify(history).includes('203.0.113.10'), false);
+
+  // Closing/expiring poll rejects new votes while preserving saved vote tallies
+  const closedReject = store2.castPollVote({
+    pollId: 'poll_persist',
+    optionId: 'opt_2',
+    identity: { rawClientIp: '203.0.113.22' },
+    validOptionIds: ['opt_1', 'opt_2'],
+    allowChangeVote: false,
+    closesAtMs: null,
+    status: 'closed',
+  });
+  assert.equal(closedReject.ok, false);
+  if (!closedReject.ok) assert.equal(closedReject.status, 400);
+  assert.equal(store2.getAllTalliesSnapshot().poll_persist.totalVotes, 1);
+
+  const expiredReject = store2.castPollVote({
+    pollId: 'poll_persist',
+    optionId: 'opt_2',
+    identity: { rawClientIp: '203.0.113.23' },
+    validOptionIds: ['opt_1', 'opt_2'],
+    allowChangeVote: false,
+    closesAtMs: Date.now() - 5_000,
+    status: 'active',
+  });
+  assert.equal(expiredReject.ok, false);
+  if (!expiredReject.ok) assert.equal(expiredReject.status, 400);
+  assert.equal(store2.getAllTalliesSnapshot().poll_persist.totalVotes, 1);
+
+  // Explicit endPollSession in persistent mode also preserves saved counts
+  store2.endPollSession('poll_persist');
+  assert.equal(store2.getAllTalliesSnapshot().poll_persist.totalVotes, 1);
+
+  // Explicit reset clears both votes and anonymous activity history
+  store2.resetPollVotesInStore('poll_persist');
+  assert.equal(store2.getAllTalliesSnapshot().poll_persist, undefined);
+  assert.equal(store2.getRecentPollVotesSnapshot('poll_persist', 20).length, 0);
+
   fs.rmSync(dir, { recursive: true, force: true });
 });

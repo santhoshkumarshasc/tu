@@ -686,6 +686,10 @@ export function App() {
     setUserPollVotes(state.myVotes);
   };
 
+  const refreshPollsAndVotes = async () => {
+    await Promise.all([refreshAllPolls(), refreshPollVoteState()]);
+  };
+
   // Load current voter's receipts and server tallies for all community polls
   useEffect(() => {
     let cancelled = false;
@@ -885,7 +889,7 @@ export function App() {
           inviteConfig={inviteConfig}
           adminInvites={adminInvites}
           polls={mergedAdminPolls}
-          onPollVotesChanged={refreshPollVoteState}
+          onPollVotesChanged={refreshPollsAndVotes}
           inviteToken={inviteToken}
           onClearInviteToken={() => {
             setInviteToken(null);
