@@ -55,6 +55,11 @@ import {
 import { listLoginUsers, recordLoginUser } from '../src/server/loginUserStore.js';
 import { getSyncedLeaderboard } from '../src/server/mcLeaderboardStore.js';
 import {
+  fetchPublicLeaderboardFromFirebaseFirestore,
+  listStoreSnapshotsFromFirebaseFirestore,
+  pushStoreSnapshotsToFirebaseFirestore,
+} from '../src/server/firebaseStoreSync.js';
+import {
   getAllVerifiedProfiles,
   getVerificationSettings,
   mergeVerifiedProfilesFromRemote,
@@ -6010,6 +6015,207 @@ export function createApiApp(): express.Express {
     res.json({
       ok: true,
       ...snapshot,
+    });
+  });
+
+  app.get('/api/admin/datastore/firebase-snapshots', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageTeam',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+    const [snapsResult, publicLb] = await Promise.all([
+      listStoreSnapshotsFromFirebaseFirestore({
+        projectId: firebaseConfig.projectId,
+        databaseId: dbId,
+        idToken: authResult.caller.idToken,
+      }),
+      fetchPublicLeaderboardFromFirebaseFirestore({
+        projectId: firebaseConfig.projectId,
+        databaseId: dbId,
+      }),
+    ]);
+
+    if (!snapsResult.ok) {
+      res.status(502).json({ ok: false, error: snapsResult.error || 'Unable to read Firebase store snapshots.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      projectId: firebaseConfig.projectId,
+      databaseId: dbId,
+      snapshots: snapsResult.snapshots.map((s) => ({
+        storeId: s.storeId,
+        schemaVersion: s.schemaVersion,
+        sha256: s.sha256,
+        byteSize: s.byteSize,
+        recordCount: s.recordCount,
+        source: s.source,
+        updatedBy: s.updatedBy,
+        updatedAt: s.updatedAt,
+        checksumValid: s.checksumValid,
+      })),
+      publicLeaderboardCache: publicLb
+        ? {
+            sha256: publicLb.sha256,
+            seasonLabel: publicLb.seasonLabel,
+            serverName: publicLb.serverName,
+            syncedAt: publicLb.syncedAt,
+            uniquePlayers: publicLb.uniquePlayers,
+            entryCount: publicLb.entries.length,
+            checksumValid: publicLb.checksumValid,
+          }
+        : null,
+    });
+  });
+
+  app.post('/api/admin/datastore/firebase-sync', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageTeam',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+    const snapshot = buildRedactedServerSnapshot();
+    const mcLeaderboard = snapshot.stores['mc-leaderboard'];
+
+    const pollCount = Object.keys(snapshot.stores['poll-votes'].pollTallies || {}).length;
+    const totalVotes = Object.values(snapshot.stores['poll-votes'].pollTallies || {}).reduce(
+      (sum, t) => sum + (Number(t?.totalVotes) || 0),
+      0
+    );
+
+    const pushRes = await pushStoreSnapshotsToFirebaseFirestore({
+      projectId: firebaseConfig.projectId,
+      databaseId: dbId,
+      idToken: authResult.caller.idToken,
+      uid: authResult.caller.uid,
+      snapshots: [
+        {
+          storeId: 'poll-votes',
+          recordCount: pollCount + totalVotes,
+          source: 'server_resilient_store',
+          payload: snapshot.stores['poll-votes'] as unknown as Record<string, unknown>,
+        },
+        {
+          storeId: 'login-users',
+          recordCount: snapshot.stores['login-users'].totalUsers,
+          source: 'server_resilient_store',
+          payload: {
+            totalUsers: snapshot.stores['login-users'].totalUsers,
+            byProvider: snapshot.stores['login-users'].byProvider,
+          },
+        },
+        {
+          storeId: 'mc-leaderboard',
+          recordCount: mcLeaderboard.entries.length,
+          source: 'server_resilient_store',
+          payload: mcLeaderboard as unknown as Record<string, unknown>,
+        },
+        {
+          storeId: 'verification-roster',
+          recordCount: snapshot.stores['verification-roster'].verifiedCount,
+          source: 'server_resilient_store',
+          payload: {
+            verifiedCount: snapshot.stores['verification-roster'].verifiedCount,
+            profiles: snapshot.stores['verification-roster'].profiles.slice(0, 250),
+          },
+        },
+        {
+          storeId: 'poll-alerts',
+          recordCount: 1,
+          source: 'server_resilient_store',
+          payload: snapshot.stores['poll-alerts'] as unknown as Record<string, unknown>,
+        },
+      ],
+      publicLeaderboard:
+        mcLeaderboard.entries.length > 0
+          ? {
+              seasonLabel: mcLeaderboard.seasonLabel,
+              serverName: mcLeaderboard.serverName,
+              syncedAt: mcLeaderboard.syncedAt || new Date().toISOString(),
+              uniquePlayers: mcLeaderboard.uniquePlayers,
+              categoryCounts: mcLeaderboard.categoryCounts as unknown as Record<string, number>,
+              entries: mcLeaderboard.entries as unknown as Array<Record<string, unknown>>,
+            }
+          : null,
+    });
+
+    if (!pushRes.ok) {
+      res.status(502).json({
+        ok: false,
+        error: pushRes.error || 'Failed to sync server stores to Firebase Firestore.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      syncedAt: new Date().toISOString(),
+      syncedStores: pushRes.syncedStores,
+      publicLeaderboardSynced: mcLeaderboard.entries.length > 0,
+    });
+  });
+
+  app.get('/api/public/leaderboard-cache', async (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    const localLb = getSyncedLeaderboard();
+    if (localLb.entries.length > 0) {
+      res.json({
+        ok: true,
+        source: 'server_store',
+        seasonLabel: localLb.seasonLabel,
+        serverName: localLb.serverName,
+        syncedAt: localLb.syncedAt,
+        uniquePlayers: localLb.uniquePlayers,
+        categoryCounts: localLb.categoryCounts,
+        entries: localLb.entries,
+      });
+      return;
+    }
+
+    const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+    const cloudLb = await fetchPublicLeaderboardFromFirebaseFirestore({
+      projectId: firebaseConfig.projectId,
+      databaseId: dbId,
+    });
+    if (cloudLb && cloudLb.checksumValid && cloudLb.entries.length > 0) {
+      res.json({
+        ok: true,
+        source: 'firebase_cache',
+        seasonLabel: cloudLb.seasonLabel,
+        serverName: cloudLb.serverName,
+        syncedAt: cloudLb.syncedAt,
+        uniquePlayers: cloudLb.uniquePlayers,
+        categoryCounts: cloudLb.categoryCounts,
+        entries: cloudLb.entries,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      source: 'empty',
+      seasonLabel: localLb.seasonLabel,
+      serverName: localLb.serverName,
+      syncedAt: localLb.syncedAt,
+      uniquePlayers: 0,
+      categoryCounts: {},
+      entries: [],
     });
   });
 

@@ -192,7 +192,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const loadSyncedLeaderboard = useCallback(async (isManual = false) => {
     if (isManual && mountedRef.current) setRefreshing(true);
     try {
-      const resp = await fetch('/api/leaderboard', { cache: 'no-store' });
+      const resp = await fetch('/api/public/leaderboard-cache', { cache: 'no-store' });
       if (!resp.ok) return;
       const data = (await resp.json()) as {
         ok?: boolean;

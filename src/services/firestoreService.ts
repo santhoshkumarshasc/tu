@@ -93,6 +93,17 @@ import {
   saveCustomPortalMedia,
 } from '../utils/imageUpload';
 import { resolveFestivalConfig } from '../utils/festivalUtils';
+import {
+  buildBackupVaultSummary,
+  canonicalSerialize,
+  computeBrowserSha256,
+  estimateUtf8Bytes,
+  MAX_FIRESTORE_SAFE_BYTES,
+  sanitizeBackupId,
+  sanitizeBackupNote,
+  stripUndefinedDeep,
+  type BackupVaultSummary,
+} from '../utils/firebaseStorageTools';
 
 export function toDate(val: unknown): Date | null {
   if (!val) return null;
@@ -4431,5 +4442,348 @@ export async function syncVerifiedPlayersWithCloud(options?: {
     activeVerifiedCloudSyncPromise = null;
   }
 }
+
+export type CloudBackupKind = 'manual' | 'pre_restore' | 'auto_checkpoint';
+
+export interface CloudBackupRecord {
+  id: string;
+  note: string;
+  kind: CloudBackupKind;
+  sha256: string;
+  byteSize: number;
+  summary: BackupVaultSummary;
+  configSnapshot: Partial<RecruitmentConfig>;
+  createdBy: string;
+  createdByEmail: string;
+  createdAt: Date | null;
+  checksumValid?: boolean;
+}
+
+export interface FirebaseStoreSnapshotSummary {
+  storeId: string;
+  schemaVersion: number;
+  sha256: string;
+  byteSize: number;
+  recordCount: number;
+  source: 'server_resilient_store' | 'admin_manual_sync';
+  updatedBy: string;
+  updatedAt: string | null;
+  checksumValid: boolean;
+}
+
+export interface FirebasePublicLeaderboardCacheSummary {
+  sha256: string;
+  seasonLabel: string;
+  serverName: string;
+  syncedAt: string;
+  uniquePlayers: number;
+  entryCount: number;
+  checksumValid: boolean;
+}
+
+function buildSanitizedConfigSnapshot(config: RecruitmentConfig): Partial<RecruitmentConfig> {
+  return stripUndefinedDeep({
+    id: config.id || 'global',
+    channelName: config.channelName || '',
+    channelTagline: config.channelTagline || '',
+    availability: config.availability,
+    availabilityBanner: config.availabilityBanner || '',
+    requirements: Array.isArray(config.requirements) ? config.requirements : [],
+    questions: Array.isArray(config.questions) ? config.questions : [],
+    siteCustomization: config.siteCustomization,
+    programs: Array.isArray(config.programs) ? config.programs : [],
+  });
+}
+
+export async function createCloudBackupSnapshot(params: {
+  config: RecruitmentConfig;
+  note?: string;
+  kind?: CloudBackupKind;
+}): Promise<CloudBackupRecord> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+
+  const backupId = sanitizeBackupId(makeSafeId('bkp'));
+  const snapshotPayload = buildSanitizedConfigSnapshot(params.config);
+  const serialized = canonicalSerialize(snapshotPayload);
+  const byteSize = estimateUtf8Bytes(serialized);
+  if (byteSize > MAX_FIRESTORE_SAFE_BYTES) {
+    throw new Error(
+      `Snapshot size (${Math.round(byteSize / 1024)} KB) exceeds the 900 KB Firestore document safety limit.`
+    );
+  }
+  const sha256 = await computeBrowserSha256(serialized);
+  const summary = buildBackupVaultSummary(snapshotPayload);
+  const cleanNote = sanitizeBackupNote(params.note) || 'Manual cloud restore point';
+  const kind: CloudBackupKind =
+    params.kind === 'pre_restore' || params.kind === 'auto_checkpoint' ? params.kind : 'manual';
+
+  const docPath = `portal_backups/${backupId}`;
+  try {
+    await setDoc(doc(db, 'portal_backups', backupId), {
+      id: backupId,
+      note: cleanNote,
+      kind,
+      sha256,
+      byteSize,
+      summary,
+      configSnapshot: snapshotPayload,
+      createdBy: caller.uid,
+      createdByEmail: (caller.email || '').slice(0, 200),
+      createdAt: serverTimestamp(),
+    });
+    void writeActivityLog({
+      category: 'config',
+      action: kind === 'pre_restore' ? 'Pre-Restore Checkpoint Created' : 'Cloud Backup Created',
+      targetId: backupId,
+      summary: `Saved Firebase backup "${cleanNote}" (${Math.round(byteSize / 1024)} KB).`,
+    }).catch(() => {});
+
+    return {
+      id: backupId,
+      note: cleanNote,
+      kind,
+      sha256,
+      byteSize,
+      summary,
+      configSnapshot: snapshotPayload,
+      createdBy: caller.uid,
+      createdByEmail: (caller.email || '').slice(0, 200),
+      createdAt: new Date(),
+      checksumValid: true,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function listCloudBackupSnapshots(maxCount = 25): Promise<CloudBackupRecord[]> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+
+  const bounded = Math.min(40, Math.max(1, Math.floor(maxCount)));
+  const path = 'portal_backups';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(bounded));
+    const snap = await getDocs(q);
+    const items: CloudBackupRecord[] = [];
+    for (const d of snap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      const configSnapshot =
+        data.configSnapshot && typeof data.configSnapshot === 'object'
+          ? (data.configSnapshot as Partial<RecruitmentConfig>)
+          : {};
+      const expectedSha = typeof data.sha256 === 'string' ? data.sha256 : '';
+      const computedSha = await computeBrowserSha256(canonicalSerialize(configSnapshot)).catch(
+        () => ''
+      );
+      items.push({
+        id: String(data.id || d.id),
+        note: String(data.note || 'Cloud restore point'),
+        kind:
+          data.kind === 'pre_restore' || data.kind === 'auto_checkpoint' ? data.kind : 'manual',
+        sha256: expectedSha,
+        byteSize: Number(data.byteSize) || 0,
+        summary:
+          data.summary && typeof data.summary === 'object'
+            ? (data.summary as BackupVaultSummary)
+            : buildBackupVaultSummary(configSnapshot),
+        configSnapshot,
+        createdBy: String(data.createdBy || ''),
+        createdByEmail: String(data.createdByEmail || ''),
+        createdAt: toDate(data.createdAt),
+        checksumValid: Boolean(expectedSha && expectedSha === computedSha),
+      });
+    }
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteCloudBackupSnapshot(backupId: string): Promise<void> {
+  const cleanId = sanitizeBackupId(backupId);
+  if (!cleanId) throw new Error('Invalid backup identifier.');
+  const path = `portal_backups/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'portal_backups', cleanId));
+    void writeActivityLog({
+      category: 'config',
+      action: 'Cloud Backup Deleted',
+      targetId: cleanId,
+      summary: `Deleted Firebase backup snapshot ${cleanId}.`,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function restoreCloudBackupSnapshot(params: {
+  backup: CloudBackupRecord;
+  currentConfig: RecruitmentConfig;
+  sections: {
+    brand: boolean;
+    smp: boolean;
+    leaderboard: boolean;
+    team: boolean;
+    programs: boolean;
+  };
+}): Promise<{ checkpointId: string }> {
+  const { backup, currentConfig, sections } = params;
+  const src = backup.configSnapshot || {};
+  const srcCustom = (src.siteCustomization || {}) as Partial<SiteCustomization>;
+
+  const checkpoint = await createCloudBackupSnapshot({
+    config: currentConfig,
+    note: `Auto checkpoint before restoring "${backup.note}"`,
+    kind: 'pre_restore',
+  });
+
+  const nextCustom: SiteCustomization = {
+    ...currentConfig.siteCustomization,
+    ...(sections.brand ? { ...srcCustom } : {}),
+  };
+
+  if (sections.brand) {
+    // Keep sections user opted OUT of intact
+    if (!sections.smp) {
+      nextCustom.smpConfig = currentConfig.siteCustomization.smpConfig;
+      nextCustom.launchCountdown = currentConfig.siteCustomization.launchCountdown;
+      nextCustom.smpCommands = currentConfig.siteCustomization.smpCommands;
+      nextCustom.smpRules = currentConfig.siteCustomization.smpRules;
+      nextCustom.smpWarps = currentConfig.siteCustomization.smpWarps;
+      nextCustom.smpEvents = currentConfig.siteCustomization.smpEvents;
+    }
+    if (!sections.leaderboard) {
+      nextCustom.leaderboardEntries = currentConfig.siteCustomization.leaderboardEntries;
+    }
+    if (!sections.team) {
+      nextCustom.teamMembers = currentConfig.siteCustomization.teamMembers;
+    }
+  } else {
+    if (sections.smp) {
+      if (srcCustom.smpConfig) nextCustom.smpConfig = srcCustom.smpConfig;
+      if (srcCustom.launchCountdown) nextCustom.launchCountdown = srcCustom.launchCountdown;
+      if (Array.isArray(srcCustom.smpCommands)) nextCustom.smpCommands = srcCustom.smpCommands;
+      if (Array.isArray(srcCustom.smpRules)) nextCustom.smpRules = srcCustom.smpRules;
+      if (Array.isArray(srcCustom.smpWarps)) nextCustom.smpWarps = srcCustom.smpWarps;
+      if (Array.isArray(srcCustom.smpEvents)) nextCustom.smpEvents = srcCustom.smpEvents;
+    }
+    if (sections.leaderboard && Array.isArray(srcCustom.leaderboardEntries)) {
+      nextCustom.leaderboardEntries = srcCustom.leaderboardEntries;
+    }
+    if (sections.team && Array.isArray(srcCustom.teamMembers)) {
+      nextCustom.teamMembers = srcCustom.teamMembers;
+    }
+  }
+
+  await saveRecruitmentConfig({
+    channelName: sections.brand ? src.channelName || currentConfig.channelName : currentConfig.channelName,
+    channelTagline: sections.brand
+      ? src.channelTagline || currentConfig.channelTagline
+      : currentConfig.channelTagline,
+    availability: sections.programs
+      ? src.availability || currentConfig.availability
+      : currentConfig.availability,
+    availabilityBanner: sections.programs
+      ? src.availabilityBanner || currentConfig.availabilityBanner
+      : currentConfig.availabilityBanner,
+    requirements: sections.programs
+      ? Array.isArray(src.requirements)
+        ? src.requirements
+        : currentConfig.requirements
+      : currentConfig.requirements,
+    questions: sections.programs
+      ? Array.isArray(src.questions)
+        ? src.questions
+        : currentConfig.questions
+      : currentConfig.questions,
+    siteCustomization: nextCustom,
+    programs: sections.programs
+      ? Array.isArray(src.programs)
+        ? src.programs
+        : currentConfig.programs
+      : currentConfig.programs,
+    scope: 'all',
+  });
+
+  void writeActivityLog({
+    category: 'config',
+    action: 'Cloud Backup Restored',
+    targetId: backup.id,
+    summary: `Restored selected sections from "${backup.note}" (rollback saved as ${checkpoint.id}).`,
+  }).catch(() => {});
+
+  return { checkpointId: checkpoint.id };
+}
+
+export async function listFirebaseStoreSnapshots(): Promise<{
+  projectId: string;
+  databaseId: string;
+  snapshots: FirebaseStoreSnapshotSummary[];
+  publicLeaderboardCache: FirebasePublicLeaderboardCacheSummary | null;
+}> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/admin/datastore/firebase-snapshots', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    projectId?: string;
+    databaseId?: string;
+    snapshots?: FirebaseStoreSnapshotSummary[];
+    publicLeaderboardCache?: FirebasePublicLeaderboardCacheSummary | null;
+  };
+  if (!resp.ok || !json.ok) {
+    throw new Error(json.error || 'Unable to load Firebase cloud store snapshots.');
+  }
+  return {
+    projectId: json.projectId || '',
+    databaseId: json.databaseId || '',
+    snapshots: Array.isArray(json.snapshots) ? json.snapshots : [],
+    publicLeaderboardCache: json.publicLeaderboardCache || null,
+  };
+}
+
+export async function syncServerStoresToFirebase(): Promise<{
+  syncedAt: string;
+  syncedStores: Array<{ storeId: string; sha256: string; byteSize: number }>;
+  publicLeaderboardSynced: boolean;
+}> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/admin/datastore/firebase-sync', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    syncedAt?: string;
+    syncedStores?: Array<{ storeId: string; sha256: string; byteSize: number }>;
+    publicLeaderboardSynced?: boolean;
+  };
+  if (!resp.ok || !json.ok) {
+    throw new Error(json.error || 'Unable to mirror server stores to Firebase.');
+  }
+  return {
+    syncedAt: json.syncedAt || new Date().toISOString(),
+    syncedStores: Array.isArray(json.syncedStores) ? json.syncedStores : [],
+    publicLeaderboardSynced: Boolean(json.publicLeaderboardSynced),
+  };
+}
+
 
 
