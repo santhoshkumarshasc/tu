@@ -17,6 +17,7 @@ import {
 } from './oauthSessionCrypto.js';
 
 const LEADERBOARD_FILE = path.resolve(process.cwd(), '.data', 'mc-leaderboard.json');
+const LEADERBOARD_BAK_FILE = `${LEADERBOARD_FILE}.bak`;
 
 test('normalizeLeaderboardCategory maps common Minecraft stat aliases', () => {
   assert.equal(normalizeLeaderboardCategory('balance'), 'Balance');
@@ -87,6 +88,8 @@ test('normalizeMinecraftLeaderboardPayload parses categories map and rejects inv
 test('upsertSyncedLeaderboard merges, replaces touched categories, and sorts descending', (t) => {
   const hadExistingFile = fs.existsSync(LEADERBOARD_FILE);
   const previousContent = hadExistingFile ? fs.readFileSync(LEADERBOARD_FILE, 'utf-8') : null;
+  const hadExistingBak = fs.existsSync(LEADERBOARD_BAK_FILE);
+  const previousBakContent = hadExistingBak ? fs.readFileSync(LEADERBOARD_BAK_FILE, 'utf-8') : null;
 
   t.after(() => {
     clearSyncedLeaderboardForTests();
@@ -95,8 +98,14 @@ test('upsertSyncedLeaderboard merges, replaces touched categories, and sorts des
     } else if (fs.existsSync(LEADERBOARD_FILE)) {
       fs.unlinkSync(LEADERBOARD_FILE);
     }
+    if (hadExistingBak && previousBakContent !== null) {
+      fs.writeFileSync(LEADERBOARD_BAK_FILE, previousBakContent, 'utf-8');
+    } else if (fs.existsSync(LEADERBOARD_BAK_FILE)) {
+      fs.unlinkSync(LEADERBOARD_BAK_FILE);
+    }
   });
 
+  if (fs.existsSync(LEADERBOARD_BAK_FILE)) fs.unlinkSync(LEADERBOARD_BAK_FILE);
   clearSyncedLeaderboardForTests();
 
   const first = normalizeMinecraftLeaderboardPayload({
@@ -164,6 +173,8 @@ test('resolveVerifyCodeSigningKey keeps tokens verifiable using persisted plugin
 test('upsertSyncedLeaderboard handles chunked multi-batch full server snapshots and categoryCounts', (t) => {
   const hadExistingFile = fs.existsSync(LEADERBOARD_FILE);
   const previousContent = hadExistingFile ? fs.readFileSync(LEADERBOARD_FILE, 'utf-8') : null;
+  const hadExistingBak = fs.existsSync(LEADERBOARD_BAK_FILE);
+  const previousBakContent = hadExistingBak ? fs.readFileSync(LEADERBOARD_BAK_FILE, 'utf-8') : null;
 
   t.after(() => {
     clearSyncedLeaderboardForTests();
@@ -172,8 +183,14 @@ test('upsertSyncedLeaderboard handles chunked multi-batch full server snapshots 
     } else if (fs.existsSync(LEADERBOARD_FILE)) {
       fs.unlinkSync(LEADERBOARD_FILE);
     }
+    if (hadExistingBak && previousBakContent !== null) {
+      fs.writeFileSync(LEADERBOARD_BAK_FILE, previousBakContent, 'utf-8');
+    } else if (fs.existsSync(LEADERBOARD_BAK_FILE)) {
+      fs.unlinkSync(LEADERBOARD_BAK_FILE);
+    }
   });
 
+  if (fs.existsSync(LEADERBOARD_BAK_FILE)) fs.unlinkSync(LEADERBOARD_BAK_FILE);
   clearSyncedLeaderboardForTests();
 
   const batch0 = normalizeMinecraftLeaderboardPayload({

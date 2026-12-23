@@ -341,6 +341,59 @@
         "savedBy",
         "savedAt"
       ]
+    },
+    "PortalBackupSnapshot": {
+      "title": "PortalBackupSnapshot",
+      "description": "Immutable admin-created cloud restore point for site configuration and recruitment programs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "kind": { "type": "string", "enum": ["manual", "pre_restore", "auto_checkpoint"] },
+        "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "byteSize": { "type": "integer", "minimum": 0, "maximum": 900000 },
+        "summary": { "type": "object" },
+        "configSnapshot": { "type": "object" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "note", "kind", "sha256", "byteSize", "summary", "configSnapshot", "createdBy", "createdByEmail", "createdAt"]
+    },
+    "PortalStoreSnapshot": {
+      "title": "PortalStoreSnapshot",
+      "description": "Integrity-hashed snapshot of a server resilient JSON store mirrored into Cloud Firestore by an authorized administrator.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schemaVersion": { "type": "integer", "enum": [1] },
+        "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "byteSize": { "type": "integer", "minimum": 0, "maximum": 880000 },
+        "recordCount": { "type": "integer", "minimum": 0 },
+        "source": { "type": "string", "enum": ["server_resilient_store", "admin_manual_sync"] },
+        "payload": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "schemaVersion", "sha256", "byteSize", "recordCount", "source", "payload", "updatedBy", "updatedAt"]
+    },
+    "PortalPublicCache": {
+      "title": "PortalPublicCache",
+      "description": "Publicly readable non-PII leaderboard cache document mirrored from the Minecraft plugin store.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["leaderboard"] },
+        "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "seasonLabel": { "type": "string", "maxLength": 64 },
+        "serverName": { "type": "string", "maxLength": 80 },
+        "syncedAt": { "type": "string", "maxLength": 40 },
+        "uniquePlayers": { "type": "integer", "minimum": 0 },
+        "categoryCounts": { "type": "object" },
+        "entries": { "type": "array", "maxItems": 500 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sha256", "seasonLabel", "serverName", "syncedAt", "uniquePlayers", "categoryCounts", "entries", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -391,6 +444,18 @@
     "/verified_players/{profileId}": {
       "schema": { "$ref": "#/entities/VerifiedPlayerProfile" },
       "description": "Cloud-persisted verified Minecraft-Discord/Google player profiles for durable server resync."
+    },
+    "/portal_backups/{backupId}": {
+      "schema": { "$ref": "#/entities/PortalBackupSnapshot" },
+      "description": "Immutable admin-managed cloud configuration backup snapshots."
+    },
+    "/portal_store_snapshots/{storeId}": {
+      "schema": { "$ref": "#/entities/PortalStoreSnapshot" },
+      "description": "Admin-only SHA-256 verified snapshots of server resilient data stores."
+    },
+    "/portal_public_cache/{cacheId}": {
+      "schema": { "$ref": "#/entities/PortalPublicCache" },
+      "description": "Publicly readable non-PII Minecraft leaderboard fallback cache (leaderboard doc only)."
     }
   }
 }

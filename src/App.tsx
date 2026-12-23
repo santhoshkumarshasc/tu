@@ -559,6 +559,17 @@ export function App() {
     if (!authReady || !uid || !isAdmin || !adminPermissions) return;
 
     const unsubs: Array<() => void> = [];
+    const reportListenerError = (
+      err: unknown,
+      operation: OperationType,
+      path: string
+    ) => {
+      try {
+        handleFirestoreError(err, operation, path);
+      } catch {
+        // Logged by handleFirestoreError; avoid uncaught async throws from onSnapshot callbacks
+      }
+    };
     setEmailLogs([]);
 
     // Email logs listener omitted — application emails disabled
@@ -568,7 +579,7 @@ export function App() {
         onSnapshot(
           query(collection(db, 'activity_logs'), orderBy('createdAt', 'desc'), limit(100)),
           (snap) => setActivityLogs(snap.docs.map((d) => mapActivityLogDoc(d.data()))),
-          (err) => handleFirestoreError(err, OperationType.LIST, 'activity_logs')
+          (err) => reportListenerError(err, OperationType.LIST, 'activity_logs')
         )
       );
 
@@ -576,7 +587,7 @@ export function App() {
         onSnapshot(
           query(collection(db, 'admins'), limit(50)),
           (snap) => setAdmins(snap.docs.map((d) => mapAdminDoc(d.data()))),
-          (err) => handleFirestoreError(err, OperationType.LIST, 'admins')
+          (err) => reportListenerError(err, OperationType.LIST, 'admins')
         )
       );
 
@@ -584,7 +595,7 @@ export function App() {
         onSnapshot(
           query(collection(db, 'custom_admins'), limit(100)),
           (snap) => setCustomAdmins(snap.docs.map((d) => mapCustomAdminDoc(d.data()))),
-          (err) => handleFirestoreError(err, OperationType.LIST, 'custom_admins')
+          (err) => reportListenerError(err, OperationType.LIST, 'custom_admins')
         )
       );
 
@@ -593,7 +604,7 @@ export function App() {
           doc(db, 'admin_integrations', 'invite_config'),
           (snap) =>
             setInviteConfig(snap.exists() ? mapAdminInviteConfigDoc(snap.data()) : null),
-          (err) => handleFirestoreError(err, OperationType.GET, 'admin_integrations/invite_config')
+          (err) => reportListenerError(err, OperationType.GET, 'admin_integrations/invite_config')
         )
       );
 
@@ -601,7 +612,7 @@ export function App() {
         onSnapshot(
           query(collection(db, 'admin_invites'), orderBy('createdAt', 'desc'), limit(50)),
           (snap) => setAdminInvites(snap.docs.map((d) => mapAdminInviteDoc(d.data()))),
-          (err) => handleFirestoreError(err, OperationType.LIST, 'admin_invites')
+          (err) => reportListenerError(err, OperationType.LIST, 'admin_invites')
         )
       );
     } else {
@@ -627,7 +638,7 @@ export function App() {
               void warmDiscordServerRelay();
             }
           },
-          (err) => handleFirestoreError(err, OperationType.GET, 'admin_integrations/discord')
+          (err) => reportListenerError(err, OperationType.GET, 'admin_integrations/discord')
         )
       );
     } else {

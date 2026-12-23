@@ -1937,6 +1937,7 @@ export function registerVerificationAndOAuthRoutes(
 
   // 7b. Public Live Synced Minecraft Leaderboard Endpoint
   app.get('/api/leaderboard', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const lb = getSyncedLeaderboard();
     res.json({
       ok: true,

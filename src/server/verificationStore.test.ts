@@ -17,21 +17,43 @@ import {
 } from './verificationStore.js';
 
 const STORE_FILE = path.resolve(process.cwd(), '.data', 'verification-store.json');
+const STORE_BAK_FILE = `${STORE_FILE}.bak`;
 
-function resetVerificationStoreMemoryAndDisk(previousContent: string | null, hadExisting: boolean): void {
+type StoreSnapshot = {
+  hadExisting: boolean;
+  previousContent: string | null;
+  hadExistingBak: boolean;
+  previousBakContent: string | null;
+};
+
+function snapshotVerificationStore(): StoreSnapshot {
+  const hadExisting = fs.existsSync(STORE_FILE);
+  const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
+  const hadExistingBak = fs.existsSync(STORE_BAK_FILE);
+  const previousBakContent = hadExistingBak ? fs.readFileSync(STORE_BAK_FILE, 'utf-8') : null;
+  if (fs.existsSync(STORE_BAK_FILE)) fs.unlinkSync(STORE_BAK_FILE);
+  return { hadExisting, previousContent, hadExistingBak, previousBakContent };
+}
+
+function resetVerificationStoreMemoryAndDisk(snap: StoreSnapshot): void {
   globalThis.__tuVerificationStore = undefined;
   globalThis.__tuVerificationStoreMtimeMs = undefined;
-  if (hadExisting && previousContent !== null) {
+  if (snap.hadExisting && snap.previousContent !== null) {
     fs.mkdirSync(path.dirname(STORE_FILE), { recursive: true });
-    fs.writeFileSync(STORE_FILE, previousContent, 'utf-8');
+    fs.writeFileSync(STORE_FILE, snap.previousContent, 'utf-8');
   } else if (fs.existsSync(STORE_FILE)) {
     fs.unlinkSync(STORE_FILE);
+  }
+  if (snap.hadExistingBak && snap.previousBakContent !== null) {
+    fs.mkdirSync(path.dirname(STORE_BAK_FILE), { recursive: true });
+    fs.writeFileSync(STORE_BAK_FILE, snap.previousBakContent, 'utf-8');
+  } else if (fs.existsSync(STORE_BAK_FILE)) {
+    fs.unlinkSync(STORE_BAK_FILE);
   }
 }
 
 test('mergeVerifiedProfilesFromRemote adds, updates newer profiles, and respects removedIdentifiers', (t) => {
-  const hadExisting = fs.existsSync(STORE_FILE);
-  const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
+  const snap = snapshotVerificationStore();
   if (fs.existsSync(STORE_FILE)) fs.unlinkSync(STORE_FILE);
   globalThis.__tuVerificationStoreMtimeMs = 0;
   globalThis.__tuVerificationStore = {
@@ -71,7 +93,7 @@ test('mergeVerifiedProfilesFromRemote adds, updates newer profiles, and respects
   };
 
   t.after(() => {
-    resetVerificationStoreMemoryAndDisk(previousContent, hadExisting);
+    resetVerificationStoreMemoryAndDisk(snap);
   });
 
   const merged = mergeVerifiedProfilesFromRemote(
@@ -125,8 +147,7 @@ test('mergeVerifiedProfilesFromRemote adds, updates newer profiles, and respects
 });
 
 test('syncVerifiedRosterWithMinecraftServer enriches UUIDs, detects revoked online players, and records unverified', (t) => {
-  const hadExisting = fs.existsSync(STORE_FILE);
-  const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
+  const snap = snapshotVerificationStore();
   if (fs.existsSync(STORE_FILE)) fs.unlinkSync(STORE_FILE);
   globalThis.__tuVerificationStoreMtimeMs = 0;
   globalThis.__tuVerificationStore = {
@@ -166,7 +187,7 @@ test('syncVerifiedRosterWithMinecraftServer enriches UUIDs, detects revoked onli
   };
 
   t.after(() => {
-    resetVerificationStoreMemoryAndDisk(previousContent, hadExisting);
+    resetVerificationStoreMemoryAndDisk(snap);
   });
 
   upsertVerifiedProfileFromPending({
@@ -233,13 +254,12 @@ test('syncVerifiedRosterWithMinecraftServer enriches UUIDs, detects revoked onli
 });
 
 test('updateVerificationSettings sanitizes and persists verified Discord channel notification config', (t) => {
-  const hadExisting = fs.existsSync(STORE_FILE);
-  const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
+  const snap = snapshotVerificationStore();
   globalThis.__tuVerificationStore = undefined;
   globalThis.__tuVerificationStoreMtimeMs = undefined;
 
   t.after(() => {
-    resetVerificationStoreMemoryAndDisk(previousContent, hadExisting);
+    resetVerificationStoreMemoryAndDisk(snap);
   });
 
   const saved = updateVerificationSettings({
@@ -273,13 +293,12 @@ test('updateVerificationSettings sanitizes and persists verified Discord channel
 });
 
 test('batchPollVerificationStatus resolves verified, revoked, and pending counts in one pass', (t) => {
-  const hadExisting = fs.existsSync(STORE_FILE);
-  const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
+  const snap = snapshotVerificationStore();
   globalThis.__tuVerificationStore = undefined;
   globalThis.__tuVerificationStoreMtimeMs = undefined;
 
   t.after(() => {
-    resetVerificationStoreMemoryAndDisk(previousContent, hadExisting);
+    resetVerificationStoreMemoryAndDisk(snap);
   });
 
   upsertVerifiedProfileFromPending({

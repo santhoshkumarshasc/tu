@@ -1664,12 +1664,6 @@ bedrock-prefix: "${escapeYamlDoubleQuoted(cfg.bedrockPrefix || '.')}"
 # HTTP client timeout in seconds
 request-timeout-seconds: 5
 
-# Periodic live leaderboard sync (POST /api/minecraft/leaderboard)
-leaderboard-sync:
-  enabled: true
-  interval-seconds: 120
-  max-players: 25
-
 # Optional restrictions for players who have NOT verified yet
 # Bypass permission: tamilulagam.verify.bypass
 restrictions:

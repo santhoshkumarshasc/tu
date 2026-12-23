@@ -6599,9 +6599,9 @@ export function createApiApp(): express.Express {
   });
 
   app.get('/api/public/leaderboard-cache', async (_req, res) => {
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     const localLb = getSyncedLeaderboard();
     if (localLb.entries.length > 0) {
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         ok: true,
         source: 'server_store',
@@ -6615,6 +6615,7 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
     const cloudLb = await fetchPublicLeaderboardFromFirebaseFirestore({
       projectId: firebaseConfig.projectId,
