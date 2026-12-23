@@ -1,28 +1,25 @@
-# Mutmiz — Operations Hub & Real-Time Admin Platform
+# Tamil Ulagam SMP
 
-Mutmiz is a full-stack operations website and responsive dark-mode admin dashboard featuring Google authentication, real-time WebSocket + Firestore analytics, an admin customizable form builder, account role governance, Discord webhook notifications, and exportable activity reports.
+Tamil Ulagam Minecraft SMP community hub built with React + Vite, TypeScript, Tailwind CSS, Express, and Firebase (Authentication & Cloud Firestore).
 
-## Architecture
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4 (`@custom-variant dark`), Zod schema validation, Lucide React icons
-- **Backend**: Express (`server.ts`) + WebSocket server (`/ws`) on port 3000 with Firebase ID token verification, Zod request validation, sliding-window rate limiting, and SSRF-guarded Discord Webhook dispatch
-- **Database & Auth**: Firebase Authentication (Google Sign-In) & Cloud Firestore with hardened `firestore.rules`
+## Updated Community Polls
 
-## Admin Configuration
-No manual `.env` file editing is required:
-- **Discord Bot & Webhook**: Configure directly inside **Admin → Discord Bot**.
-- **Discord OAuth (`/verify`) & Guild Sync**: Configure Discord Client ID, Client Secret, and Server ID inside **Admin → QR & Verify** (live domain origin is auto-detected from request/deployment headers).
-- **Minecraft Plugin Secret**: Automatically generated and rotatable from **Admin → QR & Verify**.
+All existing pages, theme tokens, and UI remain unchanged. Community polls have been updated with:
 
-## Development & Production Commands
+- **2 to 10 options** per poll (raised from 6) across client validation, server API schemas, `pollConfigStore`, `mapPollDoc`, share formatting, and the Admin Poll Studio (`PollsManagerPanel`).
+- **Reliable link sharing** in `PollCard` with an automatic clipboard fallback for iframe/restricted browsers.
+- **Hardened `firestore.rules`** for `polls/{pollId}`, `polls/{pollId}/votes/{userId}`, and `polls/{pollId}/results/summary` enforcing read-only polls from the website, one immutable vote per authenticated user while open, and atomic `+1` summary updates using `getAfter`/`existsAfter`.
+
+## Local Checks & Build
+
 ```bash
-npm install
-npm run dev      # Starts Express + Vite middleware + WebSocket server on port 3000
-npm run lint     # TypeScript type-checking (tsc --noEmit)
-npm run build    # Builds production frontend bundle into dist/
-npm start        # Runs production server (node server.ts)
+npx eslint firestore.rules
+npx tsx --test src/utils/pollVoting.test.ts src/server/pollConfigStore.test.ts src/server/pollVoteStore.test.ts
+npm run build
 ```
 
-## Security & Operations Checklist
-- Review `firestore.rules` and `firebase-blueprint.json` before deploying or expanding admin membership.
-- Server API endpoints log concise errors to stdout/stderr without exposing secrets or stack traces to clients.
-- Use `NODE_ENV=production` in production hosting (Cloud Run / Node host) so `server.ts` serves the compiled `dist/` bundle directly.
+## Firebase Notes
+
+- Project: `tamilulagamsmp27`
+- Firestore database ID: `ai-studio-tu-9c19810a-1747-4242-b8c3-56520c2ec9b3`
+- Publish `firestore.rules` in **Firebase Console → Firestore Database → Rules** (review rules carefully before sharing broadly).

@@ -407,7 +407,7 @@ export function buildPollShareMessage(
   shareUrl: string
 ): string {
   const opts = poll.options
-    .slice(0, 6)
+    .slice(0, 10)
     .map((o) => `• ${o.emoji ? `${o.emoji} ` : ''}${o.label}`)
     .join('\n');
   const note = poll.liveUpdateNote?.trim() ? `\nUpdate: ${poll.liveUpdateNote.trim()}` : '';

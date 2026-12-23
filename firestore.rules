@@ -874,30 +874,97 @@ service cloud.firestore {
       allow delete: if isValidInviteId(inviteId) && hasAdminPermission('manageTeam');
     }
 
-    // 9. Community Polls (Public read for active/closed polls; Permission-scoped management & delete protection)
-    match /polls/{pollId} {
-      allow get: if isValidId(pollId) && (
-        isPollAdmin() ||
-        (resource != null && resource.data.status in ['active', 'closed'])
-      );
-      allow list: if isPollAdmin() || resource.data.status in ['active', 'closed'];
-      allow create: if isValidId(pollId) &&
-        isPollAdmin() &&
-        isValidPoll(incoming()) &&
-        incoming().id == pollId;
-      allow update: if isValidId(pollId) &&
-        isPollAdmin() &&
-        isValidPoll(incoming()) &&
-        incoming().id == pollId &&
-        (!existing().keys().hasAny(['createdBy']) || incoming().createdBy == existing().createdBy) &&
-        (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt);
-      allow delete: if isValidId(pollId) &&
-        isPollAdmin() &&
-        existing().keys().hasAny(['protectedFromDelete']) &&
-        existing().protectedFromDelete == false;
+    function isPollOpenForVoting(pollData) {
+      return pollData.status == 'open' &&
+        (
+          !('endsAt' in pollData) ||
+          pollData.endsAt == null ||
+          (pollData.endsAt is timestamp && request.time < pollData.endsAt)
+        );
+    }
 
-      match /votes/{voteId} {
-        allow read, write: if false;
+    function isValidSinglePollVote(data) {
+      return data.keys().hasAll(['optionId', 'createdAt']) &&
+        data.keys().hasOnly(['optionId', 'createdAt']) &&
+        data.optionId is string &&
+        data.optionId.size() >= 1 &&
+        data.optionId.size() <= 64 &&
+        data.optionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt == request.time;
+    }
+
+    function isSummaryUpdatedForNewVote(pollId, optionId) {
+      let before = get(/databases/$(database)/documents/polls/$(pollId)/results/summary).data;
+      let after = getAfter(/databases/$(database)/documents/polls/$(pollId)/results/summary).data;
+      return optionId in before.counts &&
+        optionId in after.counts &&
+        before.counts[optionId] is int &&
+        after.counts[optionId] is int &&
+        after.counts[optionId] == before.counts[optionId] + 1 &&
+        after.counts.diff(before.counts).affectedKeys().hasOnly([optionId]) &&
+        before.total is int &&
+        after.total is int &&
+        after.total == before.total + 1 &&
+        after.diff(before).affectedKeys().hasOnly(['counts', 'total']);
+    }
+
+    function isValidSummaryIncrementBatch(pollId) {
+      let pollData = get(/databases/$(database)/documents/polls/$(pollId)).data;
+      let votePath = /databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid);
+      let voteAfter = getAfter(votePath).data;
+      return exists(/databases/$(database)/documents/polls/$(pollId)) &&
+        isPollOpenForVoting(pollData) &&
+        !exists(votePath) &&
+        existsAfter(votePath) &&
+        isValidSinglePollVote(voteAfter) &&
+        voteAfter.optionId in existing().counts &&
+        voteAfter.optionId in incoming().counts &&
+        existing().counts[voteAfter.optionId] is int &&
+        incoming().counts[voteAfter.optionId] is int &&
+        incoming().counts[voteAfter.optionId] == existing().counts[voteAfter.optionId] + 1 &&
+        incoming().counts.diff(existing().counts).affectedKeys().hasOnly([voteAfter.optionId]) &&
+        existing().total is int &&
+        incoming().total is int &&
+        incoming().total == existing().total + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['counts', 'total']);
+    }
+
+    // 9. Single Poll Page (No website edits to polls; one immutable vote per user; atomic batch count updates)
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId);
+      allow list: if false;
+      allow create, update, delete: if false;
+
+      match /votes/{userId} {
+        allow get: if isValidId(pollId) &&
+          isValidId(userId) &&
+          isSignedIn() &&
+          request.auth.uid == userId;
+        allow list: if false;
+
+        allow create: if isValidId(pollId) &&
+          isValidId(userId) &&
+          isSignedIn() &&
+          request.auth.uid == userId &&
+          isValidSinglePollVote(incoming()) &&
+          !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(userId)) &&
+          exists(/databases/$(database)/documents/polls/$(pollId)) &&
+          isPollOpenForVoting(get(/databases/$(database)/documents/polls/$(pollId)).data) &&
+          exists(/databases/$(database)/documents/polls/$(pollId)/results/summary) &&
+          isSummaryUpdatedForNewVote(pollId, incoming().optionId);
+
+        allow update, delete: if false;
+      }
+
+      match /results/{docId} {
+        allow get: if isValidId(pollId) && docId == 'summary';
+        allow list: if false;
+        allow create, delete: if false;
+
+        allow update: if isValidId(pollId) &&
+          docId == 'summary' &&
+          isSignedIn() &&
+          isValidSummaryIncrementBatch(pollId);
       }
     }
 

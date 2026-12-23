@@ -3321,7 +3321,7 @@ export function mapPollDoc(data: Record<string, unknown>, docId?: string): Commu
   const options: PollOption[] = Array.isArray(data.options)
     ? data.options
         .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
-        .slice(0, 6)
+        .slice(0, 10)
         .map((o, idx) => ({
           id: String(o.id || `opt_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32),
           label: String(o.label || `Option ${idx + 1}`),

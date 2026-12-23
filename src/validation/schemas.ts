@@ -1122,7 +1122,7 @@ export const communityPollSchema = z.object({
   options: z
     .array(pollOptionSchema)
     .min(2, 'A poll needs at least 2 options.')
-    .max(6, 'A poll can have up to 6 options.')
+    .max(10, 'A poll can have up to 10 options.')
     .refine(
       (opts) => new Set(opts.map((o) => o.id)).size === opts.length,
       'Poll options must have unique IDs.'

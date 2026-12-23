@@ -524,7 +524,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
   };
 
   const addOption = () => {
-    if (draft.options.length >= 6) return;
+    if (draft.options.length >= 10) return;
     setDraft((prev) => ({
       ...prev,
       options: [...prev.options, makeDefaultOption(prev.options.length)],
@@ -917,7 +917,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                   {draft.editingId ? 'Update Live Poll & Options' : '1. Poll Question & Options'}
                 </h3>
                 <span className="text-xs font-mono font-bold text-zinc-500 dark:text-zinc-400">
-                  {draft.options.length}/6 Options
+                  {draft.options.length}/10 Options
                 </span>
               </div>
 
@@ -1144,7 +1144,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                   </label>
                   <button
                     type="button"
-                    disabled={draft.options.length >= 6}
+                    disabled={draft.options.length >= 10}
                     onClick={addOption}
                     className="inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius site-accent-bg border border-black/30 text-[11px] font-extrabold uppercase text-white disabled:opacity-40 cursor-pointer"
                   >

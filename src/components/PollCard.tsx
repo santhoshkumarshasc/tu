@@ -90,11 +90,30 @@ export const PollCard: React.FC<PollCardProps> = ({
   const handleCopyLink = () => {
     if (previewMode) return;
     const url = `${window.location.origin}${pollSharePath}`;
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(url).then(() => {
-        setCopiedLink(true);
-        window.setTimeout(() => setCopiedLink(false), 1800);
-      });
+    const markCopied = () => {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    };
+    const fallbackCopy = () => {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (ok) markCopied();
+      } catch {
+        // Clipboard unavailable
+      }
+    };
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      void navigator.clipboard.writeText(url).then(markCopied).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
     }
   };
 

@@ -3,21 +3,20 @@
 
 @layer base {
   :root {
-    --font-poster: "Barlow Condensed", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-display: "Barlow Condensed", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-poster: "Barlow Condensed", "Arial Narrow", sans-serif;
+    --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
+    --font-body: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-    /* Tamil Ulagam Light Green Theme Tokens (customizable via Admin Panel) */
-    --brand-accent: #15803d;
-    --hero-start: #86efac;
-    --hero-end: #4ade80;
-    --page-bg: #f0fdf4;
-    --surface-tint: #dcfce7;
-    --ink-color: #052e16;
-    --header-bg: #0b3b24;
-    --footer-bg: #0b2217;
-    --gold-accent: #d97706;
+    /* Tamil Ulagam SMP Default Light Green Theme Tokens */
+    --brand-accent: #15803D;
+    --hero-start: #86EFAC;
+    --hero-end: #4ADE80;
+    --page-bg: #F0FDF4;
+    --surface-tint: #DCFCE7;
+    --ink-color: #052E16;
+    --header-bg: #0B3B24;
+    --footer-bg: #0B2217;
     --site-width: 90%;
     --card-radius: 24px;
     --btn-radius: 12px;
@@ -26,13 +25,13 @@
   html {
     font-family: var(--font-body);
     scroll-behavior: smooth;
-    background-color: var(--page-bg, #f0fdf4);
-    color: var(--ink-color, #052e16);
+    background-color: var(--page-bg, #F0FDF4);
+    color: var(--ink-color, #052E16);
   }
 
   body {
-    background-color: var(--page-bg, #f0fdf4);
-    color: var(--ink-color, #052e16);
+    background-color: var(--page-bg, #F0FDF4);
+    color: var(--ink-color, #052E16);
   }
 
   .font-poster,

@@ -142,7 +142,7 @@ function normalizeLoadedPoll(raw: unknown, keyId: string): ServerPollRecord | nu
 
   const rawOptions = Array.isArray(d.options) ? d.options : [];
   const options: ServerPollOptionRecord[] = rawOptions
-    .slice(0, 6)
+    .slice(0, 10)
     .map((o, idx) => {
       const item = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
       const optId =

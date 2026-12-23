@@ -5139,7 +5139,7 @@ export function createApiApp(): express.Express {
     options: z
       .array(serverPollOptionSchema)
       .min(2, 'A poll needs at least 2 options.')
-      .max(6, 'A poll can have up to 6 options.')
+      .max(10, 'A poll can have up to 10 options.')
       .refine((opts) => new Set(opts.map((o) => o.id)).size === opts.length, {
         message: 'Poll options must have unique IDs.',
       }),
@@ -6153,7 +6153,7 @@ export function createApiApp(): express.Express {
     pollId: z.string().trim().min(1).max(128).optional(),
     slug: z.string().trim().max(64).optional(),
     question: z.string().trim().min(1).max(240),
-    options: z.array(z.string().trim().min(1).max(100)).max(6).optional(),
+    options: z.array(z.string().trim().min(1).max(100)).max(10).optional(),
     isUpdate: z.boolean().optional(),
     updateNote: z.string().trim().max(160).optional(),
   });
@@ -6249,7 +6249,7 @@ export function createApiApp(): express.Express {
     validOptionIds: z
       .array(z.string().trim().regex(/^[a-zA-Z0-9_-]{1,32}$/))
       .min(1)
-      .max(6)
+      .max(10)
       .optional(),
   });
 
