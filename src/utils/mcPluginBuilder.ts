@@ -117,8 +117,8 @@ export function buildVerificationSkript(
     aliases.length > 0 ? `\n  aliases: ${aliases.map((a) => `/${a}`).join(', ')}` : '';
   const allowedCmds = sanitizeAllowedCommands(cfg.allowedCommandsWhileUnverified);
   const rewardCmds = sanitizeRewardCommands(cfg.verifiedRewardCommands);
-  const pollSeconds = Math.max(5, cfg.pollIntervalSeconds > 0 ? cfg.pollIntervalSeconds : 20);
-  const joinDelay = Math.max(0, Math.min(30, cfg.joinDelaySeconds ?? 2));
+  const pollSeconds = Math.max(2, cfg.pollIntervalSeconds > 0 ? cfg.pollIntervalSeconds : 3);
+  const joinDelay = Math.max(0, Math.min(30, cfg.joinDelaySeconds ?? 1));
   const titleMethod = cfg.titleMethod === 'vanilla' ? 'vanilla' : 'skript';
   const rewardBlock =
     rewardCmds.length > 0
@@ -478,14 +478,26 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class TamilUlagamVerify extends JavaPlugin implements Listener, TabExecutor {
+  private final ExecutorService httpPool = Executors.newFixedThreadPool(4, r -> {
+    Thread t = new Thread(r, "TamilUlagamVerify-HTTP");
+    t.setDaemon(true);
+    return t;
+  });
   private final HttpClient http = HttpClient.newBuilder()
-      .connectTimeout(Duration.ofSeconds(8))
+      .version(HttpClient.Version.HTTP_1_1)
+      .executor(httpPool)
+      .connectTimeout(Duration.ofSeconds(4))
       .build();
   private final MiniMessage mm = MiniMessage.miniMessage();
   private final Set<UUID> pendingPlayers = ConcurrentHashMap.newKeySet();
   private final Set<UUID> verifiedPlayers = ConcurrentHashMap.newKeySet();
+  private final Map<UUID, Long> fastBurstUntil = new ConcurrentHashMap<>();
+  private final AtomicBoolean pollInFlight = new AtomicBoolean(false);
   private final Set<String> rewardedUuids = ConcurrentHashMap.newKeySet();
   private final Set<String> cachedVerifiedNames = ConcurrentHashMap.newKeySet();
   private final Set<String> cachedVerifiedUuids = ConcurrentHashMap.newKeySet();
@@ -534,6 +546,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private volatile String remoteVerifyUrl = null;
   private volatile boolean leaderboard404Suppressed = false;
   private BukkitTask pollTask;
+  private BukkitTask fastBurstTask;
   private BukkitTask resyncTask;
   private BukkitTask leaderboardTask;
 
@@ -555,20 +568,24 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
     syncRemoteConfigAsync(null);
     startPollingTask();
+    startFastBurstTask();
     startResyncTask();
     startLeaderboardTask();
-    getLogger().info("TamilUlagamVerify v${PLUGIN_VERSION} enabled -> " + apiBase);
+    getLogger().info("TamilUlagamVerify v${PLUGIN_VERSION} enabled (fast poll + batch mode) -> " + apiBase);
   }
 
   @Override
   public void onDisable() {
     if (pollTask != null) pollTask.cancel();
+    if (fastBurstTask != null) fastBurstTask.cancel();
     if (resyncTask != null) resyncTask.cancel();
     if (leaderboardTask != null) leaderboardTask.cancel();
+    httpPool.shutdownNow();
     saveRewardsData();
     saveVerifiedCache();
     pendingPlayers.clear();
     verifiedPlayers.clear();
+    fastBurstUntil.clear();
   }
 
   private void loadRewardsData() {
@@ -672,7 +689,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     joinDelaySeconds = Math.max(0, Math.min(30, getConfig().getInt("join-delay-seconds", ${cfg.joinDelaySeconds})));
     pollIntervalSeconds = Math.max(0, Math.min(300, getConfig().getInt("poll-interval-seconds", ${cfg.pollIntervalSeconds})));
     resyncIntervalSeconds = Math.max(0, Math.min(3600, getConfig().getInt("resync-interval-seconds", 120)));
-    requestTimeoutSeconds = Math.max(3, Math.min(30, getConfig().getInt("request-timeout-seconds", 8)));
+    requestTimeoutSeconds = Math.max(2, Math.min(30, getConfig().getInt("request-timeout-seconds", 5)));
 
     Set<String> cmds = new HashSet<>();
     for (String c : getConfig().getStringList("restrictions.allowed-commands")) {
@@ -743,17 +760,140 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       pollTask = null;
     }
     if (pollIntervalSeconds <= 0) return;
-    long ticks = pollIntervalSeconds * 20L;
+    long ticks = Math.max(20L, pollIntervalSeconds * 20L);
     pollTask = getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
-      for (UUID uuid : Set.copyOf(pendingPlayers)) {
+      pollPendingPlayersBatch(false);
+    }, ticks, ticks);
+  }
+
+  private void startFastBurstTask() {
+    if (fastBurstTask != null) {
+      fastBurstTask.cancel();
+      fastBurstTask = null;
+    }
+    // High-frequency 2-second check ONLY while players have recently requested/opened /verify (up to 90s)
+    fastBurstTask = getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
+      if (fastBurstUntil.isEmpty()) return;
+      long now = System.currentTimeMillis();
+      fastBurstUntil.entrySet().removeIf(entry -> entry.getValue() <= now || getServer().getPlayer(entry.getKey()) == null);
+      if (!fastBurstUntil.isEmpty()) {
+        pollPendingPlayersBatch(true);
+      }
+    }, 40L, 40L);
+  }
+
+  private void pollPendingPlayersBatch(boolean fastBurstOnly) {
+    if (!pollInFlight.compareAndSet(false, true)) return;
+    try {
+      Set<UUID> candidates = new HashSet<>(pendingPlayers);
+      if (fastBurstOnly) {
+        candidates.retainAll(fastBurstUntil.keySet());
+      }
+      if (candidates.isEmpty()) return;
+
+      JsonArray batch = new JsonArray();
+      Map<String, UUID> nameToUuid = new HashMap<>();
+      Map<String, UUID> uuidStrToUuid = new HashMap<>();
+
+      for (UUID uuid : candidates) {
         Player p = getServer().getPlayer(uuid);
         if (p == null || !p.isOnline()) {
           pendingPlayers.remove(uuid);
+          fastBurstUntil.remove(uuid);
           continue;
         }
-        checkPlayerStatus(p, false);
+        String edition = (!bedrockPrefix.isEmpty() && p.getName().startsWith(bedrockPrefix)) ? "bedrock" : "java";
+        JsonObject row = new JsonObject();
+        row.addProperty("minecraftName", p.getName());
+        row.addProperty("minecraftUuid", p.getUniqueId().toString());
+        row.addProperty("edition", edition);
+        row.addProperty("verifiedLocally", false);
+        batch.add(row);
+        nameToUuid.put(p.getName().toLowerCase(Locale.ROOT), p.getUniqueId());
+        uuidStrToUuid.put(p.getUniqueId().toString().toLowerCase(Locale.ROOT), p.getUniqueId());
       }
-    }, ticks, ticks);
+
+      if (batch.isEmpty()) return;
+
+      JsonObject payload = new JsonObject();
+      payload.add("players", batch);
+
+      HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/poll"))
+          .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+          .header("Content-Type", "application/json")
+          .header("Authorization", "Bearer " + apiSecret)
+          .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+          .build();
+
+      HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+      if (resp.statusCode() == 404) {
+        // Fallback for older servers without /api/minecraft/poll
+        for (UUID uuid : Set.copyOf(candidates)) {
+          Player p = getServer().getPlayer(uuid);
+          if (p != null && p.isOnline()) checkPlayerStatus(p, false);
+        }
+        return;
+      }
+      if (resp.statusCode() != 200) return;
+
+      JsonObject obj = JsonParser.parseString(resp.body()).getAsJsonObject();
+      if (!obj.has("ok") || !obj.get("ok").getAsBoolean()) return;
+
+      if (obj.has("verified") && obj.get("verified").isJsonArray()) {
+        for (JsonElement el : obj.getAsJsonArray("verified")) {
+          if (!el.isJsonObject()) continue;
+          JsonObject profile = el.getAsJsonObject();
+          String mName = profile.has("minecraftName") && !profile.get("minecraftName").isJsonNull()
+              ? profile.get("minecraftName").getAsString() : "";
+          String mUuid = profile.has("minecraftUuid") && !profile.get("minecraftUuid").isJsonNull()
+              ? profile.get("minecraftUuid").getAsString() : "";
+          UUID targetId = uuidStrToUuid.get(mUuid.toLowerCase(Locale.ROOT));
+          if (targetId == null) targetId = nameToUuid.get(mName.toLowerCase(Locale.ROOT));
+          if (targetId == null) continue;
+
+          Player p = getServer().getPlayer(targetId);
+          if (p == null || !p.isOnline()) continue;
+
+          String dUser = profile.has("discordUsername") && !profile.get("discordUsername").isJsonNull()
+              ? profile.get("discordUsername").getAsString() : "Discord";
+          String dNick = profile.has("discordSyncedNickname") && !profile.get("discordSyncedNickname").isJsonNull()
+              ? profile.get("discordSyncedNickname").getAsString() : "";
+
+          handleVerifiedSuccess(p, dUser, dNick);
+        }
+      }
+    } catch (Exception ex) {
+      getLogger().fine("Batch poll error: " + ex.getMessage());
+    } finally {
+      pollInFlight.set(false);
+    }
+  }
+
+  private void handleVerifiedSuccess(Player p, String dUser, String dNick) {
+    pendingPlayers.remove(p.getUniqueId());
+    fastBurstUntil.remove(p.getUniqueId());
+    verifiedPlayers.add(p.getUniqueId());
+    markPlayerCachedVerified(p.getName(), p.getUniqueId());
+
+    getServer().getScheduler().runTask(this, () -> {
+      if (!p.isOnline()) return;
+      String verifiedMsg = effVerifiedMessage()
+          .replace("{DISCORD}", dUser)
+          .replace("{PLAYER}", p.getName())
+          .replace("{NICKNAME}", dNick.isEmpty() ? "@" + dUser : dNick);
+      p.showTitle(Title.title(
+          mm.deserialize("<green><bold>VERIFIED!</bold></green>"),
+          mm.deserialize("<white>Linked to Discord <aqua>@" + mm.escapeTags(dUser) + "</aqua>"),
+          Title.Times.times(Duration.ofMillis(200), Duration.ofSeconds(4), Duration.ofMillis(600))));
+      if (effEnableSounds()) {
+        p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.15f);
+      }
+      p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>" + mm.escapeTags(verifiedMsg)));
+      if (!dNick.isEmpty()) {
+        p.sendMessage(mm.deserialize("<gray>Discord nickname synced to: <yellow>" + mm.escapeTags(dNick)));
+      }
+      runRewardCommandsOnce(p, dUser, dNick);
+    });
   }
 
   private void startResyncTask() {
@@ -1013,6 +1153,13 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
             }
             remoteRewardCommands = list;
           }
+          if (obj.has("pollIntervalSeconds") && obj.get("pollIntervalSeconds").isJsonPrimitive()) {
+            int remotePoll = Math.max(0, Math.min(300, obj.get("pollIntervalSeconds").getAsInt()));
+            if (respectRemoteConfig && remotePoll != pollIntervalSeconds) {
+              pollIntervalSeconds = remotePoll;
+              getServer().getScheduler().runTask(this, this::startPollingTask);
+            }
+          }
         }
         if (notifyTarget != null) {
           getServer().getScheduler().runTask(this, () ->
@@ -1028,6 +1175,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   public void onJoin(PlayerJoinEvent e) {
     Player p = e.getPlayer();
     pendingPlayers.remove(p.getUniqueId());
+    fastBurstUntil.remove(p.getUniqueId());
     String uuidLower = p.getUniqueId().toString().toLowerCase(Locale.ROOT);
     String nameLower = p.getName().toLowerCase(Locale.ROOT);
     if (cachedVerifiedUuids.contains(uuidLower) || cachedVerifiedNames.contains(nameLower)) {
@@ -1046,6 +1194,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   @EventHandler
   public void onQuit(PlayerQuitEvent e) {
     pendingPlayers.remove(e.getPlayer().getUniqueId());
+    fastBurstUntil.remove(e.getPlayer().getUniqueId());
     verifiedPlayers.remove(e.getPlayer().getUniqueId());
   }
 
@@ -1124,6 +1273,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     }
 
     if (sub.equals("check") || sub.equals("status")) {
+      p.sendActionBar(mm.deserialize("<gray>[VERIFY] <white>Checking status..."));
       getServer().getScheduler().runTaskAsynchronously(this, () -> checkPlayerStatus(p, true));
       return true;
     }
@@ -1133,6 +1283,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       p.sendMessage(mm.deserialize("<red>[VERIFY] Re-linking is currently disabled by server staff."));
       return true;
     }
+    p.sendActionBar(mm.deserialize("<gray>[VERIFY] <white>Contacting verification portal..."));
     getServer().getScheduler().runTaskAsynchronously(this, () -> requestCode(p, forceNew, true, true));
     return true;
   }
@@ -1232,6 +1383,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       int ttlMin = obj.has("codeTtlMinutes") ? obj.get("codeTtlMinutes").getAsInt() : ${cfg.codeTtlMinutes};
 
       pendingPlayers.add(p.getUniqueId());
+      fastBurstUntil.put(p.getUniqueId(), System.currentTimeMillis() + 90_000L);
       verifiedPlayers.remove(p.getUniqueId());
       unmarkPlayerCachedVerified(p.getName(), p.getUniqueId());
       if (!showTitle) return;
@@ -1273,34 +1425,12 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
       JsonObject obj = JsonParser.parseString(resp.body()).getAsJsonObject();
       if (obj.has("verified") && obj.get("verified").getAsBoolean()) {
-        pendingPlayers.remove(p.getUniqueId());
-        verifiedPlayers.add(p.getUniqueId());
-        markPlayerCachedVerified(p.getName(), p.getUniqueId());
         JsonObject profile = obj.getAsJsonObject("profile");
         String dUser = profile != null && profile.has("discordUsername")
             ? profile.get("discordUsername").getAsString() : "Discord";
         String dNick = profile != null && profile.has("discordSyncedNickname") && !profile.get("discordSyncedNickname").isJsonNull()
             ? profile.get("discordSyncedNickname").getAsString() : "";
-
-        getServer().getScheduler().runTask(this, () -> {
-          if (!p.isOnline()) return;
-          String verifiedMsg = effVerifiedMessage()
-              .replace("{DISCORD}", dUser)
-              .replace("{PLAYER}", p.getName())
-              .replace("{NICKNAME}", dNick.isEmpty() ? "@" + dUser : dNick);
-          p.showTitle(Title.title(
-              mm.deserialize("<green><bold>VERIFIED!</bold></green>"),
-              mm.deserialize("<white>Linked to Discord <aqua>@" + mm.escapeTags(dUser) + "</aqua>"),
-              Title.Times.times(Duration.ofMillis(300), Duration.ofSeconds(4), Duration.ofMillis(700))));
-          if (effEnableSounds()) {
-            p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.1f);
-          }
-          p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>" + mm.escapeTags(verifiedMsg)));
-          if (!dNick.isEmpty()) {
-            p.sendMessage(mm.deserialize("<gray>Discord nickname synced to: <yellow>" + mm.escapeTags(dNick)));
-          }
-          runRewardCommandsOnce(p, dUser, dNick);
-        });
+        handleVerifiedSuccess(p, dUser, dNick);
       } else {
         verifiedPlayers.remove(p.getUniqueId());
         unmarkPlayerCachedVerified(p.getName(), p.getUniqueId());
@@ -1358,10 +1488,10 @@ auto-title-on-join: ${cfg.showTitleOnJoin ? 'true' : 'false'}
 respect-remote-config: ${cfg.respectRemoteConfig ? 'true' : 'false'}
 
 # Seconds to wait after player join before showing title/requesting code (0-30)
-join-delay-seconds: ${Math.max(0, Math.min(30, cfg.joinDelaySeconds ?? 2))}
+join-delay-seconds: ${Math.max(0, Math.min(30, cfg.joinDelaySeconds ?? 1))}
 
-# How often (seconds) to check online unverified players for completion (0 = off)
-poll-interval-seconds: ${Math.max(0, Math.min(300, cfg.pollIntervalSeconds ?? 20))}
+# How often (seconds) to check online unverified players for completion (0 = off, default 3s fast response)
+poll-interval-seconds: ${Math.max(0, Math.min(300, cfg.pollIntervalSeconds ?? 3))}
 
 # How often (seconds) to bidirectionally resync verified-players.yml with website cloud (0 = off)
 resync-interval-seconds: 120
@@ -1376,7 +1506,7 @@ allow-relink: ${cfg.allowRelink ? 'true' : 'false'}
 bedrock-prefix: "${escapeYamlDoubleQuoted(cfg.bedrockPrefix || '.')}"
 
 # HTTP client timeout in seconds
-request-timeout-seconds: 8
+request-timeout-seconds: 5
 
 # Periodic live leaderboard sync (POST /api/minecraft/leaderboard)
 leaderboard-sync:
@@ -1698,7 +1828,13 @@ curl -X POST "${siteUrl}/api/minecraft/leaderboard" \\
 curl -X POST "${siteUrl}/api/minecraft/resync" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${apiSecret}" \\
-  -d '{"players":[{"minecraftName":"KarthikMC","minecraftUuid":"0000-uuid","edition":"java","verifiedLocally":true}]}'`;
+  -d '{"players":[{"minecraftName":"KarthikMC","minecraftUuid":"0000-uuid","edition":"java","verifiedLocally":true}]}'
+
+# 7. Fast batch poll pending online players (POST /api/minecraft/poll)
+curl -X POST "${siteUrl}/api/minecraft/poll" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${apiSecret}" \\
+  -d '{"players":[{"minecraftName":"KarthikMC","minecraftUuid":"0000-uuid","edition":"java","verifiedLocally":false}]}'`;
 }
 
 export function buildPluginBundleFiles(

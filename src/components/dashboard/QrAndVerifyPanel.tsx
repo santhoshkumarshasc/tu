@@ -183,8 +183,8 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [titleHeadline, setTitleHeadline] = useState('VERIFY ACCOUNT');
   const [titleSubtitleTemplate, setTitleSubtitleTemplate] = useState('Code: {CODE} • {URL}');
   const [bedrockPrefix, setBedrockPrefix] = useState('.');
-  const [joinDelaySeconds, setJoinDelaySeconds] = useState(2);
-  const [pollIntervalSeconds, setPollIntervalSeconds] = useState(20);
+  const [joinDelaySeconds, setJoinDelaySeconds] = useState(1);
+  const [pollIntervalSeconds, setPollIntervalSeconds] = useState(3);
   const [respectRemoteConfig, setRespectRemoteConfig] = useState(true);
   const [enableSounds, setEnableSounds] = useState(true);
   const [allowRelink, setAllowRelink] = useState(true);
@@ -423,8 +423,8 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       setTitleHeadline(data.settings.titleHeadline || 'VERIFY ACCOUNT');
       setTitleSubtitleTemplate(data.settings.titleSubtitleTemplate || 'Code: {CODE} • {URL}');
       setBedrockPrefix(data.settings.bedrockPrefix ?? '.');
-      setJoinDelaySeconds(typeof data.settings.joinDelaySeconds === 'number' ? data.settings.joinDelaySeconds : 2);
-      setPollIntervalSeconds(typeof data.settings.pollIntervalSeconds === 'number' ? data.settings.pollIntervalSeconds : 20);
+      setJoinDelaySeconds(typeof data.settings.joinDelaySeconds === 'number' ? data.settings.joinDelaySeconds : 1);
+      setPollIntervalSeconds(typeof data.settings.pollIntervalSeconds === 'number' ? data.settings.pollIntervalSeconds : 3);
       setRespectRemoteConfig(data.settings.respectRemoteConfig !== false);
       setEnableSounds(data.settings.enableSounds !== false);
       setAllowRelink(data.settings.allowRelink !== false);

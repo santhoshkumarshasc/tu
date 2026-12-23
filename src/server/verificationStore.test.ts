@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 import {
+  batchPollVerificationStatus,
   getAllVerifiedProfiles,
   getVerificationSettings,
   getVerificationSyncMeta,
@@ -266,4 +267,50 @@ test('updateVerificationSettings sanitizes and persists verified Discord channel
     verifiedNotifyChannelId: 'not-a-snowflake',
   });
   assert.equal(sanitizedInvalid.verifiedNotifyChannelId, '');
+});
+
+test('batchPollVerificationStatus resolves verified, revoked, and pending counts in one pass', (t) => {
+  const hadExisting = fs.existsSync(STORE_FILE);
+  const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
+  globalThis.__tuVerificationStore = undefined;
+  globalThis.__tuVerificationStoreMtimeMs = undefined;
+
+  t.after(() => {
+    resetVerificationStoreMemoryAndDisk(previousContent, hadExisting);
+  });
+
+  upsertVerifiedProfileFromPending({
+    minecraftName: 'FastPlayer',
+    minecraftUuid: '11111111-2222-3333-4444-555555555555',
+    edition: 'java',
+    discordUser: {
+      id: '777777777777777777',
+      username: 'fastplayer',
+      globalName: 'Fast Player',
+      avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png',
+    },
+  });
+
+  const pollRes = batchPollVerificationStatus([
+    {
+      minecraftName: 'FastPlayer',
+      minecraftUuid: '11111111-2222-3333-4444-555555555555',
+      verifiedLocally: false,
+    },
+    {
+      minecraftName: 'RevokedPlayer',
+      minecraftUuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      verifiedLocally: true,
+    },
+    {
+      minecraftName: 'PendingGuest',
+      verifiedLocally: false,
+    },
+  ]);
+
+  assert.equal(pollRes.verified.length, 1);
+  assert.equal(pollRes.verified[0]?.minecraftName, 'FastPlayer');
+  assert.equal(pollRes.revoked.length, 1);
+  assert.equal(pollRes.revoked[0]?.minecraftName, 'RevokedPlayer');
+  assert.equal(pollRes.pendingCount, 1);
 });

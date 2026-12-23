@@ -1630,6 +1630,7 @@ export function createApiApp(): express.Express {
           : `${baseUrl}?pageSize=300`;
         const resp = await fetch(url, {
           headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+          signal: AbortSignal.timeout(3500),
         });
         if (resp.status === 404) {
           return [];
@@ -2773,8 +2774,16 @@ export function createApiApp(): express.Express {
   app.use(cookieParser());
 
   const generalApiLimiter = createRateLimiter(120, 60_000);
+  const pluginApiLimiter = createRateLimiter(1200, 60_000);
   const publicEmailLimiter = createRateLimiter(10, 15 * 60_000);
-  app.use('/api/', generalApiLimiter);
+  app.use('/api/minecraft/', pluginApiLimiter);
+  app.use('/api/', (req, res, next) => {
+    if (req.path.startsWith('/minecraft/')) {
+      next();
+      return;
+    }
+    generalApiLimiter(req, res, next);
+  });
 
   const serverStartedAt = Date.now();
 

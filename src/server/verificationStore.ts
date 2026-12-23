@@ -88,8 +88,8 @@ function createInitialSettings(): VerificationSettings {
     titleHeadline: 'VERIFY ACCOUNT',
     titleSubtitleTemplate: 'Code: {CODE} • {URL}',
     bedrockPrefix: '.',
-    joinDelaySeconds: 2,
-    pollIntervalSeconds: 20,
+    joinDelaySeconds: 1,
+    pollIntervalSeconds: 3,
     respectRemoteConfig: true,
     enableSounds: true,
     allowRelink: true,
@@ -761,13 +761,110 @@ export function recordUnregisteredPlayerSeen(input: {
   );
   if (existingProfile) return;
 
+  const lowerName = raw.toLowerCase();
+  const prev = store.unregisteredPlayers.find(
+    (entry) => entry.minecraftName.toLowerCase() === lowerName
+  );
+  const prevSeenMs = prev?.lastSeenAt ? Date.parse(prev.lastSeenAt) : 0;
+  const isRecentRepeat = Number.isFinite(prevSeenMs) && Date.now() - prevSeenMs < 60_000;
+
   upsertUnregisteredRecord(store, {
     minecraftName: raw,
     minecraftUuid: input.minecraftUuid,
     edition: input.edition,
     reason: 'seen_unverified',
   });
-  persistStore(store);
+  // Avoid synchronous disk writes on every fast status poll for already-recorded players
+  if (!isRecentRepeat) {
+    persistStore(store);
+  }
+}
+
+export interface BatchPollPlayerInput {
+  minecraftName: string;
+  minecraftUuid?: string;
+  edition?: 'java' | 'bedrock';
+  verifiedLocally?: boolean;
+}
+
+export interface BatchPollResult {
+  serverTime: string;
+  verified: PlayerProfile[];
+  revoked: Array<{ minecraftName: string; minecraftUuid: string }>;
+  pendingCount: number;
+}
+
+export function batchPollVerificationStatus(
+  players: BatchPollPlayerInput[]
+): BatchPollResult {
+  const store = getStore();
+  const nowMs = Date.now();
+  const byName = new Map<string, PlayerProfile>();
+  const byUuid = new Map<string, PlayerProfile>();
+  for (const profile of store.profiles) {
+    byName.set(profile.minecraftName.toLowerCase(), profile);
+    if (profile.minecraftUuid) {
+      byUuid.set(profile.minecraftUuid.toLowerCase(), profile);
+    }
+  }
+
+  const verified: PlayerProfile[] = [];
+  const revoked: Array<{ minecraftName: string; minecraftUuid: string }> = [];
+  const seenKeys = new Set<string>();
+  let pendingCount = 0;
+  let dirtyUnregistered = false;
+
+  for (const row of players) {
+    const cleanName = (row.minecraftName || '').trim().slice(0, 32);
+    const cleanUuid = (row.minecraftUuid || '').trim().slice(0, 64);
+    if (!cleanName || cleanName.length < 2) continue;
+
+    const dedupeKey = `${cleanName.toLowerCase()}::${cleanUuid.toLowerCase()}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+
+    const matched =
+      (cleanUuid ? byUuid.get(cleanUuid.toLowerCase()) : undefined) ||
+      byName.get(cleanName.toLowerCase());
+
+    if (matched) {
+      verified.push(matched);
+      continue;
+    }
+
+    if (row.verifiedLocally) {
+      revoked.push({ minecraftName: cleanName, minecraftUuid: cleanUuid });
+    } else {
+      pendingCount += 1;
+    }
+
+    if (!/^\d{15,24}$/.test(cleanName) && !cleanName.startsWith('google:')) {
+      const prev = store.unregisteredPlayers.find(
+        (u) => u.minecraftName.toLowerCase() === cleanName.toLowerCase()
+      );
+      const prevSeenMs = prev?.lastSeenAt ? Date.parse(prev.lastSeenAt) : 0;
+      if (!prev || !Number.isFinite(prevSeenMs) || nowMs - prevSeenMs >= 60_000) {
+        upsertUnregisteredRecord(store, {
+          minecraftName: cleanName,
+          minecraftUuid: cleanUuid || undefined,
+          edition: row.edition,
+          reason: row.verifiedLocally ? 'admin_unverified' : 'seen_unverified',
+        });
+        dirtyUnregistered = true;
+      }
+    }
+  }
+
+  if (dirtyUnregistered) {
+    persistStore(store);
+  }
+
+  return {
+    serverTime: new Date(nowMs).toISOString(),
+    verified,
+    revoked,
+    pendingCount,
+  };
 }
 
 export function listUnregisteredPlayers(): UnregisteredPlayerRecord[] {

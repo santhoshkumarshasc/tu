@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import express from 'express';
 import { z } from 'zod';
 import {
+  batchPollVerificationStatus,
   deleteProfileById,
   deleteUnregisteredPlayerById,
   findProfileByDiscordId,
@@ -619,6 +620,8 @@ const minecraftResyncSchema = z.object({
     .default([]),
 });
 
+const minecraftPollSchema = minecraftResyncSchema;
+
 const adminResyncServerSchema = z.object({
   syncDiscord: z.boolean().optional().default(true),
   forcePullCloud: z.boolean().optional().default(true),
@@ -697,6 +700,18 @@ export function registerVerificationAndOAuthRoutes(
   async function ensureVerifiedPlayersHydrated(adminIdToken?: string, force = false): Promise<void> {
     if (!deps.hydrateVerifiedPlayers) return;
     await deps.hydrateVerifiedPlayers(adminIdToken, force).catch(() => undefined);
+  }
+
+  async function ensureVerifiedPlayersHydratedFast(): Promise<void> {
+    if (!deps.hydrateVerifiedPlayers) return;
+    if (getAllVerifiedProfiles().length > 0) {
+      void deps.hydrateVerifiedPlayers(undefined, false).catch(() => undefined);
+      return;
+    }
+    await Promise.race([
+      deps.hydrateVerifiedPlayers(undefined, false).catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 250)),
+    ]);
   }
 
   function verifyMinecraftServerSecret(req: express.Request): boolean {
@@ -871,6 +886,7 @@ export function registerVerificationAndOAuthRoutes(
               'X-Audit-Log-Reason': 'Tamil Ulagam SMP Player Verification Nickname Sync',
             },
             body: JSON.stringify({ nick: targetNickname }),
+            signal: AbortSignal.timeout(4000),
           }
         );
 
@@ -908,6 +924,7 @@ export function registerVerificationAndOAuthRoutes(
               Authorization: `Bot ${botToken}`,
               'X-Audit-Log-Reason': 'Tamil Ulagam SMP Player Verification Role Assignment',
             },
+            signal: AbortSignal.timeout(4000),
           }
         );
         roleAssigned = roleResp.ok;
@@ -1813,6 +1830,7 @@ export function registerVerificationAndOAuthRoutes(
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
+    res.setHeader('Cache-Control', 'no-store');
     const settings = getVerificationSettings();
     const appUrl = getConfiguredAppUrl(req);
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
@@ -1853,7 +1871,8 @@ export function registerVerificationAndOAuthRoutes(
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
-    await ensureVerifiedPlayersHydrated();
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureVerifiedPlayersHydratedFast();
     const parsed = minecraftCodeRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({
@@ -1936,7 +1955,8 @@ export function registerVerificationAndOAuthRoutes(
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
-    await ensureVerifiedPlayersHydrated();
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureVerifiedPlayersHydratedFast();
     const player =
       typeof req.query.player === 'string'
         ? req.query.player.trim()
@@ -1965,12 +1985,40 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
+  app.post('/api/minecraft/poll', async (req, res) => {
+    if (!verifyMinecraftServerSecret(req)) {
+      res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureVerifiedPlayersHydratedFast();
+    const parsed = minecraftPollSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid poll payload.',
+      });
+      return;
+    }
+    const result = batchPollVerificationStatus(parsed.data.players);
+    const settings = getVerificationSettings();
+    res.json({
+      ok: true,
+      serverTime: result.serverTime,
+      pollIntervalSeconds: settings.pollIntervalSeconds,
+      pendingCount: result.pendingCount,
+      verified: result.verified,
+      revoked: result.revoked,
+    });
+  });
+
   app.get('/api/minecraft/profiles', async (req, res) => {
     if (!verifyMinecraftServerSecret(req)) {
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
-    await ensureVerifiedPlayersHydrated();
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureVerifiedPlayersHydratedFast();
     const profiles = listPublicProfiles('', 200);
     res.json({
       ok: true,
@@ -1984,7 +2032,8 @@ export function registerVerificationAndOAuthRoutes(
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
-    await ensureVerifiedPlayersHydrated();
+    res.setHeader('Cache-Control', 'no-store');
+    await ensureVerifiedPlayersHydratedFast();
     const parsed = minecraftResyncSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({

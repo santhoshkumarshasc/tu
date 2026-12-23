@@ -89,6 +89,9 @@ test('bundle generates all v3.2 plugin, skript, build, workflow, and user config
   const javaFile = files.find((f) => f.path.endsWith('TamilUlagamVerify.java'))!;
   assert.ok(javaFile.content.includes('verified-players.yml'));
   assert.ok(javaFile.content.includes('/api/minecraft/resync'));
+  assert.ok(javaFile.content.includes('/api/minecraft/poll'));
+  assert.ok(javaFile.content.includes('fastBurstUntil'));
+  assert.ok(javaFile.content.includes('HttpClient.Version.HTTP_1_1'));
   assert.ok(javaFile.content.includes('resyncVerifiedPlayersAsync'));
 
   const skriptFile = files.find((f) => f.path.endsWith('tamilulagam-verify.sk'))!;
@@ -97,6 +100,7 @@ test('bundle generates all v3.2 plugin, skript, build, workflow, and user config
 
   const curlSnippet = buildPluginCurlCommands(SAMPLE_CONFIG, { includeSecret: true });
   assert.ok(curlSnippet.includes('/api/minecraft/resync'));
+  assert.ok(curlSnippet.includes('/api/minecraft/poll'));
 
   const userCfg = JSON.parse(buildUserConfigJson(SAMPLE_CONFIG, { includeSecret: true })) as {
     schemaVersion: string;
