@@ -175,3 +175,68 @@ export function sanitizeCustomVoteStep(rawValue: unknown): number {
   if (rounded > 1000) return 1000;
   return rounded;
 }
+
+export function applyPendingVoteDelta(
+  currentPending: Record<string, number>,
+  optionId: string,
+  rawDelta: number,
+  baseCount: number,
+  maxAbsDelta = 1000
+): Record<string, number> {
+  if (!optionId || !Number.isFinite(rawDelta) || rawDelta === 0) {
+    return currentPending;
+  }
+  const safeBase = Math.max(0, Math.floor(Number.isFinite(baseCount) ? baseCount : 0));
+  const safeMax = Math.max(1, Math.floor(Number.isFinite(maxAbsDelta) ? maxAbsDelta : 1000));
+  const prevDelta = Math.trunc(currentPending[optionId] ?? 0);
+  const candidate = prevDelta + Math.trunc(rawDelta);
+  const clamped = Math.min(safeMax, Math.max(-safeMax, Math.max(-safeBase, candidate)));
+
+  if (clamped === prevDelta) {
+    return currentPending;
+  }
+
+  const next = { ...currentPending };
+  if (clamped === 0) {
+    delete next[optionId];
+  } else {
+    next[optionId] = clamped;
+  }
+  return next;
+}
+
+export function computePreviewPollTallies(
+  optionIds: string[],
+  baseOptionCounts: Record<string, number>,
+  pendingDeltas: Record<string, number> = {}
+): {
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+  netDelta: number;
+  changedOptionCount: number;
+} {
+  const optionCounts: Record<string, number> = {};
+  let totalVotes = 0;
+  let netDelta = 0;
+  let changedOptionCount = 0;
+
+  for (const id of optionIds) {
+    const base = Math.max(0, Math.floor(Number.isFinite(baseOptionCounts[id]) ? baseOptionCounts[id] : 0));
+    const delta = Math.trunc(pendingDeltas[id] ?? 0);
+    const preview = Math.max(0, base + delta);
+    optionCounts[id] = preview;
+    totalVotes += preview;
+    if (delta !== 0) {
+      netDelta += preview - base;
+      changedOptionCount += 1;
+    }
+  }
+
+  return {
+    optionCounts,
+    totalVotes,
+    netDelta,
+    changedOptionCount,
+  };
+}
+

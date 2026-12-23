@@ -48,7 +48,11 @@ import {
   toggleCommunityPollPinned,
   updateCommunityPoll,
 } from '../../services/firestoreService';
-import { sanitizeCustomVoteStep } from '../../utils/pollVoting';
+import {
+  applyPendingVoteDelta,
+  computePreviewPollTallies,
+  sanitizeCustomVoteStep,
+} from '../../utils/pollVoting';
 import { normalizePollCustomSlug } from '../../validation/schemas';
 import { EmojiPickerButton } from '../EmojiPickerButton';
 import { ImageUploadField } from '../ImageUploadField';
@@ -154,35 +158,111 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [voteStepByPoll, setVoteStepByPoll] = useState<Record<string, string>>({});
   const [customStepOpenByPoll, setCustomStepOpenByPoll] = useState<Record<string, boolean>>({});
-  const [adjustingOptKey, setAdjustingOptKey] = useState<string | null>(null);
+  const [pendingVoteDeltasByPoll, setPendingVoteDeltasByPoll] = useState<
+    Record<string, Record<string, number>>
+  >({});
+  const [savingVotesPollId, setSavingVotesPollId] = useState<string | null>(null);
 
-  const handleAdjustOptionVotes = async (
+  const stageOptionVoteChange = (
     poll: CommunityPoll,
     opt: PollOption,
     direction: 1 | -1
   ) => {
     const step = sanitizeCustomVoteStep(voteStepByPoll[poll.id] ?? '1');
-    const delta = direction * step;
-    const lockKey = `${poll.id}:${opt.id}`;
-    setAdjustingOptKey(lockKey);
+    const rawDelta = direction * step;
+    const baseCount = poll.optionCounts[opt.id] ?? 0;
+
     setErrorMessage(null);
     setStatusMessage(null);
-    try {
-      const validOptionIds = poll.options.map((o) => o.id);
-      const res = await adjustAdminPollOptionVotes(poll.id, opt.id, delta, validOptionIds);
-      await onPollVotesChanged?.();
-      if (res.appliedDelta > 0) {
-        setStatusMessage(`Added +${res.appliedDelta} vote${res.appliedDelta === 1 ? '' : 's'} to "${opt.label}".`);
-      } else if (res.appliedDelta < 0) {
-        const removed = Math.abs(res.appliedDelta);
-        setStatusMessage(`Removed ${removed} vote${removed === 1 ? '' : 's'} from "${opt.label}".`);
-      } else {
-        setStatusMessage(`"${opt.label}" already has 0 votes.`);
+    setPendingVoteDeltasByPoll((prev) => {
+      const currentPollPending = prev[poll.id] ?? {};
+      const nextPollPending = applyPendingVoteDelta(currentPollPending, opt.id, rawDelta, baseCount);
+      if (nextPollPending === currentPollPending) {
+        return prev;
       }
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to adjust option votes.');
+      const next = { ...prev };
+      if (Object.keys(nextPollPending).length === 0) {
+        delete next[poll.id];
+      } else {
+        next[poll.id] = nextPollPending;
+      }
+      return next;
+    });
+  };
+
+  const discardPendingVoteChanges = (pollId: string) => {
+    setPendingVoteDeltasByPoll((prev) => {
+      if (!(pollId in prev)) return prev;
+      const next = { ...prev };
+      delete next[pollId];
+      return next;
+    });
+    setErrorMessage(null);
+  };
+
+  const handleSavePollVoteChanges = async (poll: CommunityPoll) => {
+    const pollPending = pendingVoteDeltasByPoll[poll.id];
+    if (!pollPending) return;
+    const entries = Object.entries(pollPending).filter(([, delta]) => delta !== 0);
+    if (entries.length === 0) return;
+
+    setSavingVotesPollId(poll.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    const validOptionIds = poll.options.map((o) => o.id);
+    const labelById = new Map(poll.options.map((o) => [o.id, o.label]));
+    const appliedParts: string[] = [];
+    const remainingPending: Record<string, number> = { ...pollPending };
+    let firstError: string | null = null;
+    let appliedAny = false;
+
+    try {
+      for (const [optId, delta] of entries) {
+        try {
+          const res = await adjustAdminPollOptionVotes(poll.id, optId, delta, validOptionIds);
+          delete remainingPending[optId];
+          appliedAny = true;
+          const label = labelById.get(optId) || optId;
+          if (res.appliedDelta > 0) {
+            appliedParts.push(`+${res.appliedDelta} to "${label}"`);
+          } else if (res.appliedDelta < 0) {
+            appliedParts.push(`${res.appliedDelta} from "${label}"`);
+          } else {
+            appliedParts.push(`"${label}" already at 0`);
+          }
+        } catch (err) {
+          if (!firstError) {
+            firstError = err instanceof Error ? err.message : 'Unable to save vote changes.';
+          }
+        }
+      }
+
+      setPendingVoteDeltasByPoll((prev) => {
+        const next = { ...prev };
+        if (Object.keys(remainingPending).length === 0) {
+          delete next[poll.id];
+        } else {
+          next[poll.id] = remainingPending;
+        }
+        return next;
+      });
+
+      if (appliedAny) {
+        await onPollVotesChanged?.();
+      }
+
+      if (firstError) {
+        setErrorMessage(
+          appliedParts.length > 0
+            ? `Saved ${appliedParts.join(', ')}, but remaining changes failed: ${firstError}`
+            : firstError
+        );
+      } else if (appliedParts.length > 0) {
+        setStatusMessage(`Saved vote changes: ${appliedParts.join(', ')}.`);
+      }
     } finally {
-      setAdjustingOptKey(null);
+      setSavingVotesPollId(null);
     }
   };
 
@@ -447,10 +527,12 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     try {
       if (type === 'reset') {
         await resetCommunityPollVotes(pollId);
+        discardPendingVoteChanges(pollId);
         await onPollVotesChanged?.();
         setStatusMessage('Cleared all votes and reset poll tallies to 0.');
       } else {
         await deleteCommunityPoll(pollId);
+        discardPendingVoteChanges(pollId);
         await onPollVotesChanged?.();
         if (draft.editingId === pollId) {
           setEditorOpen(false);
@@ -1364,7 +1446,15 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {filteredPolls.map((poll) => {
-              const isBusy = busyPollId === poll.id;
+              const isSavingVotes = savingVotesPollId === poll.id;
+              const isBusy = busyPollId === poll.id || isSavingVotes;
+              const pendingForPoll = pendingVoteDeltasByPoll[poll.id] ?? {};
+              const previewTallies = computePreviewPollTallies(
+                poll.options.map((o) => o.id),
+                poll.optionCounts,
+                pendingForPoll
+              );
+              const hasPendingVotes = previewTallies.changedOptionCount > 0;
               return (
                 <div
                   key={poll.id}
@@ -1396,7 +1486,17 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                         )}
                       </div>
                       <span className="font-mono tabular-nums font-bold text-zinc-800 dark:text-zinc-200">
-                        {poll.totalVotes.toLocaleString()} votes
+                        {hasPendingVotes ? (
+                          <span>
+                            {poll.totalVotes.toLocaleString()} →{' '}
+                            <span className="text-emerald-700 dark:text-emerald-400">
+                              {previewTallies.totalVotes.toLocaleString()}
+                            </span>{' '}
+                            votes
+                          </span>
+                        ) : (
+                          `${poll.totalVotes.toLocaleString()} votes`
+                        )}
                       </span>
                     </div>
 
@@ -1523,11 +1623,15 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
 
                       <div className="space-y-1.5">
                         {poll.options.map((opt) => {
-                          const cnt = poll.optionCounts[opt.id] ?? 0;
+                          const baseCnt = poll.optionCounts[opt.id] ?? 0;
+                          const pendingDelta = pendingForPoll[opt.id] ?? 0;
+                          const cnt = previewTallies.optionCounts[opt.id] ?? baseCnt;
                           const pct =
-                            poll.totalVotes > 0 ? Math.round((cnt / poll.totalVotes) * 100) : 0;
+                            previewTallies.totalVotes > 0
+                              ? Math.round((cnt / previewTallies.totalVotes) * 100)
+                              : 0;
                           const step = sanitizeCustomVoteStep(voteStepByPoll[poll.id] ?? '1');
-                          const rowLocked = isBusy || adjustingOptKey !== null;
+                          const rowLocked = isBusy || savingVotesPollId !== null;
                           return (
                             <div key={opt.id} className="space-y-1">
                               <div className="flex items-center justify-between gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200">
@@ -1549,15 +1653,26 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                                   <span className="whitespace-pre-line break-words">{opt.label}</span>
                                 </span>
                                 <div className="flex items-center gap-1.5 shrink-0">
+                                  {pendingDelta !== 0 && (
+                                    <span
+                                      className={`font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${
+                                        pendingDelta > 0
+                                          ? 'text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700'
+                                          : 'text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-700'
+                                      }`}
+                                    >
+                                      {pendingDelta > 0 ? `+${pendingDelta}` : pendingDelta}
+                                    </span>
+                                  )}
                                   <span className="font-mono tabular-nums">
                                     {cnt} ({pct}%)
                                   </span>
                                   <button
                                     type="button"
                                     disabled={rowLocked || cnt <= 0}
-                                    onClick={() => void handleAdjustOptionVotes(poll, opt, -1)}
+                                    onClick={() => stageOptionVoteChange(poll, opt, -1)}
                                     aria-label={`Decrease "${opt.label}" votes by ${step}`}
-                                    title={`Decrease "${opt.label}" by ${step}`}
+                                    title={`Stage -${step} vote${step === 1 ? '' : 's'} for "${opt.label}"`}
                                     className="inline-flex items-center justify-center gap-0.5 min-w-[28px] h-7 px-1.5 site-btn-radius border border-rose-300 dark:border-rose-700 bg-white dark:bg-[#1B1317] text-[10px] font-mono font-extrabold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-35 cursor-pointer"
                                   >
                                     <Minus className="w-3 h-3" />
@@ -1565,10 +1680,10 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={rowLocked}
-                                    onClick={() => void handleAdjustOptionVotes(poll, opt, 1)}
+                                    disabled={rowLocked || pendingDelta >= 1000}
+                                    onClick={() => stageOptionVoteChange(poll, opt, 1)}
                                     aria-label={`Increase "${opt.label}" votes by ${step}`}
-                                    title={`Increase "${opt.label}" by ${step}`}
+                                    title={`Stage +${step} vote${step === 1 ? '' : 's'} for "${opt.label}"`}
                                     className="inline-flex items-center justify-center gap-0.5 min-w-[28px] h-7 px-1.5 site-btn-radius border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-[#1B1317] text-[10px] font-mono font-extrabold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 disabled:opacity-35 cursor-pointer"
                                   >
                                     <Plus className="w-3 h-3" />
@@ -1590,6 +1705,38 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                           );
                         })}
                       </div>
+
+                      {hasPendingVotes && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 mt-2 border-t border-dashed border-emerald-500/50 dark:border-emerald-600/50">
+                          <span className="text-[11px] font-bold text-amber-800 dark:text-amber-200">
+                            Unsaved vote changes ({previewTallies.changedOptionCount}{' '}
+                            {previewTallies.changedOptionCount === 1 ? 'option' : 'options'}
+                            {previewTallies.netDelta !== 0
+                              ? ` · ${previewTallies.netDelta > 0 ? `+${previewTallies.netDelta}` : previewTallies.netDelta} net`
+                              : ''}
+                            )
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isSavingVotes}
+                              onClick={() => discardPendingVoteChanges(poll.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-700 dark:text-zinc-200 hover:opacity-85 disabled:opacity-40 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" /> Discard
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingVotes}
+                              onClick={() => void handleSavePollVoteChanges(poll)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[10px] font-extrabold uppercase text-white shadow-[0_2px_0_var(--ink-color)] hover:-translate-y-0.5 transition-transform disabled:opacity-50 cursor-pointer"
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              {isSavingVotes ? 'Saving...' : 'Save Votes'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 

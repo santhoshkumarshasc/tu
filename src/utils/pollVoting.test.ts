@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   applyLivePollTallyPatch,
   applyLivePollVoteActivityEvent,
+  applyPendingVoteDelta,
   canSelectPollOption,
+  computePreviewPollTallies,
   formatOptionVoteSummary,
   reconcilePendingOptionAfterSync,
   resolveNextPendingOption,
@@ -184,3 +186,33 @@ test('sanitizeCustomVoteStep clamps custom vote step cleanly between 1 and 1000'
   assert.equal(sanitizeCustomVoteStep('abc'), 1);
   assert.equal(sanitizeCustomVoteStep(9999), 1000);
 });
+
+test('applyPendingVoteDelta stages deltas, clamps at zero/max, and removes zero entries', () => {
+  const afterInc = applyPendingVoteDelta({}, 'opt_1', 5, 2);
+  assert.deepEqual(afterInc, { opt_1: 5 });
+
+  // Decreasing below zero total clamps to -baseCount (-2)
+  const clampedZero = applyPendingVoteDelta(afterInc, 'opt_1', -20, 2);
+  assert.deepEqual(clampedZero, { opt_1: -2 });
+
+  // Returning back to zero deletes the pending key
+  const backToZero = applyPendingVoteDelta(clampedZero, 'opt_1', 2, 2);
+  assert.deepEqual(backToZero, {});
+
+  // Caps positive staged change at maxAbsDelta (1000)
+  const cappedMax = applyPendingVoteDelta({ opt_1: 995 }, 'opt_1', 20, 10);
+  assert.deepEqual(cappedMax, { opt_1: 1000 });
+});
+
+test('computePreviewPollTallies computes live preview totals and net delta accurately', () => {
+  const preview = computePreviewPollTallies(
+    ['opt_1', 'opt_2', 'opt_3'],
+    { opt_1: 4, opt_2: 1, opt_3: 0 },
+    { opt_1: 3, opt_2: -1 }
+  );
+  assert.deepEqual(preview.optionCounts, { opt_1: 7, opt_2: 0, opt_3: 0 });
+  assert.equal(preview.totalVotes, 7);
+  assert.equal(preview.netDelta, 2);
+  assert.equal(preview.changedOptionCount, 2);
+});
+
