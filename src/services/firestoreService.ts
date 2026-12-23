@@ -1944,6 +1944,8 @@ export async function sendCustomDiscordDm(params: {
   embedColor?: string;
   footerText?: string;
   includeBanner?: boolean;
+  embedImageUrl?: string;
+  embedThumbnailUrl?: string;
   botToken?: string;
   channelName: string;
 }): Promise<{ ok: true; sentCount: number; failedIds: string[]; message: string }> {
@@ -1951,6 +1953,13 @@ export async function sendCustomDiscordDm(params: {
   if (!caller) throw new Error('Verified administrator authentication required.');
   const storedMedia = loadCustomPortalMedia();
   const token = await caller.getIdToken();
+  const resolvedImageUrl =
+    params.embedImageUrl?.trim() ||
+    (params.includeBanner ? storedMedia.discordEmbedBannerUrl || undefined : undefined);
+  const resolvedThumbnailUrl =
+    params.embedThumbnailUrl?.trim() ||
+    (params.includeBanner ? storedMedia.discordEmbedThumbnailUrl || undefined : undefined);
+
   const resp = await fetch('/api/discord/send-custom-dm', {
     method: 'POST',
     headers: {
@@ -1959,10 +1968,8 @@ export async function sendCustomDiscordDm(params: {
     },
     body: JSON.stringify({
       ...params,
-      embedImageUrl: params.includeBanner ? storedMedia.discordEmbedBannerUrl || undefined : undefined,
-      embedThumbnailUrl: params.includeBanner
-        ? storedMedia.discordEmbedThumbnailUrl || undefined
-        : undefined,
+      embedImageUrl: resolvedImageUrl,
+      embedThumbnailUrl: resolvedThumbnailUrl,
     }),
   });
   const data = await safeParseApiJson<{

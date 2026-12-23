@@ -2684,8 +2684,12 @@ export function createApiApp(): express.Express {
       botToken: targetBotToken,
       recipientUserIds: parsed.data.recipientUserIds,
       embedColor: parsed.data.embedColor || storedConfig?.embedColor || '#15803D',
-      embedImageUrl: parsed.data.includeBanner ? parsed.data.embedImageUrl : undefined,
-      embedThumbnailUrl: parsed.data.includeBanner ? parsed.data.embedThumbnailUrl : undefined,
+      embedImageUrl: !isPlain
+        ? parsed.data.embedImageUrl?.trim() || undefined
+        : undefined,
+      embedThumbnailUrl: !isPlain
+        ? parsed.data.embedThumbnailUrl?.trim() || undefined
+        : undefined,
       title: parsed.data.title || (isPlain ? '' : `Message from ${parsed.data.channelName}`),
       description: parsed.data.message,
       footerText: parsed.data.footerText || `${parsed.data.channelName} · Staff Direct Message`,

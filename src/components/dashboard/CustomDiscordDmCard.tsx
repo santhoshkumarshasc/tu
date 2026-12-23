@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { auth } from '../../firebase';
 import { sendCustomDiscordDm } from '../../services/firestoreService';
+import { loadCustomPortalMedia } from '../../utils/imageUpload';
+import { ImageUploadField } from '../ImageUploadField';
 
 interface VerifiedDiscordRecipient {
   id: string;
@@ -49,6 +51,10 @@ export const CustomDiscordDmCard: React.FC<CustomDiscordDmCardProps> = ({
   const [embedColor, setEmbedColor] = useState(defaultEmbedColor || '#15803D');
   const [footerText, setFooterText] = useState('');
   const [includeBanner, setIncludeBanner] = useState(false);
+  const [customThumbnailUrl, setCustomThumbnailUrl] = useState('');
+  const [customImageUrl, setCustomImageUrl] = useState('');
+  const [previewThumbFailed, setPreviewThumbFailed] = useState(false);
+  const [previewBannerFailed, setPreviewBannerFailed] = useState(false);
 
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -111,6 +117,8 @@ export const CustomDiscordDmCard: React.FC<CustomDiscordDmCardProps> = ({
         embedColor,
         footerText: footerText.trim(),
         includeBanner,
+        embedThumbnailUrl: mode === 'embed' ? customThumbnailUrl.trim() || undefined : undefined,
+        embedImageUrl: mode === 'embed' ? customImageUrl.trim() || undefined : undefined,
         botToken: botTokenOverride?.trim() || undefined,
         channelName,
       });
@@ -140,10 +148,19 @@ export const CustomDiscordDmCard: React.FC<CustomDiscordDmCardProps> = ({
     );
   });
 
+  const savedMedia = loadCustomPortalMedia();
   const effectiveTitle = title.trim() || (mode === 'embed' ? `Message from ${channelName}` : '');
   const effectiveFooter = footerText.trim() || `${channelName} · Staff Direct Message`;
   const effectiveMessage =
     message.trim() || 'Your custom direct message preview will appear here...';
+  const effectiveThumbnailUrl =
+    mode === 'embed'
+      ? customThumbnailUrl.trim() || (includeBanner ? savedMedia.discordEmbedThumbnailUrl || '' : '')
+      : '';
+  const effectiveBannerUrl =
+    mode === 'embed'
+      ? customImageUrl.trim() || (includeBanner ? savedMedia.discordEmbedBannerUrl || '' : '')
+      : '';
 
   return (
     <div className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-5 sm:p-6 shadow-[0_6px_0_var(--ink-color)] space-y-5">
@@ -311,41 +328,80 @@ export const CustomDiscordDmCard: React.FC<CustomDiscordDmCardProps> = ({
           </div>
 
           {mode === 'embed' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-extrabold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 mb-1">
-                  Footer Text (Optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={120}
-                  value={footerText}
-                  onChange={(e) => setFooterText(e.target.value)}
-                  placeholder={`${channelName} · Staff Direct Message`}
-                  className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                />
-              </div>
-              <div className="flex items-end gap-3">
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-extrabold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 mb-1">
-                    Color
+                    Footer Text (Optional)
                   </label>
                   <input
-                    type="color"
-                    value={embedColor}
-                    onChange={(e) => setEmbedColor(e.target.value)}
-                    className="h-9 w-14 rounded-lg border-2 site-ink-border cursor-pointer bg-white p-0.5"
+                    type="text"
+                    maxLength={120}
+                    value={footerText}
+                    onChange={(e) => setFooterText(e.target.value)}
+                    placeholder={`${channelName} · Staff Direct Message`}
+                    className="w-full site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 pb-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeBanner}
-                    onChange={(e) => setIncludeBanner(e.target.checked)}
-                    className="w-4 h-4 accent-emerald-700"
-                  />
-                  Include saved embed images
-                </label>
+                <div className="flex items-end gap-3">
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 mb-1">
+                      Color
+                    </label>
+                    <input
+                      type="color"
+                      value={embedColor}
+                      onChange={(e) => setEmbedColor(e.target.value)}
+                      className="h-9 w-14 rounded-lg border-2 site-ink-border cursor-pointer bg-white p-0.5"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-700 dark:text-zinc-300 pb-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeBanner}
+                      onChange={(e) => setIncludeBanner(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-700"
+                    />
+                    Fallback to saved images
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-zinc-900/15 dark:border-zinc-700 bg-zinc-50 dark:bg-[#241A1F] p-3">
+                <ImageUploadField
+                  label="Custom Thumbnail (Corner Icon)"
+                  value={customThumbnailUrl}
+                  onChange={(url) => {
+                    setPreviewThumbFailed(false);
+                    setCustomThumbnailUrl(url);
+                  }}
+                  placeholder="Upload image or paste https:// URL..."
+                  previewShape="square"
+                  compact
+                  compressOptions={{
+                    maxWidth: 256,
+                    maxHeight: 256,
+                    quality: 0.88,
+                    maxDataUrlLength: 85_000,
+                  }}
+                />
+                <ImageUploadField
+                  label="Custom Embed Image (Full Banner)"
+                  value={customImageUrl}
+                  onChange={(url) => {
+                    setPreviewBannerFailed(false);
+                    setCustomImageUrl(url);
+                  }}
+                  placeholder="Upload banner or paste https:// URL..."
+                  previewShape="banner"
+                  compact
+                  compressOptions={{
+                    maxWidth: 800,
+                    maxHeight: 420,
+                    quality: 0.84,
+                    maxDataUrlLength: 150_000,
+                  }}
+                />
               </div>
             </div>
           )}
@@ -398,13 +454,35 @@ export const CustomDiscordDmCard: React.FC<CustomDiscordDmCardProps> = ({
                   </div>
                 ) : (
                   <div
-                    className="bg-[#2B2D31] rounded p-3 space-y-1.5 border border-white/10"
+                    className="bg-[#2B2D31] rounded p-3 space-y-2 border border-white/10"
                     style={{ boxShadow: `inset 4px 0 0 ${embedColor}` }}
                   >
-                    <p className="font-bold text-white text-sm break-words">{effectiveTitle}</p>
-                    <p className="text-[#DBDEE1]/90 whitespace-pre-wrap break-words leading-relaxed">
-                      {effectiveMessage}
-                    </p>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <p className="font-bold text-white text-sm break-words">{effectiveTitle}</p>
+                        <p className="text-[#DBDEE1]/90 whitespace-pre-wrap break-words leading-relaxed">
+                          {effectiveMessage}
+                        </p>
+                      </div>
+                      {effectiveThumbnailUrl && !previewThumbFailed && (
+                        <img
+                          src={effectiveThumbnailUrl}
+                          alt="Embed thumbnail preview"
+                          referrerPolicy="no-referrer"
+                          onError={() => setPreviewThumbFailed(true)}
+                          className="w-16 h-16 rounded-lg object-cover shrink-0 border border-white/15 bg-[#1E1F22]"
+                        />
+                      )}
+                    </div>
+                    {effectiveBannerUrl && !previewBannerFailed && (
+                      <img
+                        src={effectiveBannerUrl}
+                        alt="Embed banner preview"
+                        referrerPolicy="no-referrer"
+                        onError={() => setPreviewBannerFailed(true)}
+                        className="w-full max-h-44 rounded-lg object-cover border border-white/15 bg-[#1E1F22]"
+                      />
+                    )}
                     <p className="text-[10px] text-[#949BA4] pt-1 border-t border-white/10 truncate">
                       {effectiveFooter}
                     </p>
