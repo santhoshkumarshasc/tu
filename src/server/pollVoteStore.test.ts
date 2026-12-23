@@ -279,3 +279,50 @@ test('adjustPollOptionVotes increases and decreases option counts cleanly with a
   });
   assert.equal(badZero.ok, false);
 });
+
+test('loadStoreFromFile never overwrites an unreadable existing poll-votes.json with an empty store', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tu-poll-preserve-'));
+  const filePath = path.join(tmpDir, 'poll-votes.json');
+  const rawCorrupt = '{"broken": ';
+  try {
+    fs.writeFileSync(filePath, rawCorrupt, 'utf-8');
+    const store = createPollVoteStore({ storeFile: filePath, secretOverride: 'test-preserve-secret-123' });
+    assert.deepEqual(store.getAllTalliesSnapshot(), {});
+    assert.equal(fs.readFileSync(filePath, 'utf-8'), rawCorrupt);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('preserves valid voteHistory entries even when poll tally map is absent', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tu-poll-history-'));
+  const filePath = path.join(tmpDir, 'poll-votes.json');
+  try {
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        ipHashSecret: 'a'.repeat(64),
+        polls: {},
+        voteHistory: [
+          {
+            id: 've_hist_keep_1',
+            pollId: 'poll_archived_1',
+            optionId: 'opt_a',
+            action: 'cast',
+            voterKind: 'web',
+            voterLabel: 'Web Voter · #BEEF',
+            votedAt: '2026-12-23T01:00:00.000Z',
+          },
+        ],
+      }),
+      'utf-8'
+    );
+    const store = createPollVoteStore({ storeFile: filePath, secretOverride: 'test-history-secret-123' });
+    const recent = store.getRecentPollVotesSnapshot('poll_archived_1', 10);
+    assert.equal(recent.length, 1);
+    assert.equal(recent[0].id, 've_hist_keep_1');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

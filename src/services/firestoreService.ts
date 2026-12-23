@@ -3368,7 +3368,7 @@ export function mapPollDoc(data: Record<string, unknown>, docId?: string): Commu
       data.resultsVisibility === 'after_vote' ? 'after_vote' : 'always',
     closesAt: toDate(data.closesAt),
     protectedFromDelete:
-      typeof data.protectedFromDelete === 'boolean' ? data.protectedFromDelete : false,
+      typeof data.protectedFromDelete === 'boolean' ? data.protectedFromDelete : true,
     archived: Boolean(data.archived),
     liveUpdateNote: typeof data.liveUpdateNote === 'string' ? data.liveUpdateNote : '',
     tags: Array.isArray(data.tags)
@@ -3896,7 +3896,7 @@ export async function deleteCommunityPoll(pollId: string): Promise<void> {
     const snap = await getDoc(pollRef);
     if (snap.exists()) {
       const data = snap.data() as Record<string, unknown>;
-      if (data.protectedFromDelete === true) {
+      if (data.protectedFromDelete !== false) {
         throw new Error(
           'This poll is protected from deletion (Never Auto-Delete is ON). Unlock protection first before deleting.'
         );

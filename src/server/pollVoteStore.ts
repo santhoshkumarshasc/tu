@@ -44,7 +44,6 @@ const DATA_DIR = process.env.VERCEL
   ? path.resolve('/tmp', '.data')
   : path.resolve(process.cwd(), '.data');
 const DEFAULT_STORE_FILE = path.join(DATA_DIR, 'poll-votes.json');
-const MAX_POLL_RECORDS = 5000;
 const MAX_VOTES_PER_POLL = 50_000;
 const MAX_ALIASES_PER_POLL = 200_000;
 const MAX_VOTE_HISTORY = 5000;
@@ -192,7 +191,7 @@ function recomputeCounts(
   return { optionCounts, totalVotes };
 }
 
-function loadStoreFromFile(storeFile: string): PollVoteStoreData {
+function loadStoreFromFile(storeFile: string): { data: PollVoteStoreData; readOk: boolean } {
   const fallback: PollVoteStoreData = {
     ipHashSecret: generateSecret(),
     polls: {},
@@ -202,8 +201,13 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
   try {
     const readRes = readResilientJson<Partial<PollVoteStoreData>>(storeFile);
     if (!readRes.ok || !readRes.data) {
-      writeResilientJson(storeFile, fallback);
-      return fallback;
+      const hasAnyDiskFile = fs.existsSync(storeFile) || fs.existsSync(`${storeFile}.bak`);
+      if (!hasAnyDiskFile) {
+        writeResilientJson(storeFile, fallback);
+        return { data: fallback, readOk: true };
+      }
+      // Never overwrite an existing primary or backup file with an empty store
+      return { data: fallback, readOk: false };
     }
     const parsed = readRes.data;
     const ipHashSecret =
@@ -213,9 +217,7 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
 
     const polls: Record<string, PollTallyRecord> = {};
     if (parsed.polls && typeof parsed.polls === 'object') {
-      let count = 0;
       for (const [pollId, rawRec] of Object.entries(parsed.polls)) {
-        if (count >= MAX_POLL_RECORDS) break;
         if (!VALID_ID_RE.test(pollId) || !rawRec || typeof rawRec !== 'object') continue;
 
         const votesById: Record<string, string> = {};
@@ -289,7 +291,6 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
               ? rawRec.updatedAt
               : new Date().toISOString(),
         };
-        count += 1;
       }
     }
 
@@ -304,8 +305,7 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
           typeof item.pollId !== 'string' ||
           typeof item.optionId !== 'string' ||
           !VALID_ID_RE.test(item.pollId) ||
-          !VALID_OPTION_ID_RE.test(item.optionId) ||
-          !polls[item.pollId]
+          !VALID_OPTION_ID_RE.test(item.optionId)
         ) {
           continue;
         }
@@ -328,9 +328,9 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
       }
     }
 
-    return { ipHashSecret, polls, voteHistory };
+    return { data: { ipHashSecret, polls, voteHistory }, readOk: true };
   } catch {
-    return fallback;
+    return { data: fallback, readOk: false };
   }
 }
 
@@ -473,9 +473,15 @@ export function createPollVoteStore(options?: {
     if (!options?.storeFile && !options?.secretOverride) {
       const diskMtime = getFileMtime();
       const cachedMtime = globalThis.__tuPollVoteStoreMtimeMs ?? 0;
-      if (!globalThis.__tuPollVoteStore || (diskMtime > 0 && diskMtime !== cachedMtime)) {
-        globalThis.__tuPollVoteStore = loadStoreFromFile(storeFile);
+      if (!globalThis.__tuPollVoteStore) {
+        globalThis.__tuPollVoteStore = loadStoreFromFile(storeFile).data;
         globalThis.__tuPollVoteStoreMtimeMs = getFileMtime();
+      } else if (diskMtime > 0 && diskMtime !== cachedMtime) {
+        const reloaded = loadStoreFromFile(storeFile);
+        if (reloaded.readOk) {
+          globalThis.__tuPollVoteStore = reloaded.data;
+          globalThis.__tuPollVoteStoreMtimeMs = getFileMtime();
+        }
       }
       if (!Array.isArray(globalThis.__tuPollVoteStore.voteHistory)) {
         globalThis.__tuPollVoteStore.voteHistory = [];
@@ -484,7 +490,7 @@ export function createPollVoteStore(options?: {
     }
     if (!storeInstance) {
       storeInstance = shouldPersist
-        ? loadStoreFromFile(storeFile)
+        ? loadStoreFromFile(storeFile).data
         : { ipHashSecret: generateSecret(), polls: {}, voteHistory: [] };
     }
     return storeInstance;
@@ -904,7 +910,7 @@ export function createPollVoteStore(options?: {
         aliases.push({ poll_id: pollId, identity_key: identityKey, vote_id: voteId, updated_at: updatedAt });
       }
     }
-    const history = store.voteHistory.slice(0, 500).map((item) => ({
+    const history = store.voteHistory.map((item) => ({
       id: item.id,
       poll_id: item.pollId,
       option_id: item.optionId,

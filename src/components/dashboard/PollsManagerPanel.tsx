@@ -352,7 +352,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
       else if (p.status === 'active') active += 1;
       else if (p.status === 'closed') closed += 1;
       else draftCount += 1;
-      if (p.protectedFromDelete === true) protectedCount += 1;
+      if (p.protectedFromDelete !== false) protectedCount += 1;
       totalVotes += p.totalVotes;
     }
     return {
@@ -1835,7 +1835,7 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                 pendingForPoll
               );
               const hasPendingVotes = previewTallies.changedOptionCount > 0;
-              const isProtected = poll.protectedFromDelete === true;
+              const isProtected = poll.protectedFromDelete !== false;
               const deleteAllowed = canDeletePoll(poll);
               const countdown = formatPollCountdown(poll.closesAt ? poll.closesAt.getTime() : null);
               const leadingOpt = findLeadingPollOption(

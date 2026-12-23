@@ -241,7 +241,7 @@ export function computePreviewPollTallies(
 }
 
 export function canDeletePoll(poll: { protectedFromDelete?: boolean } | null | undefined): boolean {
-  return poll?.protectedFromDelete !== true;
+  return poll?.protectedFromDelete === false;
 }
 
 export function reorderPollOptions<T>(options: T[], fromIndex: number, toIndex: number): T[] {

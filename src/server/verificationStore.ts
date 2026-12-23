@@ -138,7 +138,7 @@ function sanitizeHexColor(value: unknown, fallback: string): string {
   return fallback;
 }
 
-function loadStoreFromDisk(): VerificationStoreData {
+function loadStoreFromDisk(): { data: VerificationStoreData; readOk: boolean } {
   const fallback: VerificationStoreData = {
     settings: createInitialSettings(),
     pendingCodes: [],
@@ -151,8 +151,13 @@ function loadStoreFromDisk(): VerificationStoreData {
   try {
     const readRes = readResilientJson<Partial<VerificationStoreData>>(STORE_FILE);
     if (!readRes.ok || !readRes.data) {
-      writeResilientJson(STORE_FILE, fallback);
-      return fallback;
+      const hasAnyDiskFile = fs.existsSync(STORE_FILE) || fs.existsSync(`${STORE_FILE}.bak`);
+      if (!hasAnyDiskFile) {
+        writeResilientJson(STORE_FILE, fallback);
+        return { data: fallback, readOk: true };
+      }
+      // Never overwrite an existing primary or backup file with an empty store
+      return { data: fallback, readOk: false };
     }
     const parsed = readRes.data;
     const defaults = createInitialSettings();
@@ -376,21 +381,24 @@ function loadStoreFromDisk(): VerificationStoreData {
         : null;
 
     return {
-      settings,
-      pendingCodes,
-      profiles,
-      unregisteredPlayers,
-      lastCloudSavedAt,
-      lastServerResyncAt,
+      data: {
+        settings,
+        pendingCodes,
+        profiles,
+        unregisteredPlayers,
+        lastCloudSavedAt,
+        lastServerResyncAt,
+      },
+      readOk: true,
     };
   } catch {
-    return fallback;
+    return { data: fallback, readOk: false };
   }
 }
 
 function getStore(): VerificationStoreData {
   if (!globalThis.__tuVerificationStore) {
-    globalThis.__tuVerificationStore = loadStoreFromDisk();
+    globalThis.__tuVerificationStore = loadStoreFromDisk().data;
     try {
       globalThis.__tuVerificationStoreMtimeMs = fs.existsSync(STORE_FILE)
         ? fs.statSync(STORE_FILE).mtimeMs
@@ -401,13 +409,16 @@ function getStore(): VerificationStoreData {
     return globalThis.__tuVerificationStore;
   }
 
-  // Reload if the backing file changed externally on disk, without wiping in-memory state if missing.
+  // Reload if the backing file changed externally on disk, without wiping in-memory state if missing or unreadable.
   try {
     if (fs.existsSync(STORE_FILE)) {
       const mtimeMs = fs.statSync(STORE_FILE).mtimeMs;
       if (mtimeMs > (globalThis.__tuVerificationStoreMtimeMs ?? 0)) {
-        globalThis.__tuVerificationStore = loadStoreFromDisk();
-        globalThis.__tuVerificationStoreMtimeMs = mtimeMs;
+        const reloaded = loadStoreFromDisk();
+        if (reloaded.readOk) {
+          globalThis.__tuVerificationStore = reloaded.data;
+          globalThis.__tuVerificationStoreMtimeMs = mtimeMs;
+        }
       }
     }
   } catch {

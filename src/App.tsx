@@ -636,8 +636,13 @@ export function App() {
     if (adminPermissions.customizeSite || adminPermissions.managePrograms) {
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'polls'), orderBy('createdAt', 'desc'), limit(200)),
-          (snap) => setAdminPolls(snap.docs.map((d) => mapPollDoc(d.data(), d.id))),
+          query(collection(db, 'polls'), limit(500)),
+          (snap) => {
+            const sorted = snap.docs
+              .map((d) => mapPollDoc(d.data(), d.id))
+              .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
+            setAdminPolls(sorted);
+          },
           (err) => handleFirestoreError(err, OperationType.LIST, 'polls')
         )
       );
@@ -655,7 +660,7 @@ export function App() {
     const q = query(
       collection(db, 'polls'),
       where('status', 'in', ['active', 'closed']),
-      limit(100)
+      limit(500)
     );
     const unsub = onSnapshot(
       q,

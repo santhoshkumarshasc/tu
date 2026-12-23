@@ -223,11 +223,11 @@ test('computePreviewPollTallies computes live preview totals and net delta accur
   assert.equal(preview.changedOptionCount, 2);
 });
 
-test('canDeletePoll enforces protectedFromDelete lock strictly', () => {
+test('canDeletePoll enforces fail-safe protectedFromDelete lock strictly', () => {
   assert.equal(canDeletePoll({ protectedFromDelete: true }), false);
   assert.equal(canDeletePoll({ protectedFromDelete: false }), true);
-  assert.equal(canDeletePoll({}), true);
-  assert.equal(canDeletePoll(null), true);
+  assert.equal(canDeletePoll({}), false);
+  assert.equal(canDeletePoll(null), false);
 });
 
 test('reorderPollOptions moves options immutably and ignores out-of-range indices', () => {
