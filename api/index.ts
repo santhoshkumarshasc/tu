@@ -27,12 +27,22 @@ import {
 } from '../src/server/runtimeEnvConfig.js';
 import {
   castPollVote,
+  exportCanonicalPollVotes,
   getAllPollTalliesSnapshot,
   getPublicPollStateForVoter,
   getRecentPollVotesSnapshot,
+  mergeCanonicalPollVotesFromRemote,
   resetPollVotesInStore,
   subscribeToPollVoteUpdates,
 } from '../src/server/pollVoteStore.js';
+import {
+  checkSupabaseVoteDbHealth,
+  fetchAllSupabaseVoteSnapshot,
+  pushBulkVotesToSupabase,
+  resetSupabasePollVotes,
+  resolveSupabaseVoteDbConfig,
+  upsertSupabasePollVote,
+} from '../src/server/supabaseVoteDb.js';
 import { recordLoginUser } from '../src/server/loginUserStore.js';
 import {
   getAllVerifiedProfiles,
@@ -1179,6 +1189,20 @@ export function createApiApp(): express.Express {
     }
 
     return { url: '', source: 'unset' };
+  }
+
+  if (resolveSupabaseVoteDbConfig() && !process.env.VERCEL) {
+    void fetchAllSupabaseVoteSnapshot()
+      .then((snap) => {
+        if (snap.ok && snap.votes.length > 0) {
+          mergeCanonicalPollVotesFromRemote({
+            votes: snap.votes,
+            aliases: snap.aliases,
+            history: snap.history,
+          });
+        }
+      })
+      .catch(() => undefined);
   }
 
   const startupEnvBotToken =
@@ -5242,7 +5266,97 @@ export function createApiApp(): express.Express {
       });
     }
 
-    res.json(result);
+    if (resolveSupabaseVoteDbConfig() && result.voteId) {
+      void upsertSupabasePollVote({
+        pollId,
+        voteId: result.voteId,
+        optionId: parsedBody.data.optionId,
+        identityKeys: result.identityKeys,
+        voteEvent: result.voteEvent,
+      }).then((sbRes) => {
+        if (!sbRes.ok) {
+          console.warn('[supabase-votes] Vote sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
+        }
+      }).catch(() => undefined);
+    }
+
+    const { voteId: _voteId, identityKeys: _identityKeys, ...publicResult } = result;
+    res.json(publicResult);
+  });
+
+  app.get('/api/admin/polls/supabase-status', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const health = await checkSupabaseVoteDbHealth();
+    const localTallies = getAllPollTalliesSnapshot();
+    const localVoteCount = Object.values(localTallies).reduce((acc, t) => acc + t.totalVotes, 0);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      ...health,
+      localVoteCount,
+    });
+  });
+
+  app.post('/api/admin/polls/supabase-sync', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const health = await checkSupabaseVoteDbHealth();
+    if (!health.tablesReady) {
+      res.status(health.configured ? 503 : 400).json({
+        ok: false,
+        ...health,
+        error: health.error || 'Supabase voting tables are not ready yet.',
+      });
+      return;
+    }
+
+    const pulled = await fetchAllSupabaseVoteSnapshot();
+    let addedVotes = 0;
+    let updatedVotes = 0;
+    if (pulled.ok && pulled.votes.length > 0) {
+      const merged = mergeCanonicalPollVotesFromRemote({
+        votes: pulled.votes,
+        aliases: pulled.aliases,
+        history: pulled.history,
+      });
+      addedVotes = merged.addedVotes;
+      updatedVotes = merged.updatedVotes;
+    }
+
+    const exported = exportCanonicalPollVotes();
+    const pushed = await pushBulkVotesToSupabase(exported);
+    if (!pushed.ok) {
+      res.status(502).json({
+        ok: false,
+        error: pushed.error || 'Failed pushing local votes to Supabase.',
+        addedVotes,
+        updatedVotes,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      addedVotes,
+      updatedVotes,
+      pushedVotes: pushed.pushedVotes,
+      localVoteCount: exported.votes.length,
+    });
   });
 
   const pollAlertUpdateSchema = z.object({
@@ -5612,6 +5726,14 @@ export function createApiApp(): express.Express {
       return;
     }
     resetPollVotesInStore(pollId);
+
+    if (resolveSupabaseVoteDbConfig()) {
+      void resetSupabasePollVotes(pollId).then((sbRes) => {
+        if (!sbRes.ok) {
+          console.warn('[supabase-votes] Reset sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
+        }
+      }).catch(() => undefined);
+    }
 
     const pollAlertCfg = getPollAlertConfig();
     if (pollAlertCfg.enabled && pollAlertCfg.notifyOnReset) {

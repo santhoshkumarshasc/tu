@@ -436,6 +436,8 @@ export type CastIpVoteResult =
       optionCounts: Record<string, number>;
       totalVotes: number;
       voteEvent: PollVoteActivityRecord;
+      voteId?: string;
+      identityKeys?: string[];
     }
   | {
       ok: false;
@@ -605,8 +607,10 @@ export function createPollVoteStore(options?: {
     let previousOptionId: string | undefined;
     let deduplicated = false;
 
+    let activeVoteId = '';
     if (matchedVoteIds.length > 0) {
       const canonicalVoteId = matchedVoteIds[0];
+      activeVoteId = canonicalVoteId;
       const existingOptionId = record.votesById[canonicalVoteId];
 
       // Collapse any duplicate legacy voteIds linked to the same voter's identities
@@ -668,6 +672,7 @@ export function createPollVoteStore(options?: {
         return { ok: false, status: 429, error: 'This poll has reached the maximum number of votes.' };
       }
       const newVoteId = generateVoteId();
+      activeVoteId = newVoteId;
       record.votesById[newVoteId] = optionId;
       for (const key of identityKeys) {
         record.identityToVoteId[key] = newVoteId;
@@ -706,6 +711,8 @@ export function createPollVoteStore(options?: {
       optionCounts: { ...record.optionCounts },
       totalVotes: record.totalVotes,
       voteEvent: { ...voteEvent },
+      voteId: activeVoteId,
+      identityKeys: [...identityKeys],
     };
 
     if (!options?.storeFile && !options?.secretOverride) {
@@ -744,12 +751,178 @@ export function createPollVoteStore(options?: {
     }
   };
 
+  const exportCanonicalPollVotes = () => {
+    const store = getStore();
+    const votes: Array<{ poll_id: string; vote_id: string; option_id: string; updated_at: string }> = [];
+    const aliases: Array<{ poll_id: string; identity_key: string; vote_id: string; updated_at: string }> = [];
+    for (const [pollId, rec] of Object.entries(store.polls)) {
+      const updatedAt = rec.updatedAt || new Date().toISOString();
+      for (const [voteId, optionId] of Object.entries(rec.votesById)) {
+        if (!VALID_VOTE_ID_RE.test(voteId) || !VALID_OPTION_ID_RE.test(optionId)) continue;
+        votes.push({ poll_id: pollId, vote_id: voteId, option_id: optionId, updated_at: updatedAt });
+      }
+      for (const [identityKey, voteId] of Object.entries(rec.identityToVoteId)) {
+        if (!VALID_IDENTITY_KEY_RE.test(identityKey) || !rec.votesById[voteId]) continue;
+        aliases.push({ poll_id: pollId, identity_key: identityKey, vote_id: voteId, updated_at: updatedAt });
+      }
+    }
+    const history = store.voteHistory.slice(0, 500).map((item) => ({
+      id: item.id,
+      poll_id: item.pollId,
+      option_id: item.optionId,
+      previous_option_id: item.previousOptionId || null,
+      action: item.action,
+      voter_kind: item.voterKind,
+      voter_label: item.voterLabel,
+      voted_at: item.votedAt,
+    }));
+    return { votes, aliases, history };
+  };
+
+  const mergeCanonicalPollVotesFromRemote = (params: {
+    votes: Array<{ poll_id: string; vote_id: string; option_id: string; updated_at?: string }>;
+    aliases?: Array<{ poll_id: string; identity_key: string; vote_id: string }>;
+    history?: Array<{
+      id: string;
+      poll_id: string;
+      option_id: string;
+      previous_option_id?: string | null;
+      action: 'cast' | 'switched';
+      voter_kind: PollVoterKind;
+      voter_label: string;
+      voted_at: string;
+    }>;
+  }): { addedVotes: number; updatedVotes: number; pollCount: number } => {
+    const store = getStore();
+    let addedVotes = 0;
+    let updatedVotes = 0;
+    const touchedPolls = new Set<string>();
+
+    for (const row of params.votes) {
+      if (
+        !row ||
+        !VALID_ID_RE.test(row.poll_id) ||
+        !VALID_VOTE_ID_RE.test(row.vote_id) ||
+        !VALID_OPTION_ID_RE.test(row.option_id)
+      ) {
+        continue;
+      }
+      let rec = store.polls[row.poll_id];
+      if (!rec) {
+        rec = {
+          optionCounts: {},
+          totalVotes: 0,
+          votesById: {},
+          identityToVoteId: {},
+          votesByIpHash: {},
+          updatedAt: row.updated_at || new Date().toISOString(),
+        };
+        store.polls[row.poll_id] = rec;
+      }
+      if (!rec.votesById[row.vote_id]) {
+        rec.votesById[row.vote_id] = row.option_id;
+        addedVotes += 1;
+        touchedPolls.add(row.poll_id);
+      } else if (rec.votesById[row.vote_id] !== row.option_id) {
+        const remoteTs = row.updated_at ? Date.parse(row.updated_at) : 0;
+        const localTs = rec.updatedAt ? Date.parse(rec.updatedAt) : 0;
+        if (remoteTs > localTs) {
+          rec.votesById[row.vote_id] = row.option_id;
+          updatedVotes += 1;
+          touchedPolls.add(row.poll_id);
+        }
+      }
+    }
+
+    if (Array.isArray(params.aliases)) {
+      for (const alias of params.aliases) {
+        if (
+          !alias ||
+          !VALID_ID_RE.test(alias.poll_id) ||
+          !VALID_IDENTITY_KEY_RE.test(alias.identity_key) ||
+          !VALID_VOTE_ID_RE.test(alias.vote_id)
+        ) {
+          continue;
+        }
+        const rec = store.polls[alias.poll_id];
+        if (!rec || !rec.votesById[alias.vote_id]) continue;
+        if (!rec.identityToVoteId[alias.identity_key]) {
+          rec.identityToVoteId[alias.identity_key] = alias.vote_id;
+          touchedPolls.add(alias.poll_id);
+        }
+      }
+    }
+
+    if (Array.isArray(params.history) && params.history.length > 0) {
+      const existingIds = new Set(store.voteHistory.map((h) => h.id));
+      let addedHist = false;
+      for (const item of params.history) {
+        if (!item || !item.id || existingIds.has(item.id)) continue;
+        if (!VALID_ID_RE.test(item.poll_id) || !VALID_OPTION_ID_RE.test(item.option_id)) continue;
+        const voterKind = sanitizeVoterKind(item.voter_kind);
+        store.voteHistory.push({
+          id: item.id.slice(0, 64),
+          pollId: item.poll_id,
+          optionId: item.option_id,
+          ...(item.previous_option_id && VALID_OPTION_ID_RE.test(item.previous_option_id)
+            ? { previousOptionId: item.previous_option_id }
+            : {}),
+          action: item.action === 'switched' ? 'switched' : 'cast',
+          voterKind,
+          voterLabel: sanitizeVoterLabel(item.voter_label, voterKind),
+          votedAt:
+            typeof item.voted_at === 'string' && !Number.isNaN(Date.parse(item.voted_at))
+              ? item.voted_at
+              : new Date().toISOString(),
+        });
+        existingIds.add(item.id);
+        addedHist = true;
+      }
+      if (addedHist) {
+        store.voteHistory = store.voteHistory
+          .sort((a, b) => Date.parse(b.votedAt) - Date.parse(a.votedAt))
+          .slice(0, MAX_VOTE_HISTORY);
+      }
+    }
+
+    if (touchedPolls.size > 0) {
+      const nowIso = new Date().toISOString();
+      for (const pollId of touchedPolls) {
+        const rec = store.polls[pollId];
+        if (!rec) continue;
+        const derived = recomputeCounts(rec.votesById);
+        rec.optionCounts = derived.optionCounts;
+        rec.totalVotes = derived.totalVotes;
+        syncLegacyIpMirror(rec);
+        rec.updatedAt = nowIso;
+        if (!options?.storeFile && !options?.secretOverride) {
+          emitPollVoteStreamEvent({
+            type: 'vote',
+            pollId,
+            optionCounts: { ...rec.optionCounts },
+            totalVotes: rec.totalVotes,
+            updatedAt: nowIso,
+          });
+        }
+      }
+      persist(store);
+    }
+
+    return {
+      addedVotes,
+      updatedVotes,
+      pollCount: Object.keys(store.polls).length,
+    };
+  };
+
   return {
     getPublicPollStateForVoter,
     getAllTalliesSnapshot,
     getRecentPollVotesSnapshot,
     castPollVote,
     resetPollVotesInStore,
+    exportCanonicalPollVotes,
+    mergeCanonicalPollVotesFromRemote,
   };
 }
 
@@ -829,4 +1002,14 @@ export function castIpPollVote(params: {
 
 export function resetPollVotesInStore(pollId: string): void {
   defaultStore.resetPollVotesInStore(pollId);
+}
+
+export function exportCanonicalPollVotes() {
+  return defaultStore.exportCanonicalPollVotes();
+}
+
+export function mergeCanonicalPollVotesFromRemote(
+  params: Parameters<typeof defaultStore.mergeCanonicalPollVotesFromRemote>[0]
+) {
+  return defaultStore.mergeCanonicalPollVotesFromRemote(params);
 }

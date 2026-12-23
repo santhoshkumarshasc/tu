@@ -50,6 +50,7 @@ import { EmojiPickerButton } from '../EmojiPickerButton';
 import { ImageUploadField } from '../ImageUploadField';
 import { PollCard } from '../PollCard';
 import { PollDiscordAlertCard, announceNewPollToDiscord } from './PollDiscordAlertCard';
+import { SupabaseVoteDbCard } from './SupabaseVoteDbCard';
 
 interface PollsManagerPanelProps {
   polls: CommunityPoll[];
@@ -502,6 +503,9 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
 
       {/* SEPARATE POLL ALERT DISCORD CONFIG */}
       <PollDiscordAlertCard />
+
+      {/* SUPABASE VOTING DATABASE STATUS & SYNC */}
+      <SupabaseVoteDbCard onSynced={onPollVotesChanged} />
 
       {/* POLL CREATOR / CUSTOM DESIGN EDITOR + LIVE INTERACTIVE PREVIEW */}
       {editorOpen && (
