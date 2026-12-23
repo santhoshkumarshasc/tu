@@ -1132,6 +1132,19 @@ export const communityPollSchema = z.object({
   allowChangeVote: z.boolean(),
   resultsVisibility: z.enum(['always', 'after_vote']),
   closesAt: z.date().nullable(),
+  protectedFromDelete: z.boolean().optional().default(true),
+  archived: z.boolean().optional().default(false),
+  liveUpdateNote: z
+    .string()
+    .trim()
+    .max(160, 'Live update note must be 160 characters or fewer.')
+    .optional()
+    .default(''),
+  tags: z
+    .array(z.string().trim().min(1).max(24))
+    .max(6, 'You can add up to 6 tags per poll.')
+    .optional()
+    .default([]),
   design: pollDesignSchema,
 });
 

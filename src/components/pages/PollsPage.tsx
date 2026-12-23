@@ -47,7 +47,7 @@ export const PollsPage: React.FC<PollsPageProps> = ({
     let totalVotes = 0;
     for (const p of polls) {
       const expired = Boolean(p.closesAt && p.closesAt.getTime() <= Date.now());
-      if (p.status === 'active' && !expired) active += 1;
+      if (p.status === 'active' && !expired && !p.archived) active += 1;
       else closed += 1;
       totalVotes += p.totalVotes;
     }
@@ -59,7 +59,7 @@ export const PollsPage: React.FC<PollsPageProps> = ({
     return polls.filter((poll) => {
       if (focusedPoll && poll.id === focusedPoll.id) return false;
       const expired = Boolean(pExpired(poll));
-      const effectiveActive = poll.status === 'active' && !expired;
+      const effectiveActive = poll.status === 'active' && !expired && !poll.archived;
       if (filterTab === 'active' && !effectiveActive) return false;
       if (filterTab === 'closed' && effectiveActive) return false;
       if (!q) return true;
@@ -67,6 +67,7 @@ export const PollsPage: React.FC<PollsPageProps> = ({
         poll.question.toLowerCase().includes(q) ||
         poll.description.toLowerCase().includes(q) ||
         poll.category.toLowerCase().includes(q) ||
+        (poll.tags || []).some((t) => t.toLowerCase().includes(q)) ||
         poll.options.some((opt) => opt.label.toLowerCase().includes(q))
       );
     });

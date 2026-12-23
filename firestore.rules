@@ -396,10 +396,68 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isPollAdmin() {
+      return hasAdminPermission('customizeSite') || hasAdminPermission('managePrograms');
+    }
+
+    function isValidPollOptionItem(opt) {
+      return opt is map &&
+        opt.keys().hasAll(['id', 'label', 'color']) &&
+        opt.id is string && opt.id.size() >= 1 && opt.id.size() <= 32 &&
+        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 140 &&
+        (!opt.keys().hasAny(['subtitle']) || (opt.subtitle is string && opt.subtitle.size() <= 200)) &&
+        (!opt.keys().hasAny(['emoji']) || (opt.emoji is string && opt.emoji.size() <= 24)) &&
+        (!opt.keys().hasAny(['imageUrl']) || (opt.imageUrl is string && opt.imageUrl.size() <= 45000)) &&
+        opt.color is string && opt.color.size() == 7;
+    }
+
+    function isValidPollOptionsList(arr) {
+      return arr is list &&
+        arr.size() >= 2 &&
+        arr.size() <= 6 &&
+        isValidPollOptionItem(arr[0]) &&
+        isValidPollOptionItem(arr[1]) &&
+        (arr.size() < 3 || isValidPollOptionItem(arr[2])) &&
+        (arr.size() < 4 || isValidPollOptionItem(arr[3])) &&
+        (arr.size() < 5 || isValidPollOptionItem(arr[4])) &&
+        (arr.size() < 6 || isValidPollOptionItem(arr[5]));
+    }
+
     function isValidPoll(data) {
       return data is map &&
-        data.keys().size() >= 1 &&
-        data.keys().size() <= 50;
+        data.keys().hasAll(['id', 'question', 'options', 'optionCounts', 'totalVotes', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'customSlug', 'category', 'question', 'description',
+          'actionLinkLabel', 'actionLinkUrl', 'options', 'optionCounts', 'totalVotes',
+          'status', 'pinned', 'allowChangeVote', 'resultsVisibility', 'closesAt',
+          'protectedFromDelete', 'archived', 'liveUpdateNote', 'tags', 'revision',
+          'design', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        (!data.keys().hasAny(['customSlug']) || (data.customSlug is string && data.customSlug.size() <= 48)) &&
+        (!data.keys().hasAny(['category']) || (data.category is string && data.category.size() <= 40)) &&
+        data.question is string && data.question.size() >= 1 && data.question.size() <= 240 &&
+        (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 600)) &&
+        (!data.keys().hasAny(['actionLinkLabel']) || (data.actionLinkLabel is string && data.actionLinkLabel.size() <= 40)) &&
+        (!data.keys().hasAny(['actionLinkUrl']) || (data.actionLinkUrl is string && data.actionLinkUrl.size() <= 300 && (data.actionLinkUrl == '' || data.actionLinkUrl.matches('^(/$|/[^/].*|https?://.+)$')))) &&
+        isValidPollOptionsList(data.options) &&
+        data.optionCounts is map && data.optionCounts.size() <= 12 &&
+        data.totalVotes is number && data.totalVotes >= 0 &&
+        data.status in ['active', 'closed', 'draft'] &&
+        (!data.keys().hasAny(['pinned']) || data.pinned is bool) &&
+        (!data.keys().hasAny(['allowChangeVote']) || data.allowChangeVote is bool) &&
+        (!data.keys().hasAny(['resultsVisibility']) || data.resultsVisibility in ['always', 'after_vote']) &&
+        (!data.keys().hasAny(['closesAt']) || data.closesAt == null || data.closesAt is timestamp) &&
+        (!data.keys().hasAny(['protectedFromDelete']) || data.protectedFromDelete is bool) &&
+        (!data.keys().hasAny(['archived']) || data.archived is bool) &&
+        (!data.keys().hasAny(['liveUpdateNote']) || (data.liveUpdateNote is string && data.liveUpdateNote.size() <= 160)) &&
+        (!data.keys().hasAny(['tags']) || (data.tags is list && data.tags.size() <= 6)) &&
+        (!data.keys().hasAny(['revision']) || (data.revision is number && data.revision >= 0)) &&
+        (!data.keys().hasAny(['design']) || data.design is map) &&
+        (!data.keys().hasAny(['createdBy']) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        (!data.keys().hasAny(['updatedBy']) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        (!data.keys().hasAny(['createdAt']) || data.createdAt == null || data.createdAt is timestamp) &&
+        (!data.keys().hasAny(['updatedAt']) || data.updatedAt == null || data.updatedAt is timestamp);
     }
 
     function isValidVerifiedPlayer(data, profileId) {
@@ -816,25 +874,31 @@ service cloud.firestore {
       allow delete: if isValidInviteId(inviteId) && hasAdminPermission('manageTeam');
     }
 
-    // 9. Community Polls (Public read for active/closed polls; Admin-scoped management & vote cleanup)
+    // 9. Community Polls (Public read for active/closed polls; Permission-scoped management & delete protection)
     match /polls/{pollId} {
       allow get: if isValidId(pollId) && (
-        isAdmin() ||
+        isPollAdmin() ||
         (resource != null && resource.data.status in ['active', 'closed'])
       );
-      allow list: if isAdmin() || resource.data.status in ['active', 'closed'];
+      allow list: if isPollAdmin() || resource.data.status in ['active', 'closed'];
       allow create: if isValidId(pollId) &&
-        isAdmin() &&
-        isValidPoll(incoming());
+        isPollAdmin() &&
+        isValidPoll(incoming()) &&
+        incoming().id == pollId;
       allow update: if isValidId(pollId) &&
-        isAdmin() &&
-        isValidPoll(incoming());
-      allow delete: if isValidId(pollId) && isAdmin();
+        isPollAdmin() &&
+        isValidPoll(incoming()) &&
+        incoming().id == pollId &&
+        (!existing().keys().hasAny(['createdBy']) || incoming().createdBy == existing().createdBy) &&
+        (!existing().keys().hasAny(['createdAt']) || incoming().createdAt == existing().createdAt);
+      allow delete: if isValidId(pollId) &&
+        isPollAdmin() &&
+        (!existing().keys().hasAny(['protectedFromDelete']) || existing().protectedFromDelete != true);
 
       match /votes/{voteId} {
-        allow get: if isValidId(pollId) && isValidId(voteId) && isAdmin();
-        allow list: if isValidId(pollId) && isAdmin();
-        allow delete: if isValidId(pollId) && isValidId(voteId) && isAdmin();
+        allow get: if isValidId(pollId) && isValidId(voteId) && isPollAdmin();
+        allow list: if isValidId(pollId) && isPollAdmin();
+        allow delete: if isValidId(pollId) && isValidId(voteId) && isPollAdmin();
         allow create, update: if false;
       }
     }

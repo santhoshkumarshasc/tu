@@ -240,3 +240,201 @@ export function computePreviewPollTallies(
   };
 }
 
+export function canDeletePoll(poll: { protectedFromDelete?: boolean } | null | undefined): boolean {
+  return poll?.protectedFromDelete !== true;
+}
+
+export function reorderPollOptions<T>(options: T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= options.length ||
+    toIndex >= options.length
+  ) {
+    return options;
+  }
+  const next = [...options];
+  const [moved] = next.splice(fromIndex, 1);
+  if (moved === undefined) return options;
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export function formatPollCountdown(
+  closesAtMs: number | null | undefined,
+  nowMs = Date.now()
+): { label: string; expired: boolean; urgent: boolean } {
+  if (typeof closesAtMs !== 'number' || !Number.isFinite(closesAtMs)) {
+    return { label: 'No Expiry · Saved', expired: false, urgent: false };
+  }
+  const diffMs = closesAtMs - nowMs;
+  if (diffMs <= 0) {
+    return { label: 'Ended · Saved', expired: true, urgent: false };
+  }
+  const totalMins = Math.max(1, Math.floor(diffMs / 60_000));
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+
+  if (days > 0) {
+    return {
+      label: `Ends in ${days}d ${hours}h`,
+      expired: false,
+      urgent: days < 1,
+    };
+  }
+  if (hours > 0) {
+    return {
+      label: `Ends in ${hours}h ${mins}m`,
+      expired: false,
+      urgent: hours < 6,
+    };
+  }
+  return {
+    label: `Ends in ${mins}m`,
+    expired: false,
+    urgent: true,
+  };
+}
+
+export interface PollExportOption {
+  id: string;
+  label: string;
+  emoji?: string;
+}
+
+export interface PollExportInput {
+  id: string;
+  customSlug?: string;
+  category: string;
+  question: string;
+  description: string;
+  status: string;
+  totalVotes: number;
+  optionCounts: Record<string, number>;
+  options: PollExportOption[];
+  protectedFromDelete?: boolean;
+  archived?: boolean;
+  closesAt: Date | null;
+  tags?: string[];
+  liveUpdateNote?: string;
+  revision?: number;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  const sanitized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\r\n]/.test(sanitized)) {
+    return `"${sanitized.replace(/"/g, '""')}"`;
+  }
+  return sanitized;
+}
+
+export function buildPollResultsCsv(poll: PollExportInput): string {
+  const lines: string[] = [
+    ['Poll ID', 'Custom Link', 'Category', 'Status', 'Protected', 'Option', 'Votes', 'Percentage', 'Total Votes']
+      .map(escapeCsvCell)
+      .join(','),
+  ];
+  const total = Math.max(0, poll.totalVotes);
+  for (const opt of poll.options) {
+    const count = Math.max(0, Math.floor(Number(poll.optionCounts[opt.id] ?? 0) || 0));
+    const pct = total > 0 ? Math.round((count / total) * 1000) / 10 : 0;
+    const displayLabel = opt.emoji ? `${opt.emoji} ${opt.label}` : opt.label;
+    lines.push(
+      [
+        poll.id,
+        `/polls/${poll.customSlug?.trim() || poll.id}`,
+        poll.category || 'Poll',
+        poll.archived ? 'archived' : poll.status,
+        poll.protectedFromDelete ? 'yes' : 'no',
+        displayLabel,
+        count,
+        `${pct}%`,
+        total,
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+  return lines.join('\r\n');
+}
+
+export function buildPollBackupJson(polls: PollExportInput[]): string {
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    pollCount: polls.length,
+    totalVotes: polls.reduce((sum, p) => sum + Math.max(0, p.totalVotes), 0),
+    polls: polls.map((p) => ({
+      id: p.id,
+      customSlug: p.customSlug || '',
+      category: p.category,
+      question: p.question,
+      description: p.description,
+      status: p.status,
+      archived: Boolean(p.archived),
+      protectedFromDelete: Boolean(p.protectedFromDelete),
+      tags: p.tags || [],
+      liveUpdateNote: p.liveUpdateNote || '',
+      revision: p.revision ?? 0,
+      totalVotes: p.totalVotes,
+      closesAt: p.closesAt ? p.closesAt.toISOString() : null,
+      createdAt: p.createdAt ? p.createdAt.toISOString() : null,
+      updatedAt: p.updatedAt ? p.updatedAt.toISOString() : null,
+      options: p.options.map((o) => ({
+        id: o.id,
+        label: o.label,
+        emoji: o.emoji || '',
+        votes: Math.max(0, Math.floor(Number(p.optionCounts[o.id] ?? 0) || 0)),
+        percentage:
+          p.totalVotes > 0
+            ? Math.round(
+                ((Math.max(0, Math.floor(Number(p.optionCounts[o.id] ?? 0) || 0)) / p.totalVotes) *
+                  1000)
+              ) / 10
+            : 0,
+      })),
+    })),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function buildPollShareMessage(
+  poll: Pick<PollExportInput, 'question' | 'options' | 'totalVotes' | 'liveUpdateNote'>,
+  shareUrl: string
+): string {
+  const opts = poll.options
+    .slice(0, 6)
+    .map((o) => `• ${o.emoji ? `${o.emoji} ` : ''}${o.label}`)
+    .join('\n');
+  const note = poll.liveUpdateNote?.trim() ? `\nUpdate: ${poll.liveUpdateNote.trim()}` : '';
+  return `📊 **${poll.question}**${note}\n\n${opts}\n\nVote now (${poll.totalVotes} vote${
+    poll.totalVotes === 1 ? '' : 's'
+  }): ${shareUrl}`;
+}
+
+export function findLeadingPollOption(
+  options: PollExportOption[],
+  optionCounts: Record<string, number>,
+  totalVotes: number
+): { optionId: string; label: string; count: number; pct: number } | null {
+  if (totalVotes <= 0 || options.length === 0) return null;
+  let best: { optionId: string; label: string; count: number; pct: number } | null = null;
+  for (const opt of options) {
+    const count = Math.max(0, Math.floor(Number(optionCounts[opt.id] ?? 0) || 0));
+    if (!best || count > best.count) {
+      best = {
+        optionId: opt.id,
+        label: opt.emoji ? `${opt.emoji} ${opt.label}` : opt.label,
+        count,
+        pct: Math.round((count / totalVotes) * 100),
+      };
+    }
+  }
+  return best && best.count > 0 ? best : null;
+}
+
+

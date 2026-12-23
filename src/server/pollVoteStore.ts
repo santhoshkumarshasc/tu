@@ -44,10 +44,10 @@ const DATA_DIR = process.env.VERCEL
   ? path.resolve('/tmp', '.data')
   : path.resolve(process.cwd(), '.data');
 const DEFAULT_STORE_FILE = path.join(DATA_DIR, 'poll-votes.json');
-const MAX_POLL_RECORDS = 500;
+const MAX_POLL_RECORDS = 5000;
 const MAX_VOTES_PER_POLL = 50_000;
 const MAX_ALIASES_PER_POLL = 200_000;
-const MAX_VOTE_HISTORY = 2000;
+const MAX_VOTE_HISTORY = 5000;
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_OPTION_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 const VALID_HEX64_RE = /^[a-f0-9]{64}$/;

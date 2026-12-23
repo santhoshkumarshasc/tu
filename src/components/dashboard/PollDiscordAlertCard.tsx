@@ -50,6 +50,8 @@ export async function announceNewPollToDiscord(payload: {
   slug?: string;
   question: string;
   options: string[];
+  isUpdate?: boolean;
+  updateNote?: string;
 }): Promise<void> {
   const caller = auth.currentUser;
   if (!caller) return;

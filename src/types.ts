@@ -1936,6 +1936,11 @@ export interface CommunityPoll {
   allowChangeVote: boolean;
   resultsVisibility: PollResultsVisibility;
   closesAt: Date | null;
+  protectedFromDelete?: boolean;
+  archived?: boolean;
+  liveUpdateNote?: string;
+  tags?: string[];
+  revision?: number;
   design: PollDesignConfig;
   createdBy: string;
   updatedBy: string;

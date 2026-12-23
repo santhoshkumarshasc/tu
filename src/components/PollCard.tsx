@@ -16,6 +16,7 @@ import { isSafePollActionLinkUrl } from '../validation/schemas';
 import {
   canSelectPollOption,
   formatOptionVoteSummary,
+  formatPollCountdown,
   reconcilePendingOptionAfterSync,
   resolveNextPendingOption,
 } from '../utils/pollVoting';
@@ -109,8 +110,16 @@ export const PollCard: React.FC<PollCardProps> = ({
     effectiveTotal += 1;
   }
 
-  const isExpired = Boolean(poll.closesAt && poll.closesAt.getTime() <= Date.now());
-  const isClosed = poll.status !== 'active' || isExpired;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!poll.closesAt) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [poll.closesAt]);
+
+  const countdown = formatPollCountdown(poll.closesAt ? poll.closesAt.getTime() : null, nowMs);
+  const isExpired = countdown.expired;
+  const isClosed = poll.status !== 'active' || isExpired || Boolean(poll.archived);
 
   const shouldUseDarkText = (() => {
     if (design.textTone === 'dark') return true;
@@ -398,6 +407,28 @@ export const PollCard: React.FC<PollCardProps> = ({
           {poll.description && (
             <p className={`text-xs sm:text-sm leading-relaxed whitespace-pre-line break-words ${mutedTextClass}`}>
               {poll.description}
+            </p>
+          )}
+
+          {poll.liveUpdateNote?.trim() && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-[11px] font-bold flex items-start gap-2 ${
+                shouldUseDarkText
+                  ? 'bg-emerald-50 border-emerald-600/30 text-emerald-950'
+                  : 'bg-white/12 border-white/25 text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: design.accentColor }} />
+              <span className="leading-snug">
+                <strong className="uppercase tracking-wider mr-1">Live Update:</strong>
+                {poll.liveUpdateNote.trim()}
+              </span>
+            </div>
+          )}
+
+          {poll.tags && poll.tags.length > 0 && (
+            <p className={`text-[10px] font-mono font-bold uppercase tracking-wider ${mutedTextClass}`}>
+              {poll.tags.map((t) => `#${t}`).join('  ·  ')}
             </p>
           )}
         </div>
@@ -749,10 +780,20 @@ export const PollCard: React.FC<PollCardProps> = ({
                 </button>
               )}
 
-              {poll.closesAt && !isExpired && (
+              {poll.closesAt ? (
+                <span
+                  className={`inline-flex items-center gap-1 font-mono tabular-nums ${
+                    countdown.urgent ? 'font-bold' : ''
+                  }`}
+                  title={`Closing date: ${formatCloseTime(poll.closesAt)}`}
+                >
+                  <Clock className="w-3 h-3" />
+                  {countdown.label}
+                </span>
+              ) : (
                 <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                   <Clock className="w-3 h-3" />
-                  Ends {formatCloseTime(poll.closesAt)}
+                  Open · Saved
                 </span>
               )}
             </div>

@@ -265,11 +265,36 @@
     },
     "PollRecord": {
       "title": "PollRecord",
-      "description": "Admin-managed community poll document stored in the shared Firestore database.",
+      "description": "Admin-managed community poll document stored in the shared Firestore database with never-auto-delete protection, archiving, and live update metadata.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
-      }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customSlug": { "type": "string", "maxLength": 48 },
+        "category": { "type": "string", "maxLength": 40 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 600 },
+        "actionLinkLabel": { "type": "string", "maxLength": 40 },
+        "actionLinkUrl": { "type": "string", "maxLength": 300 },
+        "options": { "type": "array", "minItems": 2, "maxItems": 6 },
+        "optionCounts": { "type": "object" },
+        "totalVotes": { "type": "number", "minimum": 0 },
+        "status": { "type": "string", "enum": ["active", "closed", "draft"] },
+        "pinned": { "type": "boolean" },
+        "allowChangeVote": { "type": "boolean" },
+        "resultsVisibility": { "type": "string", "enum": ["always", "after_vote"] },
+        "closesAt": { "type": ["string", "null"], "format": "date-time" },
+        "protectedFromDelete": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "liveUpdateNote": { "type": "string", "maxLength": 160 },
+        "tags": { "type": "array", "maxItems": 6 },
+        "revision": { "type": "number", "minimum": 0 },
+        "design": { "type": "object" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "question", "options", "optionCounts", "totalVotes", "status"]
     },
     "VerifiedPlayerProfile": {
       "title": "VerifiedPlayerProfile",

@@ -636,7 +636,7 @@ export function App() {
     if (adminPermissions.customizeSite || adminPermissions.managePrograms) {
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'polls'), orderBy('createdAt', 'desc'), limit(50)),
+          query(collection(db, 'polls'), orderBy('createdAt', 'desc'), limit(200)),
           (snap) => setAdminPolls(snap.docs.map((d) => mapPollDoc(d.data(), d.id))),
           (err) => handleFirestoreError(err, OperationType.LIST, 'polls')
         )
@@ -655,7 +655,7 @@ export function App() {
     const q = query(
       collection(db, 'polls'),
       where('status', 'in', ['active', 'closed']),
-      limit(30)
+      limit(100)
     );
     const unsub = onSnapshot(
       q,

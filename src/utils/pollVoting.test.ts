@@ -4,10 +4,17 @@ import {
   applyLivePollTallyPatch,
   applyLivePollVoteActivityEvent,
   applyPendingVoteDelta,
+  buildPollBackupJson,
+  buildPollResultsCsv,
+  buildPollShareMessage,
+  canDeletePoll,
   canSelectPollOption,
   computePreviewPollTallies,
+  findLeadingPollOption,
   formatOptionVoteSummary,
+  formatPollCountdown,
   reconcilePendingOptionAfterSync,
+  reorderPollOptions,
   resolveNextPendingOption,
   sanitizeCustomVoteStep,
 } from './pollVoting';
@@ -215,4 +222,134 @@ test('computePreviewPollTallies computes live preview totals and net delta accur
   assert.equal(preview.netDelta, 2);
   assert.equal(preview.changedOptionCount, 2);
 });
+
+test('canDeletePoll enforces protectedFromDelete lock strictly', () => {
+  assert.equal(canDeletePoll({ protectedFromDelete: true }), false);
+  assert.equal(canDeletePoll({ protectedFromDelete: false }), true);
+  assert.equal(canDeletePoll({}), true);
+  assert.equal(canDeletePoll(null), true);
+});
+
+test('reorderPollOptions moves options immutably and ignores out-of-range indices', () => {
+  const initial = [
+    { id: 'opt_1', label: 'A' },
+    { id: 'opt_2', label: 'B' },
+    { id: 'opt_3', label: 'C' },
+  ];
+  const moved = reorderPollOptions(initial, 2, 0);
+  assert.deepEqual(
+    moved.map((o) => o.id),
+    ['opt_3', 'opt_1', 'opt_2']
+  );
+  assert.deepEqual(
+    initial.map((o) => o.id),
+    ['opt_1', 'opt_2', 'opt_3']
+  );
+  assert.equal(reorderPollOptions(initial, 1, 1), initial);
+  assert.equal(reorderPollOptions(initial, -1, 1), initial);
+  assert.equal(reorderPollOptions(initial, 0, 5), initial);
+});
+
+test('formatPollCountdown handles no-expiry, ended, days, hours, and urgent minutes', () => {
+  const now = 1_700_000_000_000;
+  assert.deepEqual(formatPollCountdown(null, now), {
+    label: 'No Expiry · Saved',
+    expired: false,
+    urgent: false,
+  });
+  assert.deepEqual(formatPollCountdown(now - 1000, now), {
+    label: 'Ended · Saved',
+    expired: true,
+    urgent: false,
+  });
+  assert.deepEqual(formatPollCountdown(now + (2 * 24 + 5) * 3_600_000, now), {
+    label: 'Ends in 2d 5h',
+    expired: false,
+    urgent: false,
+  });
+  assert.deepEqual(formatPollCountdown(now + (3 * 60 + 15) * 60_000, now), {
+    label: 'Ends in 3h 15m',
+    expired: false,
+    urgent: true,
+  });
+  assert.deepEqual(formatPollCountdown(now + 20 * 60_000, now), {
+    label: 'Ends in 20m',
+    expired: false,
+    urgent: true,
+  });
+});
+
+test('buildPollResultsCsv neutralizes formula injection and escapes commas/quotes', () => {
+  const csv = buildPollResultsCsv({
+    id: 'poll_1',
+    customSlug: 'test-poll',
+    category: 'Events, "SMP"',
+    question: '=SUM(A1:A2)',
+    description: '',
+    status: 'active',
+    totalVotes: 4,
+    optionCounts: { opt_1: 3, opt_2: 1 },
+    options: [
+      { id: 'opt_1', label: '=cmd|calc', emoji: '' },
+      { id: 'opt_2', label: 'Build, Explore', emoji: '🧱' },
+    ],
+    protectedFromDelete: true,
+    archived: false,
+    closesAt: null,
+    createdAt: null,
+    updatedAt: null,
+  });
+  const rows = csv.split('\r\n');
+  assert.equal(rows.length, 3);
+  assert.ok(rows[1].includes("'=cmd|calc"));
+  assert.ok(rows[1].includes('"Events, ""SMP"""'));
+  assert.ok(rows[1].includes(',yes,'));
+  assert.ok(rows[2].includes('"🧱 Build, Explore"'));
+  assert.ok(rows[2].includes(',25%,4'));
+});
+
+test('buildPollBackupJson, buildPollShareMessage, and findLeadingPollOption compute expected outputs', () => {
+  const poll = {
+    id: 'poll_2',
+    customSlug: 'weekend-event',
+    category: 'Community',
+    question: 'Next Weekend Event?',
+    description: 'Pick one',
+    status: 'active',
+    totalVotes: 10,
+    optionCounts: { opt_1: 2, opt_2: 8 },
+    options: [
+      { id: 'opt_1', label: 'PvP', emoji: '⚔️' },
+      { id: 'opt_2', label: 'Build Battle', emoji: '🏗️' },
+    ],
+    protectedFromDelete: true,
+    archived: false,
+    tags: ['event'],
+    liveUpdateNote: 'Added extra build time!',
+    revision: 3,
+    closesAt: new Date('2026-12-31T00:00:00.000Z'),
+    createdAt: new Date('2026-12-20T00:00:00.000Z'),
+    updatedAt: new Date('2026-12-23T00:00:00.000Z'),
+  };
+
+  const backup = JSON.parse(buildPollBackupJson([poll]));
+  assert.equal(backup.pollCount, 1);
+  assert.equal(backup.totalVotes, 10);
+  assert.equal(backup.polls[0].protectedFromDelete, true);
+  assert.equal(backup.polls[0].options[1].percentage, 80);
+
+  const share = buildPollShareMessage(poll, 'https://example.com/polls/weekend-event');
+  assert.ok(share.includes('Next Weekend Event?'));
+  assert.ok(share.includes('Update: Added extra build time!'));
+  assert.ok(share.includes('Vote now (10 votes): https://example.com/polls/weekend-event'));
+
+  assert.deepEqual(findLeadingPollOption(poll.options, poll.optionCounts, poll.totalVotes), {
+    optionId: 'opt_2',
+    label: '🏗️ Build Battle',
+    count: 8,
+    pct: 80,
+  });
+  assert.equal(findLeadingPollOption(poll.options, {}, 0), null);
+});
+
 

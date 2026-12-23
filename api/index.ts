@@ -5469,9 +5469,14 @@ export function createApiApp(): express.Express {
     const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
 
     if (params.eventType === 'new_poll') {
-      contentText = renderPollAlertTemplate(cfg.newPollTextTemplate, templateVars);
-      title = `🆕 New Poll Live — ${templateVars.poll}`.slice(0, 250);
-      description = 'A new community poll has just been published. Cast your vote below!';
+      const isLiveUpdate = templateVars.poll.startsWith('Updated Live Poll:');
+      contentText = isLiveUpdate
+        ? `🔄 **${templateVars.poll}**\n${params.actionLabel || ''}\n${templateVars.url}`.trim()
+        : renderPollAlertTemplate(cfg.newPollTextTemplate, templateVars);
+      title = isLiveUpdate
+        ? `🔄 ${templateVars.poll}`.slice(0, 250)
+        : `🆕 New Poll Live — ${templateVars.poll}`.slice(0, 250);
+      description = params.actionLabel || 'A new community poll has just been published. Cast your vote below!';
       if (params.optionsList && params.optionsList.length > 0) {
         fields.push({
           name: 'Options',
@@ -5692,6 +5697,8 @@ export function createApiApp(): express.Express {
     slug: z.string().trim().max(64).optional(),
     question: z.string().trim().min(1).max(240),
     options: z.array(z.string().trim().min(1).max(100)).max(6).optional(),
+    isUpdate: z.boolean().optional(),
+    updateNote: z.string().trim().max(160).optional(),
   });
 
   app.post('/api/admin/polls/discord-config/announce', async (req, res) => {
@@ -5710,7 +5717,7 @@ export function createApiApp(): express.Express {
       return;
     }
     const cfg = getPollAlertConfig();
-    if (!cfg.enabled || !cfg.notifyOnNewPoll) {
+    if (!cfg.enabled || (!parsed.data.isUpdate && !cfg.notifyOnNewPoll)) {
       res.json({ ok: true, skipped: true });
       return;
     }
@@ -5719,11 +5726,18 @@ export function createApiApp(): express.Express {
     const origin = resolveAppOrigin(req);
     const pathPart = parsed.data.slug || parsed.data.pollId || '';
     const pollUrl = pathPart ? `${origin}/polls/${encodeURIComponent(pathPart)}` : `${origin}/polls`;
+    const isUpdate = Boolean(parsed.data.isUpdate);
+    const updateNote = (parsed.data.updateNote || '').trim();
     const outcome = await dispatchPollDiscordAlert({
       eventType: 'new_poll',
-      pollTitle: parsed.data.question,
+      pollTitle: isUpdate ? `Updated Live Poll: ${parsed.data.question}` : parsed.data.question,
       pollUrl,
       optionsList: parsed.data.options,
+      actionLabel: isUpdate
+        ? updateNote
+          ? `Live poll updated — ${updateNote} (all existing votes preserved)`
+          : 'This live poll was just updated. Existing votes are preserved!'
+        : undefined,
       appOrigin: origin,
     });
     res.json({ ok: outcome.ok, error: outcome.error, config: getPollAlertAdminSnapshot() });

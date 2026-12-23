@@ -1,12 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   BarChart3,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
+  History,
   Image as ImageIcon,
   Link2,
   Lock,
@@ -16,8 +23,12 @@ import {
   PinOff,
   Play,
   Plus,
+  QrCode,
   RotateCcw,
   Save,
+  Shield,
+  ShieldCheck,
+  ShieldOff,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -43,21 +54,34 @@ import {
   adjustAdminPollOptionVotes,
   createCommunityPoll,
   deleteCommunityPoll,
+  extendCommunityPollCloseTime,
+  protectAllCommunityPolls,
   resetCommunityPollVotes,
   setCommunityPollStatus,
+  toggleCommunityPollArchived,
+  toggleCommunityPollDeleteProtection,
   toggleCommunityPollPinned,
   updateCommunityPoll,
 } from '../../services/firestoreService';
 import {
   applyPendingVoteDelta,
+  buildPollBackupJson,
+  buildPollResultsCsv,
+  canDeletePoll,
   computePreviewPollTallies,
+  findLeadingPollOption,
+  formatPollCountdown,
+  formatRelativeVoteTime,
+  reorderPollOptions,
   sanitizeCustomVoteStep,
+  type PollVoteActivityItem,
 } from '../../utils/pollVoting';
 import { normalizePollCustomSlug } from '../../validation/schemas';
 import { EmojiPickerButton } from '../EmojiPickerButton';
 import { ImageUploadField } from '../ImageUploadField';
 import { PollCard } from '../PollCard';
 import { PollDiscordAlertCard, announceNewPollToDiscord } from './PollDiscordAlertCard';
+import { PollShareQrModal } from './PollShareQrModal';
 import { SupabaseVoteDbCard } from './SupabaseVoteDbCard';
 
 interface PollsManagerPanelProps {
@@ -79,7 +103,35 @@ interface PollDraftState {
   allowChangeVote: boolean;
   resultsVisibility: PollResultsVisibility;
   closesAtLocal: string;
+  protectedFromDelete: boolean;
+  archived: boolean;
+  liveUpdateNote: string;
+  tagsInput: string;
+  notifyDiscordOnUpdate: boolean;
   design: PollDesignConfig;
+}
+
+const POLL_TAG_SUGGESTIONS = ['Event', 'Update', 'SMP', 'Season 1', 'Giveaway', 'Rules'];
+
+function parseTagsInput(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[,#]+/)
+        .map((t) => t.trim().slice(0, 24))
+        .filter(Boolean)
+    )
+  ).slice(0, 6);
+}
+
+function triggerFileDownload(content: string, fileName: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 const DEFAULT_OPTION_PALETTE = ['#22C55E', '#38BDF8', '#F59E0B', '#EC4899', '#A855F7', '#EF4444'];
@@ -122,6 +174,11 @@ function createEmptyDraft(): PollDraftState {
     allowChangeVote: true,
     resultsVisibility: 'always',
     closesAtLocal: '',
+    protectedFromDelete: true,
+    archived: false,
+    liveUpdateNote: '',
+    tagsInput: '',
+    notifyDiscordOnUpdate: false,
     design: { ...DEFAULT_POLL_DESIGN },
   };
 }
@@ -142,14 +199,19 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
   polls,
   onPollVotesChanged,
 }) => {
-  const [filterStatus, setFilterStatus] = useState<'all' | PollStatus>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | PollStatus | 'archived'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<PollDraftState>(createEmptyDraft);
   const [saving, setSaving] = useState(false);
   const [busyPollId, setBusyPollId] = useState<string | null>(null);
+  const [protectingAll, setProtectingAll] = useState(false);
   const [expandedOptImageId, setExpandedOptImageId] = useState<string | null>(null);
   const [copiedPollKey, setCopiedPollKey] = useState<string | null>(null);
+  const [shareModalPoll, setShareModalPoll] = useState<CommunityPoll | null>(null);
+  const [activityOpenPollId, setActivityOpenPollId] = useState<string | null>(null);
+  const [activityByPoll, setActivityByPoll] = useState<Record<string, PollVoteActivityItem[]>>({});
+  const [activityLoadingPollId, setActivityLoadingPollId] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     pollId: string;
     type: 'reset' | 'delete';
@@ -282,24 +344,42 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     let active = 0;
     let closed = 0;
     let draftCount = 0;
+    let archivedCount = 0;
+    let protectedCount = 0;
     let totalVotes = 0;
     for (const p of polls) {
-      if (p.status === 'active') active += 1;
+      if (p.archived) archivedCount += 1;
+      else if (p.status === 'active') active += 1;
       else if (p.status === 'closed') closed += 1;
       else draftCount += 1;
+      if (p.protectedFromDelete === true) protectedCount += 1;
       totalVotes += p.totalVotes;
     }
-    return { total: polls.length, active, closed, draftCount, totalVotes };
+    return {
+      total: polls.length,
+      active,
+      closed,
+      draftCount,
+      archivedCount,
+      protectedCount,
+      unprotectedCount: Math.max(0, polls.length - protectedCount),
+      totalVotes,
+    };
   }, [polls]);
 
   const filteredPolls = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return polls.filter((poll) => {
-      if (filterStatus !== 'all' && poll.status !== filterStatus) return false;
+      if (filterStatus === 'archived') {
+        if (!poll.archived) return false;
+      } else if (filterStatus !== 'all') {
+        if (poll.archived || poll.status !== filterStatus) return false;
+      }
       if (!q) return true;
       return (
         poll.question.toLowerCase().includes(q) ||
         poll.category.toLowerCase().includes(q) ||
+        (poll.tags || []).some((t) => t.toLowerCase().includes(q)) ||
         poll.options.some((o) => o.label.toLowerCase().includes(q))
       );
     });
@@ -335,6 +415,10 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
       allowChangeVote: draft.allowChangeVote,
       resultsVisibility: draft.resultsVisibility,
       closesAt: draft.closesAtLocal ? new Date(draft.closesAtLocal) : null,
+      protectedFromDelete: draft.protectedFromDelete,
+      archived: draft.archived,
+      liveUpdateNote: draft.liveUpdateNote.trim(),
+      tags: parseTagsInput(draft.tagsInput),
       design: draft.design,
       createdBy: 'admin',
       updatedBy: 'admin',
@@ -370,6 +454,11 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
       allowChangeVote: poll.allowChangeVote,
       resultsVisibility: poll.resultsVisibility,
       closesAtLocal: toDatetimeLocalValue(poll.closesAt),
+      protectedFromDelete: poll.protectedFromDelete !== false,
+      archived: Boolean(poll.archived),
+      liveUpdateNote: poll.liveUpdateNote || '',
+      tagsInput: (poll.tags || []).join(', '),
+      notifyDiscordOnUpdate: false,
       design: { ...DEFAULT_POLL_DESIGN, ...poll.design },
     });
     setExpandedOptImageId(null);
@@ -400,6 +489,11 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
       allowChangeVote: poll.allowChangeVote,
       resultsVisibility: poll.resultsVisibility,
       closesAtLocal: '',
+      protectedFromDelete: true,
+      archived: false,
+      liveUpdateNote: '',
+      tagsInput: (poll.tags || []).join(', '),
+      notifyDiscordOnUpdate: false,
       design: { ...DEFAULT_POLL_DESIGN, ...poll.design },
     });
     setExpandedOptImageId(null);
@@ -419,6 +513,13 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
     setDraft((prev) => ({
       ...prev,
       options: prev.options.map((opt, idx) => (idx === index ? { ...opt, ...patch } : opt)),
+    }));
+  };
+
+  const moveOption = (fromIndex: number, toIndex: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      options: reorderPollOptions(prev.options, fromIndex, toIndex),
     }));
   };
 
@@ -461,12 +562,28 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
         allowChangeVote: draft.allowChangeVote,
         resultsVisibility: draft.resultsVisibility,
         closesAt: validClosesAt,
+        protectedFromDelete: draft.protectedFromDelete,
+        archived: draft.archived,
+        liveUpdateNote: draft.liveUpdateNote.trim(),
+        tags: parseTagsInput(draft.tagsInput),
         design: draft.design,
       };
 
       if (draft.editingId) {
-        await updateCommunityPoll(draft.editingId, payload);
-        setStatusMessage(`Updated poll "${draft.question.trim()}".`);
+        const res = await updateCommunityPoll(draft.editingId, payload);
+        if (draft.notifyDiscordOnUpdate && payload.status === 'active') {
+          void announceNewPollToDiscord({
+            pollId: draft.editingId,
+            slug: payload.customSlug || undefined,
+            question: payload.question.trim(),
+            options: payload.options.map((o) => o.label.trim()).filter(Boolean),
+            isUpdate: true,
+            updateNote: payload.liveUpdateNote || undefined,
+          });
+        }
+        setStatusMessage(
+          `Updated live poll "${draft.question.trim()}" (rev ${res.revision}) · ${res.totalVotesPreserved.toLocaleString()} existing vote(s) preserved.`
+        );
       } else {
         await createCommunityPoll(payload);
         if (payload.status === 'active') {
@@ -476,7 +593,11 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
             options: payload.options.map((o) => o.label.trim()).filter(Boolean),
           });
         }
-        setStatusMessage(`Published new poll "${draft.question.trim()}" to the public portal.`);
+        setStatusMessage(
+          `Published new poll "${draft.question.trim()}"${
+            payload.protectedFromDelete ? ' with Never Auto-Delete protection ON' : ''
+          }.`
+        );
       }
       setEditorOpen(false);
       setExpandedOptImageId(null);
@@ -515,6 +636,124 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
       setErrorMessage(err instanceof Error ? err.message : 'Failed to update pin status.');
     } finally {
       setBusyPollId(null);
+    }
+  };
+
+  const handleProtectToggle = async (poll: CommunityPoll) => {
+    const nextProtected = poll.protectedFromDelete !== true;
+    setBusyPollId(poll.id);
+    setErrorMessage(null);
+    try {
+      await toggleCommunityPollDeleteProtection(poll.id, nextProtected);
+      setStatusMessage(
+        nextProtected
+          ? `Locked Never Auto-Delete protection on "${poll.question}".`
+          : `Unlocked delete protection on "${poll.question}". You can re-lock it anytime.`
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to update delete protection.');
+    } finally {
+      setBusyPollId(null);
+    }
+  };
+
+  const handleProtectAllPolls = async () => {
+    setProtectingAll(true);
+    setErrorMessage(null);
+    try {
+      const count = await protectAllCommunityPolls(polls);
+      setStatusMessage(
+        count > 0
+          ? `Enabled Never Auto-Delete protection on ${count} poll${count === 1 ? '' : 's'}.`
+          : 'All polls are already delete-protected.'
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to protect all polls.');
+    } finally {
+      setProtectingAll(false);
+    }
+  };
+
+  const handleArchiveToggle = async (poll: CommunityPoll) => {
+    const nextArchived = !poll.archived;
+    setBusyPollId(poll.id);
+    setErrorMessage(null);
+    try {
+      await toggleCommunityPollArchived(poll.id, nextArchived);
+      setStatusMessage(
+        nextArchived
+          ? `Archived "${poll.question}" safely — all votes and results are kept forever.`
+          : `Restored "${poll.question}" from archive.`
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to update archive status.');
+    } finally {
+      setBusyPollId(null);
+    }
+  };
+
+  const handleExtendDeadline = async (poll: CommunityPoll, hoursToAdd: number | null) => {
+    setBusyPollId(poll.id);
+    setErrorMessage(null);
+    try {
+      if (hoursToAdd === null) {
+        await extendCommunityPollCloseTime(poll.id, null, true);
+        setStatusMessage(`Removed expiry from "${poll.question}" — it stays live until you close it.`);
+      } else {
+        const baseMs =
+          poll.closesAt && poll.closesAt.getTime() > Date.now()
+            ? poll.closesAt.getTime()
+            : Date.now();
+        const nextDate = new Date(baseMs + hoursToAdd * 3_600_000);
+        await extendCommunityPollCloseTime(poll.id, nextDate, true);
+        setStatusMessage(
+          `Extended "${poll.question}" by +${hoursToAdd >= 24 ? `${Math.round(hoursToAdd / 24)}d` : `${hoursToAdd}h`} (live & saved).`
+        );
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to update poll deadline.');
+    } finally {
+      setBusyPollId(null);
+    }
+  };
+
+  const handleExportPollCsv = (poll: CommunityPoll) => {
+    const csv = buildPollResultsCsv(poll);
+    const safeKey = (poll.customSlug?.trim() || poll.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    triggerFileDownload(csv, `poll-${safeKey}-results.csv`, 'text/csv;charset=utf-8;');
+    setStatusMessage(`Exported CSV results for "${poll.question}".`);
+  };
+
+  const handleExportAllJson = () => {
+    if (polls.length === 0) return;
+    const json = buildPollBackupJson(polls);
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerFileDownload(json, `polls-backup-${stamp}.json`, 'application/json;charset=utf-8;');
+    setStatusMessage(`Downloaded full backup JSON for ${polls.length} poll${polls.length === 1 ? '' : 's'}.`);
+  };
+
+  const handleToggleActivity = async (pollId: string) => {
+    if (activityOpenPollId === pollId) {
+      setActivityOpenPollId(null);
+      return;
+    }
+    setActivityOpenPollId(pollId);
+    setActivityLoadingPollId(pollId);
+    try {
+      const resp = await fetch(`/api/polls/votes?pollId=${encodeURIComponent(pollId)}&limit=25`, {
+        cache: 'no-store',
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { votes?: PollVoteActivityItem[] };
+        setActivityByPoll((prev) => ({
+          ...prev,
+          [pollId]: Array.isArray(data.votes) ? data.votes : [],
+        }));
+      }
+    } catch {
+      setActivityByPoll((prev) => ({ ...prev, [pollId]: prev[pollId] || [] }));
+    } finally {
+      setActivityLoadingPollId((prev) => (prev === pollId ? null : prev));
     }
   };
 
@@ -572,7 +811,12 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{stats.closed} Closed</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{stats.draftCount} Draft</span>
+              <span className="font-mono tabular-nums">{stats.archivedCount} Archived</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 font-bold">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {stats.protectedCount}/{stats.total} Protected
+              </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums font-bold">
                 {stats.totalVotes.toLocaleString()} Total Votes
@@ -580,7 +824,32 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {stats.unprotectedCount > 0 && (
+              <button
+                type="button"
+                disabled={protectingAll}
+                onClick={() => void handleProtectAllPolls()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 site-btn-radius border-2 border-emerald-700 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-xs font-extrabold uppercase text-emerald-900 dark:text-emerald-200 hover:opacity-85 disabled:opacity-50 cursor-pointer"
+                title="Lock Never Auto-Delete protection on all existing polls"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {protectingAll ? 'Locking...' : `Protect All (${stats.unprotectedCount})`}
+              </button>
+            )}
+
+            {polls.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportAllJson}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#241A1F] text-xs font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-85 cursor-pointer"
+                title="Download full JSON backup of all polls and results"
+              >
+                <Download className="w-4 h-4" />
+                Backup JSON
+              </button>
+            )}
+
             {editorOpen ? (
               <button
                 type="button"
@@ -635,12 +904,54 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
             <div className={cardClass}>
               <div className="flex items-center justify-between gap-2">
                 <h3 className={headingClass}>
-                  {draft.editingId ? 'Edit Poll & Options' : '1. Poll Question & Options'}
+                  {draft.editingId ? 'Update Live Poll & Options' : '1. Poll Question & Options'}
                 </h3>
                 <span className="text-xs font-mono font-bold text-zinc-500 dark:text-zinc-400">
                   {draft.options.length}/6 Options
                 </span>
               </div>
+
+              {draft.editingId && (
+                <div className="site-card-radius border-2 border-emerald-600/50 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-900 dark:text-emerald-200">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      Live Update Mode · Existing Votes Preserved
+                    </span>
+                    <span className="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                      {previewPoll.totalVotes.toLocaleString()} vote(s) safe
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
+                    Edits push live to all viewers immediately. Reordering options or editing labels, images, design, and deadline keeps all votes intact.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center pt-1">
+                    <div className="sm:col-span-8">
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={draft.liveUpdateNote}
+                        onChange={(e) =>
+                          setDraft((p) => ({ ...p, liveUpdateNote: e.target.value }))
+                        }
+                        placeholder="Optional update note shown on poll (e.g. Extended voting +24h)"
+                        className="w-full site-btn-radius border border-emerald-600/40 bg-white dark:bg-[#1B1317] px-3 py-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500"
+                      />
+                    </div>
+                    <label className="sm:col-span-4 inline-flex items-center gap-2 text-[11px] font-bold text-emerald-950 dark:text-emerald-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={draft.notifyDiscordOnUpdate}
+                        onChange={(e) =>
+                          setDraft((p) => ({ ...p, notifyDiscordOnUpdate: e.target.checked }))
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                      Announce update to Discord
+                    </label>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -905,6 +1216,26 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                             </label>
                             <button
                               type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveOption(idx, idx - 1)}
+                              aria-label="Move option up"
+                              title="Move option up (preserves votes)"
+                              className="p-1.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 rounded disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === draft.options.length - 1}
+                              onClick={() => moveOption(idx, idx + 1)}
+                              aria-label="Move option down"
+                              title="Move option down (preserves votes)"
+                              className="p-1.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 rounded disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
                               disabled={draft.options.length <= 2}
                               onClick={() => removeOption(idx)}
                               aria-label="Remove option"
@@ -967,7 +1298,55 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                     className={inputClass}
                   />
                 </div>
+                <div className="sm:col-span-2 space-y-1.5">
+                  <label className={labelClass}>Tags (Optional · comma-separated, up to 6)</label>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={draft.tagsInput}
+                    onChange={(e) => setDraft((p) => ({ ...p, tagsInput: e.target.value }))}
+                    placeholder="e.g. Event, Season 1, SMP"
+                    className={inputClass}
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {POLL_TAG_SUGGESTIONS.map((tag) => {
+                      const currentTags = parseTagsInput(draft.tagsInput);
+                      const hasTag = currentTags.some((t) => t.toLowerCase() === tag.toLowerCase());
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => {
+                            const nextTags = hasTag
+                              ? currentTags.filter((t) => t.toLowerCase() !== tag.toLowerCase())
+                              : [...currentTags, tag].slice(0, 6);
+                            setDraft((p) => ({ ...p, tagsInput: nextTags.join(', ') }));
+                          }}
+                          className={`px-2 py-0.5 site-btn-radius border text-[10px] font-bold uppercase cursor-pointer ${
+                            hasTag
+                              ? 'site-accent-bg text-white border-black/30'
+                              : 'border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-zinc-700 dark:text-zinc-300'
+                          }`}
+                        >
+                          #{tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="sm:col-span-2 flex flex-wrap gap-x-6 gap-y-2.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-4 py-3">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.protectedFromDelete}
+                      onChange={(e) =>
+                        setDraft((p) => ({ ...p, protectedFromDelete: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Never Auto-Delete (Lock against deletion)
+                  </label>
                   <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1397,18 +1776,19 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
       <div className={cardClass}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            {(['all', 'active', 'closed', 'draft'] as const).map((statusKey) => (
+            {(['all', 'active', 'closed', 'draft', 'archived'] as const).map((statusKey) => (
               <button
                 key={statusKey}
                 type="button"
                 onClick={() => setFilterStatus(statusKey)}
-                className={`px-3.5 py-1.5 site-btn-radius border-2 text-xs font-extrabold uppercase transition-colors ${
+                className={`px-3.5 py-1.5 site-btn-radius border-2 text-xs font-extrabold uppercase transition-colors cursor-pointer ${
                   filterStatus === statusKey
                     ? 'site-accent-bg text-white site-ink-border'
                     : 'border-transparent site-surface-bg dark:bg-[#241A1F] text-zinc-700 dark:text-zinc-300'
                 }`}
               >
                 {statusKey}
+                {statusKey === 'archived' && stats.archivedCount > 0 ? ` (${stats.archivedCount})` : ''}
               </button>
             ))}
           </div>
@@ -1455,6 +1835,17 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                 pendingForPoll
               );
               const hasPendingVotes = previewTallies.changedOptionCount > 0;
+              const isProtected = poll.protectedFromDelete === true;
+              const deleteAllowed = canDeletePoll(poll);
+              const countdown = formatPollCountdown(poll.closesAt ? poll.closesAt.getTime() : null);
+              const leadingOpt = findLeadingPollOption(
+                poll.options,
+                previewTallies.optionCounts,
+                previewTallies.totalVotes
+              );
+              const activityOpen = activityOpenPollId === poll.id;
+              const activityItems = activityByPoll[poll.id] || [];
+              const activityLoading = activityLoadingPollId === poll.id;
               return (
                 <div
                   key={poll.id}
@@ -1467,20 +1858,40 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                         <span aria-hidden="true">·</span>
                         <span
                           className={
-                            poll.status === 'active'
+                            poll.archived
+                              ? 'text-indigo-700 dark:text-indigo-300'
+                              : poll.status === 'active'
                               ? 'text-emerald-700 dark:text-emerald-400'
                               : poll.status === 'closed'
                               ? 'text-amber-700 dark:text-amber-400'
                               : 'text-zinc-500'
                           }
                         >
-                          {poll.status}
+                          {poll.archived ? 'archived' : poll.status}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            isProtected
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {isProtected ? (
+                            <>
+                              <ShieldCheck className="w-3 h-3" /> Protected
+                            </>
+                          ) : (
+                            <>
+                              <ShieldOff className="w-3 h-3" /> Unlocked
+                            </>
+                          )}
                         </span>
                         {poll.pinned && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                              <Pin className="w-3 h-3" /> Pinned to Home
+                              <Pin className="w-3 h-3" /> Pinned
                             </span>
                           </>
                         )}
@@ -1504,12 +1915,42 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                       <h4 className="font-poster text-xl sm:text-2xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-tight whitespace-pre-line break-words">
                         {poll.question}
                       </h4>
-                      <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                        <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
-                          Style: {poll.design.cardStyle} · BG: {poll.design.backgroundType} · Anim:{' '}
-                          {poll.design.buttonAnimation}
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5 text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {countdown.label}
                         </span>
+                        <span>·</span>
+                        <span>
+                          {poll.design.cardStyle} / {poll.design.buttonAnimation}
+                        </span>
+                        {poll.revision && poll.revision > 1 ? (
+                          <>
+                            <span>·</span>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                              rev {poll.revision}
+                            </span>
+                          </>
+                        ) : null}
+                        {leadingOpt && (
+                          <>
+                            <span>·</span>
+                            <span className="text-zinc-800 dark:text-zinc-200 font-bold truncate max-w-[200px]">
+                              Lead: {leadingOpt.label} ({leadingOpt.pct}%)
+                            </span>
+                          </>
+                        )}
                       </div>
+                      {poll.liveUpdateNote?.trim() && (
+                        <p className="mt-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                          Note: {poll.liveUpdateNote.trim()}
+                        </p>
+                      )}
+                      {poll.tags && poll.tags.length > 0 && (
+                        <p className="mt-1 text-[10px] font-mono font-bold uppercase text-zinc-500 dark:text-zinc-400">
+                          {poll.tags.map((t) => `#${t}`).join('  ·  ')}
+                        </p>
+                      )}
                       <div className="flex flex-wrap items-center gap-2 mt-2">
                         <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300">
                           <Link2 className="w-3 h-3" />
@@ -1740,80 +2181,237 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Quick Management Actions */}
-                  <div className="pt-3 border-t border-zinc-900/10 dark:border-zinc-700 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => openEditEditor(poll)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-500 bg-white dark:bg-[#1B1317] text-[11px] font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-85 disabled:opacity-40"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit
-                    </button>
+                  {/* Quick Live Poll Update & Protection Controls */}
+                  <div className="space-y-2.5 pt-3 border-t border-zinc-900/10 dark:border-zinc-700">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openEditEditor(poll)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" /> {poll.status === 'active' ? 'Update Live' : 'Edit'}
+                      </button>
 
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handlePinToggle(poll)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-500 bg-white dark:bg-[#1B1317] text-[11px] font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-85 disabled:opacity-40"
-                    >
-                      {poll.pinned ? (
-                        <>
-                          <PinOff className="w-3.5 h-3.5" /> Unpin
-                        </>
-                      ) : (
-                        <>
-                          <Pin className="w-3.5 h-3.5" /> Pin Home
-                        </>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleExtendDeadline(poll, 24)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-800 dark:text-zinc-100 hover:opacity-85 disabled:opacity-40 cursor-pointer"
+                        title="Extend closing deadline by +24 hours and keep live"
+                      >
+                        <Clock className="w-3 h-3" /> +24h
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleExtendDeadline(poll, 24 * 7)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-800 dark:text-zinc-100 hover:opacity-85 disabled:opacity-40 cursor-pointer"
+                        title="Extend closing deadline by +7 days and keep live"
+                      >
+                        +7d
+                      </button>
+
+                      {poll.closesAt && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleExtendDeadline(poll, null)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300 hover:opacity-85 disabled:opacity-40 cursor-pointer"
+                          title="Remove expiry date so this poll never closes automatically"
+                        >
+                          No Expiry
+                        </button>
                       )}
-                    </button>
 
-                    {poll.status === 'active' ? (
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => void handleStatusToggle(poll, 'closed')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-500 bg-white dark:bg-[#1B1317] text-[11px] font-extrabold uppercase text-amber-700 dark:text-amber-300 hover:opacity-85 disabled:opacity-40"
+                        onClick={() => void handlePinToggle(poll)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-900 dark:text-zinc-100 hover:opacity-85 disabled:opacity-40 cursor-pointer"
                       >
-                        <Lock className="w-3.5 h-3.5" /> Close
+                        {poll.pinned ? (
+                          <>
+                            <PinOff className="w-3.5 h-3.5" /> Unpin
+                          </>
+                        ) : (
+                          <>
+                            <Pin className="w-3.5 h-3.5" /> Pin
+                          </>
+                        )}
                       </button>
-                    ) : (
+
+                      {poll.status === 'active' ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleStatusToggle(poll, 'closed')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-amber-400/70 dark:border-amber-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-amber-700 dark:text-amber-300 hover:opacity-85 disabled:opacity-40 cursor-pointer"
+                        >
+                          <Lock className="w-3.5 h-3.5" /> Close
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleStatusToggle(poll, 'active')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-emerald-500/70 dark:border-emerald-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300 hover:opacity-85 disabled:opacity-40 cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5" /> Set Live
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShareModalPoll(poll)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-800 dark:text-zinc-100 hover:opacity-85 cursor-pointer"
+                      >
+                        <QrCode className="w-3.5 h-3.5" /> QR &amp; Share
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleExportPollCsv(poll)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-800 dark:text-zinc-100 hover:opacity-85 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> CSV
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleActivity(poll.id)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border text-[10px] font-extrabold uppercase cursor-pointer ${
+                          activityOpen
+                            ? 'site-accent-bg text-white site-ink-border'
+                            : 'border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-zinc-800 dark:text-zinc-100 hover:opacity-85'
+                        }`}
+                      >
+                        <History className="w-3.5 h-3.5" /> Activity
+                      </button>
+
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => void handleStatusToggle(poll, 'active')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-500 bg-white dark:bg-[#1B1317] text-[11px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300 hover:opacity-85 disabled:opacity-40"
+                        onClick={() => duplicatePollToEditor(poll)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-zinc-700 dark:text-zinc-200 hover:opacity-85 disabled:opacity-40 cursor-pointer"
                       >
-                        <Play className="w-3.5 h-3.5" /> Set Live
+                        <Copy className="w-3.5 h-3.5" /> Duplicate
                       </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleArchiveToggle(poll)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[10px] font-extrabold uppercase text-indigo-700 dark:text-indigo-300 hover:opacity-85 disabled:opacity-40 cursor-pointer"
+                        title="Archive without deleting any votes or results"
+                      >
+                        {poll.archived ? (
+                          <>
+                            <ArchiveRestore className="w-3.5 h-3.5" /> Restore
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="w-3.5 h-3.5" /> Archive
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleProtectToggle(poll)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius border text-[10px] font-extrabold uppercase hover:opacity-85 disabled:opacity-40 cursor-pointer ${
+                          isProtected
+                            ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200'
+                            : 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                        }`}
+                        title={
+                          isProtected
+                            ? 'Click to unlock delete protection'
+                            : 'Click to enable Never Auto-Delete lock'
+                        }
+                      >
+                        {isProtected ? (
+                          <>
+                            <Shield className="w-3.5 h-3.5" /> Lock On
+                          </>
+                        ) : (
+                          <>
+                            <ShieldOff className="w-3.5 h-3.5" /> Lock Off
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy || poll.totalVotes === 0}
+                        onClick={() => setConfirmAction({ pollId: poll.id, type: 'reset' })}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 site-btn-radius text-[10px] font-extrabold uppercase text-amber-700 dark:text-amber-400 hover:bg-amber-100/60 dark:hover:bg-amber-950/40 disabled:opacity-35 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Reset Votes
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy || !deleteAllowed}
+                        onClick={() => setConfirmAction({ pollId: poll.id, type: 'delete' })}
+                        title={
+                          deleteAllowed
+                            ? 'Delete this unlocked poll'
+                            : 'Protected from deletion — click Lock On to unlock first'
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1.5 site-btn-radius text-[10px] font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:bg-rose-100/60 dark:hover:bg-rose-950/40 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete
+                      </button>
+                    </div>
+
+                    {activityOpen && (
+                      <div className="bg-white dark:bg-[#1B1317] border border-zinc-300 dark:border-zinc-600 site-btn-radius p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+                          <span className="inline-flex items-center gap-1">
+                            <History className="w-3 h-3 site-accent-text" />
+                            Recent Vote Activity
+                          </span>
+                          <span className="font-mono">{activityItems.length} shown</span>
+                        </div>
+                        {activityLoading ? (
+                          <p className="text-[11px] font-semibold text-zinc-500">Loading activity...</p>
+                        ) : activityItems.length === 0 ? (
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            No recent individual vote events recorded yet.
+                          </p>
+                        ) : (
+                          <div className="max-h-40 overflow-y-auto divide-y divide-zinc-200 dark:divide-zinc-800">
+                            {activityItems.map((item) => {
+                              const optLabel =
+                                poll.options.find((o) => o.id === item.optionId)?.label ||
+                                item.optionId;
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <div className="min-w-0 truncate text-zinc-800 dark:text-zinc-200">
+                                    <span className="font-bold">{item.voterLabel}</span>{' '}
+                                    <span className="text-zinc-500">
+                                      {item.action === 'switched' ? 'switched to' : 'voted for'}
+                                    </span>{' '}
+                                    <span className="font-bold site-accent-text">{optLabel}</span>
+                                  </div>
+                                  <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                                    {formatRelativeVoteTime(item.votedAt)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     )}
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => duplicatePollToEditor(poll)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[11px] font-extrabold uppercase text-zinc-700 dark:text-zinc-200 hover:opacity-85 disabled:opacity-40"
-                    >
-                      <Copy className="w-3.5 h-3.5" /> Duplicate
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy || poll.totalVotes === 0}
-                      onClick={() => setConfirmAction({ pollId: poll.id, type: 'reset' })}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius text-[11px] font-extrabold uppercase text-amber-700 dark:text-amber-400 hover:bg-amber-100/60 dark:hover:bg-amber-950/40 disabled:opacity-35"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" /> Reset Votes
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => setConfirmAction({ pollId: poll.id, type: 'delete' })}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 site-btn-radius text-[11px] font-extrabold uppercase text-rose-700 dark:text-rose-400 hover:bg-rose-100/60 dark:hover:bg-rose-950/40 disabled:opacity-35"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Delete
-                    </button>
                   </div>
                 </div>
               );
@@ -1821,6 +2419,8 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
           </div>
         )}
       </div>
+
+      <PollShareQrModal poll={shareModalPoll} onClose={() => setShareModalPoll(null)} />
     </div>
   );
 };
