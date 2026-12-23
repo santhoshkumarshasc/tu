@@ -81,6 +81,48 @@ export const VotePage: React.FC<VotePageProps> = ({
     void refreshState();
   }, [refreshState, user?.uid]);
 
+  // Fast real-time sync via SSE stream (zero polling overhead) + tab focus refresh
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let source: EventSource | null = null;
+    if (typeof window.EventSource === 'function') {
+      source = new EventSource('/api/voting/stream');
+      source.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data) as {
+            campaignId?: string;
+            optionCounts?: Record<string, number>;
+            totalVotes?: number;
+          };
+          if (!data || !data.campaignId || !data.optionCounts || typeof data.totalVotes !== 'number') {
+            return;
+          }
+          setTallies((prev) => ({
+            ...prev,
+            [data.campaignId as string]: {
+              optionCounts: data.optionCounts as Record<string, number>,
+              totalVotes: Math.max(0, data.totalVotes as number),
+            },
+          }));
+        } catch {
+          // ignore malformed stream packet
+        }
+      };
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshState();
+      }
+    };
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      source?.close();
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [refreshState]);
+
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;

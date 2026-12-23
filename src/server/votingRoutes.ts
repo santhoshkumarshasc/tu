@@ -176,8 +176,82 @@ async function resolveVoterIdentities(
   return { discord, google };
 }
 
+interface VotingSseEvent {
+  type: 'vote' | 'counts' | 'reset';
+  campaignId: string;
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+  updatedAt: string;
+}
+
+const MAX_SSE_CLIENTS = 200;
+const globalForVotingSse = globalThis as unknown as {
+  __tuVotingSseClients?: Set<express.Response>;
+};
+
+function getSseClients(): Set<express.Response> {
+  if (!globalForVotingSse.__tuVotingSseClients) {
+    globalForVotingSse.__tuVotingSseClients = new Set();
+  }
+  return globalForVotingSse.__tuVotingSseClients;
+}
+
+function broadcastVotingTallyUpdate(event: VotingSseEvent): void {
+  const clients = getSseClients();
+  if (clients.size === 0) return;
+  const frame = `data: ${JSON.stringify(event)}\n\n`;
+  for (const client of clients) {
+    try {
+      if (client.writableEnded || client.destroyed) {
+        clients.delete(client);
+        continue;
+      }
+      client.write(frame);
+    } catch {
+      clients.delete(client);
+    }
+  }
+}
+
 export function registerVotingRoutes(app: express.Express, deps: VotingRoutesDeps): void {
   const voteLimiter = deps.createRateLimiter(30, 60_000);
+
+  app.get('/api/voting/stream', (req, res) => {
+    const clients = getSseClients();
+    if (clients.size >= MAX_SSE_CLIENTS) {
+      res.status(503).json({ ok: false, error: 'Live stream busy. Use Refresh Counts.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    res.write(': connected\n\n');
+
+    clients.add(res);
+    const heartbeat = setInterval(() => {
+      if (res.writableEnded || res.destroyed) {
+        clearInterval(heartbeat);
+        clients.delete(res);
+        return;
+      }
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+        clients.delete(res);
+      }
+    }, 25_000);
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      clients.delete(res);
+    };
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+  });
 
   app.get('/api/voting/state', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -292,6 +366,14 @@ export function registerVotingRoutes(app: express.Express, deps: VotingRoutesDep
       return;
     }
 
+    broadcastVotingTallyUpdate({
+      type: 'vote',
+      campaignId,
+      optionCounts: result.optionCounts,
+      totalVotes: result.totalVotes,
+      updatedAt: result.myVote.votedAt,
+    });
+
     res.json({
       ok: true,
       campaignId,
@@ -377,6 +459,15 @@ export function registerVotingRoutes(app: express.Express, deps: VotingRoutesDep
     }
 
     resetCampaignVotes(campaignId);
+    const resetSnap = getVotingStateSnapshot([campaignId], []);
+    const resetTally = resetSnap.tallies[campaignId] || { optionCounts: {}, totalVotes: 0 };
+    broadcastVotingTallyUpdate({
+      type: 'reset',
+      campaignId,
+      optionCounts: resetTally.optionCounts,
+      totalVotes: resetTally.totalVotes,
+      updatedAt: new Date().toISOString(),
+    });
     res.json({ ok: true, campaignId });
   });
 
@@ -418,6 +509,14 @@ export function registerVotingRoutes(app: express.Express, deps: VotingRoutesDep
       res.status(result.status).json({ ok: false, error: result.error });
       return;
     }
+
+    broadcastVotingTallyUpdate({
+      type: 'counts',
+      campaignId: result.campaignId,
+      optionCounts: result.optionCounts,
+      totalVotes: result.totalVotes,
+      updatedAt: new Date().toISOString(),
+    });
 
     res.json({
       ok: true,

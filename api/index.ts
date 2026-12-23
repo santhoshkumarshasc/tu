@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes.js';
 import { registerVotingRoutes } from '../src/server/votingRoutes.js';
+import { getVotingStoreSnapshotForExport } from '../src/server/votingStore.js';
 import {
   discordBotPresence,
   isValidDiscordStreamUrl,
@@ -4916,6 +4917,9 @@ export function createApiApp(): express.Express {
           favoriteMode: p.favoriteMode,
         })),
       },
+      'voting-store': {
+        campaigns: getVotingStoreSnapshotForExport(),
+      },
     };
 
     return {
@@ -5088,6 +5092,19 @@ export function createApiApp(): express.Express {
           payload: {
             verifiedCount: snapshot.stores['verification-roster'].verifiedCount,
             profiles: snapshot.stores['verification-roster'].profiles.slice(0, 250),
+          },
+        },
+        {
+          storeId: 'voting-store',
+          recordCount: snapshot.stores['voting-store'].campaigns.length,
+          source: 'server_resilient_store',
+          payload: {
+            campaignCount: snapshot.stores['voting-store'].campaigns.length,
+            totalVotes: snapshot.stores['voting-store'].campaigns.reduce(
+              (sum, c) => sum + (c.totalVotes || 0),
+              0
+            ),
+            campaigns: snapshot.stores['voting-store'].campaigns,
           },
         },
       ],
