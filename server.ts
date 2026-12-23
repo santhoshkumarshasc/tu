@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './src/server/apiApp';
+import { attachPollWebSocketServer } from './src/server/pollWebSocketServer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,6 +16,7 @@ dotenv.config({ path: path.resolve(__dirname, '.env.supabase'), quiet: true });
 async function startServer() {
   const app = createApiApp();
   const server = http.createServer(app);
+  attachPollWebSocketServer(server);
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

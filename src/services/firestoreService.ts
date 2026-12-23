@@ -3477,6 +3477,24 @@ export async function createCommunityPoll(input: SaveCommunityPollInput): Promis
 
   try {
     await setDoc(doc(db, 'polls', pollId), payload);
+    if (payload.status === 'active') {
+      try {
+        const token = await caller.getIdToken();
+        await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/session`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            action: 'start',
+            closesAtMs: parsed.data.closesAt ? parsed.data.closesAt.getTime() : null,
+          }),
+        });
+      } catch {
+        // Ephemeral session initializes cleanly on first vote or sync
+      }
+    }
     void writeActivityLog({
       category: 'config',
       action: 'Community Poll Created',
@@ -3596,8 +3614,8 @@ export async function updateCommunityPoll(
         actionLinkLabel: (parsed.data.actionLinkLabel || '').trim().slice(0, 40),
         actionLinkUrl: (parsed.data.actionLinkUrl || '').trim().slice(0, 300),
         options: cleanOptions,
-        optionCounts: nextCounts,
-        totalVotes: nextTotal,
+        optionCounts: {},
+        totalVotes: 0,
         status: parsed.data.status,
         pinned: parsed.data.pinned,
         allowChangeVote: parsed.data.allowChangeVote,
@@ -3616,6 +3634,22 @@ export async function updateCommunityPoll(
         updatedAt: serverTimestamp(),
       });
     });
+
+    if (parsed.data.status !== 'active' || parsed.data.archived) {
+      try {
+        const token = await caller.getIdToken();
+        await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/session`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'end' }),
+        });
+      } catch {
+        // Best-effort ephemeral session cleanup
+      }
+    }
 
     void writeActivityLog({
       category: 'config',
@@ -3640,6 +3674,21 @@ export async function setCommunityPollStatus(pollId: string, status: PollStatus)
       updatedBy: caller.uid,
       updatedAt: serverTimestamp(),
     });
+    try {
+      const token = await caller.getIdToken();
+      await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/session`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action: status === 'active' ? 'start' : 'end',
+        }),
+      });
+    } catch {
+      // Best-effort ephemeral session sync
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
   }
@@ -3775,50 +3824,29 @@ export async function resetCommunityPollVotes(pollId: string): Promise<void> {
     throw new Error('Verified administrator sign-in is required.');
   }
   try {
-    const pollRef = doc(db, 'polls', pollId);
-    const snap = await getDoc(pollRef);
-    if (!snap.exists()) throw new Error('Poll not found.');
-    const poll = mapPollDoc(snap.data(), snap.id);
-
-    const zeroCounts: Record<string, number> = {};
-    for (const opt of poll.options) {
-      zeroCounts[opt.id] = 0;
+    const token = await caller.getIdToken();
+    const resp = await fetch(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!resp.ok) {
+      throw new Error('Failed to reset temporary poll votes.');
     }
 
-    const votesSnap = await getDocs(collection(db, 'polls', pollId, 'votes'));
-    const voteDocs = votesSnap.docs;
-    for (let i = 0; i < voteDocs.length; i += 400) {
-      const batch = writeBatch(db);
-      for (const vd of voteDocs.slice(i, i + 400)) {
-        batch.delete(vd.ref);
-      }
-      await batch.commit();
-    }
-
-    await updateDoc(pollRef, {
-      optionCounts: zeroCounts,
+    await updateDoc(doc(db, 'polls', pollId), {
+      optionCounts: {},
       totalVotes: 0,
       updatedBy: caller.uid,
       updatedAt: serverTimestamp(),
     });
 
-    try {
-      const token = await caller.getIdToken();
-      await fetch(`/api/polls/${encodeURIComponent(pollId)}/reset`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-    } catch {
-      // Best-effort server tally reset
-    }
-
     void writeActivityLog({
       category: 'config',
       action: 'Community Poll Votes Reset',
       targetId: pollId,
-      summary: `Reset ${voteDocs.length} vote(s) on poll "${poll.question}".`,
+      summary: `Cleared temporary votes for poll ${pollId}.`,
     }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `polls/${pollId}`);
@@ -3903,15 +3931,6 @@ export async function deleteCommunityPoll(pollId: string): Promise<void> {
       }
     }
 
-    const votesSnap = await getDocs(collection(db, 'polls', pollId, 'votes'));
-    const voteDocs = votesSnap.docs;
-    for (let i = 0; i < voteDocs.length; i += 400) {
-      const batch = writeBatch(db);
-      for (const vd of voteDocs.slice(i, i + 400)) {
-        batch.delete(vd.ref);
-      }
-      await batch.commit();
-    }
     await deleteDoc(pollRef);
     try {
       const token = await caller.getIdToken();
@@ -3922,7 +3941,7 @@ export async function deleteCommunityPoll(pollId: string): Promise<void> {
         },
       });
     } catch {
-      // Best-effort server tally cleanup
+      // Best-effort ephemeral session cleanup
     }
     void writeActivityLog({
       category: 'config',
@@ -3947,15 +3966,15 @@ export function mergePollWithTallies(
   poll: CommunityPoll,
   serverTally?: PollServerTally | null
 ): CommunityPoll {
-  if (!serverTally) return poll;
+  // Single source of truth: ONLY live ephemeral server tallies (zero permanent DB vote accumulation)
   const mergedCounts: Record<string, number> = {};
   let mergedTotal = 0;
   for (const opt of poll.options) {
-    const baseCount = Math.max(0, Math.floor(Number(poll.optionCounts[opt.id] ?? 0) || 0));
-    const ipCount = Math.max(0, Math.floor(Number(serverTally.optionCounts[opt.id] ?? 0) || 0));
-    const sum = baseCount + ipCount;
-    mergedCounts[opt.id] = sum;
-    mergedTotal += sum;
+    const liveCount = serverTally
+      ? Math.max(0, Math.floor(Number(serverTally.optionCounts[opt.id] ?? 0) || 0))
+      : 0;
+    mergedCounts[opt.id] = liveCount;
+    mergedTotal += liveCount;
   }
   return {
     ...poll,
@@ -3980,7 +3999,6 @@ export async function fetchPublicPollState(): Promise<{
     }
     const resp = await fetch('/api/polls/state', {
       cache: 'no-store',
-      credentials: 'include',
       headers,
     });
     if (!resp.ok) {
@@ -4013,24 +4031,57 @@ export function subscribeToLivePollStream(callbacks: {
   onUpdate: (update: LivePollVoteUpdatePayload) => void;
   onReconnect?: () => void;
 }): () => void {
-  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
-    const fallbackTimer =
-      typeof window !== 'undefined' && callbacks.onReconnect
-        ? window.setInterval(() => callbacks.onReconnect?.(), 10_000)
-        : null;
-    return () => {
-      if (fallbackTimer !== null) {
-        window.clearInterval(fallbackTimer);
-      }
-    };
+  if (typeof window === 'undefined') {
+    return () => {};
   }
 
   let closed = false;
+  let ws: WebSocket | null = null;
   let source: EventSource | null = null;
   let reconnectTimer: number | null = null;
   let fallbackPollTimer: number | null = null;
+  let wsPingTimer: number | null = null;
   let hasConnectedOnce = false;
   let reconnectAttempts = 0;
+  let wsFailedCount = 0;
+
+  const clearTimers = () => {
+    if (fallbackPollTimer !== null) {
+      window.clearInterval(fallbackPollTimer);
+      fallbackPollTimer = null;
+    }
+    if (wsPingTimer !== null) {
+      window.clearInterval(wsPingTimer);
+      wsPingTimer = null;
+    }
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const closeConnections = () => {
+    if (ws) {
+      try {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        ws.close();
+      } catch {
+        // ignore
+      }
+      ws = null;
+    }
+    if (source) {
+      try {
+        source.close();
+      } catch {
+        // ignore
+      }
+      source = null;
+    }
+  };
 
   const stopFallbackPoll = () => {
     if (fallbackPollTimer !== null) {
@@ -4048,42 +4099,52 @@ export function subscribeToLivePollStream(callbacks: {
     }, 10_000);
   };
 
-  const scheduleReconnect = () => {
+  const handleOpen = () => {
+    reconnectAttempts = 0;
+    stopFallbackPoll();
+    if (hasConnectedOnce) {
+      callbacks.onReconnect?.();
+    }
+    hasConnectedOnce = true;
+  };
+
+  const scheduleReconnect = (useSseFallback: boolean) => {
     if (closed) return;
-    if (source) {
-      source.close();
-      source = null;
+    closeConnections();
+    if (wsPingTimer !== null) {
+      window.clearInterval(wsPingTimer);
+      wsPingTimer = null;
     }
     startFallbackPoll();
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
     }
-    const delayMs = Math.min(15_000, 2000 * Math.pow(1.5, Math.min(reconnectAttempts, 6)));
+    const delayMs = Math.min(15_000, 1200 * Math.pow(1.5, Math.min(reconnectAttempts, 6)));
     reconnectAttempts += 1;
-    reconnectTimer = window.setTimeout(connect, delayMs);
+    reconnectTimer = window.setTimeout(() => {
+      if (useSseFallback) {
+        connectSse();
+      } else {
+        connectWebSocket();
+      }
+    }, delayMs);
   };
 
-  const connect = () => {
+  const connectSse = () => {
     if (closed) return;
-    if (source) {
-      source.close();
-      source = null;
+    if (typeof EventSource === 'undefined') {
+      startFallbackPoll();
+      return;
     }
+    closeConnections();
     try {
       source = new EventSource('/api/polls/stream');
     } catch {
-      scheduleReconnect();
+      scheduleReconnect(true);
       return;
     }
 
-    source.addEventListener('open', () => {
-      reconnectAttempts = 0;
-      stopFallbackPoll();
-      if (hasConnectedOnce) {
-        callbacks.onReconnect?.();
-      }
-      hasConnectedOnce = true;
-    });
+    source.addEventListener('open', handleOpen);
 
     source.addEventListener('snapshot', (ev) => {
       try {
@@ -4111,23 +4172,85 @@ export function subscribeToLivePollStream(callbacks: {
 
     source.onerror = () => {
       if (closed) return;
-      scheduleReconnect();
+      scheduleReconnect(wsFailedCount >= 2);
     };
   };
 
-  connect();
+  const connectWebSocket = () => {
+    if (closed) return;
+    if (typeof WebSocket === 'undefined') {
+      connectSse();
+      return;
+    }
+    closeConnections();
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/api/polls/ws`;
+    let opened = false;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      wsFailedCount += 1;
+      connectSse();
+      return;
+    }
+
+    ws.onopen = () => {
+      opened = true;
+      wsFailedCount = 0;
+      handleOpen();
+      if (wsPingTimer !== null) {
+        window.clearInterval(wsPingTimer);
+      }
+      wsPingTimer = window.setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send('ping');
+          } catch {
+            // ignore
+          }
+        }
+      }, 20_000);
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const frame = JSON.parse(String(ev.data)) as {
+          type?: string;
+          data?: {
+            tallies?: Record<string, PollServerTally>;
+          } & Partial<LivePollVoteUpdatePayload>;
+        };
+        if (frame.type === 'snapshot' && frame.data?.tallies && typeof frame.data.tallies === 'object') {
+          callbacks.onSnapshot(frame.data.tallies);
+        } else if (frame.type === 'update' && frame.data?.pollId) {
+          callbacks.onUpdate(frame.data as LivePollVoteUpdatePayload);
+        }
+      } catch {
+        // Ignore malformed WS frame
+      }
+    };
+
+    ws.onclose = () => {
+      if (closed) return;
+      if (!opened) {
+        wsFailedCount += 1;
+        connectSse();
+        return;
+      }
+      scheduleReconnect(false);
+    };
+
+    ws.onerror = () => {
+      // onclose handles fallback / reconnect cleanly
+    };
+  };
+
+  connectWebSocket();
 
   return () => {
     closed = true;
-    stopFallbackPoll();
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    if (source) {
-      source.close();
-      source = null;
-    }
+    clearTimers();
+    closeConnections();
   };
 }
 
@@ -4151,7 +4274,6 @@ export async function castIpCommunityPollVote(
   }
   const resp = await fetch(`/api/polls/${encodeURIComponent(pollId)}/vote`, {
     method: 'POST',
-    credentials: 'include',
     headers,
     body: JSON.stringify({ optionId }),
   });

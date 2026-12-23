@@ -234,17 +234,6 @@ interface StoreDescriptor {
 
 const KNOWN_STORES: readonly StoreDescriptor[] = [
   {
-    id: 'poll-votes',
-    label: 'Poll Votes & Receipts',
-    fileName: 'poll-votes.json',
-    summarize: (d) => {
-      const polls = d.polls && typeof d.polls === 'object' ? Object.values(d.polls as Record<string, { totalVotes?: number }>) : [];
-      const votes = polls.reduce((sum, p) => sum + (Number(p?.totalVotes) || 0), 0);
-      const hist = Array.isArray(d.voteHistory) ? d.voteHistory.length : 0;
-      return `${polls.length} poll${polls.length === 1 ? '' : 's'} · ${votes} vote${votes === 1 ? '' : 's'} · ${hist} history`;
-    },
-  },
-  {
     id: 'login-users',
     label: 'Portal Login Users',
     fileName: 'login-users.json',

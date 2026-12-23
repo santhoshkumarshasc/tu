@@ -897,10 +897,7 @@ service cloud.firestore {
         existing().protectedFromDelete == false;
 
       match /votes/{voteId} {
-        allow get: if isValidId(pollId) && isValidId(voteId) && isPollAdmin();
-        allow list: if isValidId(pollId) && isPollAdmin();
-        allow delete: if isValidId(pollId) && isValidId(voteId) && isPollAdmin();
-        allow create, update: if false;
+        allow read, write: if false;
       }
     }
 

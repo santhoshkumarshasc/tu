@@ -28,24 +28,16 @@ import {
 import {
   adjustPollOptionVotes,
   castPollVote,
-  exportCanonicalPollVotes,
+  endPollSession,
   getAllPollTalliesSnapshot,
   getPublicPollStateForVoter,
-  getRecentPollVotesSnapshot,
-  mergeCanonicalPollVotesFromRemote,
   resetPollVotesInStore,
+  startPollSession,
   subscribeToPollVoteUpdates,
 } from '../src/server/pollVoteStore.js';
 import {
   checkPortalStoreSnapshotsReady,
-  checkSupabaseVoteDbHealth,
-  deleteSupabasePollVoteIds,
-  fetchAllSupabaseVoteSnapshot,
-  pushBulkVotesToSupabase,
   pushPortalStoreSnapshotToSupabase,
-  resetSupabasePollVotes,
-  resolveSupabaseVoteDbConfig,
-  upsertSupabasePollVote,
 } from '../src/server/supabaseVoteDb.js';
 import {
   computePayloadDigest,
@@ -1204,20 +1196,6 @@ export function createApiApp(): express.Express {
     }
 
     return { url: '', source: 'unset' };
-  }
-
-  if (resolveSupabaseVoteDbConfig() && !process.env.VERCEL) {
-    void fetchAllSupabaseVoteSnapshot()
-      .then((snap) => {
-        if (snap.ok && snap.votes.length > 0) {
-          mergeCanonicalPollVotesFromRemote({
-            votes: snap.votes,
-            aliases: snap.aliases,
-            history: snap.history,
-          });
-        }
-      })
-      .catch(() => undefined);
   }
 
   const startupEnvBotToken =
@@ -5047,37 +5025,17 @@ export function createApiApp(): express.Express {
     }
   }
 
-  const POLL_VOTER_COOKIE = 'tu_poll_voter';
+  const LEGACY_POLL_VOTER_COOKIE = 'tu_poll_voter';
 
-  function isHttpsRequest(req: express.Request): boolean {
-    const proto = typeof req.headers['x-forwarded-proto'] === 'string'
-      ? req.headers['x-forwarded-proto'].split(',')[0]?.trim().toLowerCase()
-      : '';
-    return proto === 'https' || req.secure;
-  }
-
-  function resolveOrIssuePollVoterToken(req: express.Request, res: express.Response): string {
-    const existing = typeof req.cookies?.[POLL_VOTER_COOKIE] === 'string'
-      ? String(req.cookies[POLL_VOTER_COOKIE]).trim()
-      : '';
-    if (/^[a-zA-Z0-9_-]{24,96}$/.test(existing)) {
-      return existing;
+  function clearLegacyPollVoterCookie(req: express.Request, res: express.Response): void {
+    if (req.cookies?.[LEGACY_POLL_VOTER_COOKIE]) {
+      res.clearCookie(LEGACY_POLL_VOTER_COOKIE, { path: '/' });
     }
-    const freshToken = crypto.randomBytes(24).toString('base64url');
-    const secure = isHttpsRequest(req);
-    res.cookie(POLL_VOTER_COOKIE, freshToken, {
-      httpOnly: true,
-      secure,
-      sameSite: secure ? 'none' : 'lax',
-      path: '/',
-      maxAge: 365 * 24 * 60 * 60 * 1000,
-    });
-    return freshToken;
   }
 
   app.get('/api/polls/state', async (req, res) => {
+    clearLegacyPollVoterCookie(req, res);
     const clientIp = extractTrustedClientIp(req);
-    const voterToken = resolveOrIssuePollVoterToken(req, res);
     const verifiedUser = req.headers.authorization?.startsWith('Bearer ')
       ? await verifyBearerToken(req)
       : null;
@@ -5093,7 +5051,6 @@ export function createApiApp(): express.Express {
     }
     const state = getPublicPollStateForVoter({
       rawClientIp: clientIp,
-      voterToken,
       userUid: verifiedUser?.uid,
     });
     res.setHeader('Cache-Control', 'no-store');
@@ -5101,22 +5058,19 @@ export function createApiApp(): express.Express {
       ok: true,
       tallies: state.tallies,
       myVotes: state.myVotes,
-      recentVotes: state.recentVotes,
+      recentVotes: [],
     });
   });
 
   app.get('/api/polls/votes', (req, res) => {
     const rawPollId = typeof req.query.pollId === 'string' ? req.query.pollId.trim() : '';
-    const pollId = rawPollId && /^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId) ? rawPollId : undefined;
-    const rawLimit = Number(req.query.limit ?? 60);
-    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.floor(rawLimit))) : 60;
-    const votes = getRecentPollVotesSnapshot(pollId, limit);
+    const pollId = rawPollId && /^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId) ? rawPollId : null;
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
-      pollId: pollId || null,
-      count: votes.length,
-      votes,
+      pollId,
+      count: 0,
+      votes: [],
     });
   });
 
@@ -5144,7 +5098,7 @@ export function createApiApp(): express.Express {
 
     writeEvent('snapshot', {
       tallies: getAllPollTalliesSnapshot(),
-      recentVotes: getRecentPollVotesSnapshot(undefined, 60),
+      recentVotes: [],
       updatedAt: new Date().toISOString(),
     });
 
@@ -5199,16 +5153,18 @@ export function createApiApp(): express.Express {
       return;
     }
     if (pollMeta.status !== 'active') {
+      endPollSession(pollId);
       res.status(400).json({ error: 'Voting on this poll has closed.' });
       return;
     }
     if (pollMeta.closesAtMs !== null && pollMeta.closesAtMs <= Date.now()) {
+      endPollSession(pollId);
       res.status(400).json({ error: 'This poll has reached its closing time.' });
       return;
     }
 
+    clearLegacyPollVoterCookie(req, res);
     const clientIp = extractTrustedClientIp(req);
-    const voterToken = resolveOrIssuePollVoterToken(req, res);
     const verifiedUser = req.headers.authorization?.startsWith('Bearer ')
       ? await verifyBearerToken(req)
       : null;
@@ -5226,7 +5182,7 @@ export function createApiApp(): express.Express {
 
     const receiptTag = crypto
       .createHash('sha256')
-      .update(`${pollId}:${verifiedUser?.uid || voterToken || clientIp}`)
+      .update(`${pollId}:${verifiedUser?.uid || clientIp}`)
       .digest('hex')
       .slice(0, 4)
       .toUpperCase();
@@ -5241,13 +5197,14 @@ export function createApiApp(): express.Express {
       optionId: parsedBody.data.optionId,
       identity: {
         rawClientIp: clientIp,
-        voterToken,
         userUid: verifiedUser?.uid,
         voterKind,
         voterLabel,
       },
       validOptionIds: pollMeta.optionIds,
       allowChangeVote: pollMeta.allowChangeVote,
+      closesAtMs: pollMeta.closesAtMs,
+      status: pollMeta.status,
     });
 
     if (!result.ok) {
@@ -5281,22 +5238,8 @@ export function createApiApp(): express.Express {
       });
     }
 
-    if (resolveSupabaseVoteDbConfig() && result.voteId) {
-      void upsertSupabasePollVote({
-        pollId,
-        voteId: result.voteId,
-        optionId: parsedBody.data.optionId,
-        identityKeys: result.identityKeys,
-        voteEvent: result.voteEvent,
-      }).then((sbRes) => {
-        if (!sbRes.ok) {
-          console.warn('[supabase-votes] Vote sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
-        }
-      }).catch(() => undefined);
-    }
-
-    const { voteId: _voteId, identityKeys: _identityKeys, ...publicResult } = result;
-    res.json(publicResult);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
   });
 
   app.get('/api/admin/polls/supabase-status', async (req, res) => {
@@ -5309,14 +5252,13 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
-    const health = await checkSupabaseVoteDbHealth();
-    const localTallies = getAllPollTalliesSnapshot();
-    const localVoteCount = Object.values(localTallies).reduce((acc, t) => acc + t.totalVotes, 0);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      ok: true,
-      ...health,
-      localVoteCount,
+    res.status(410).json({
+      ok: false,
+      configured: false,
+      tablesReady: false,
+      localVoteCount: 0,
+      error: 'Permanent database vote storage has been removed. Live voting now uses ephemeral in-memory sessions.',
     });
   });
 
@@ -5330,48 +5272,51 @@ export function createApiApp(): express.Express {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
-    const health = await checkSupabaseVoteDbHealth();
-    if (!health.tablesReady) {
-      res.status(health.configured ? 503 : 400).json({
-        ok: false,
-        ...health,
-        error: health.error || 'Supabase voting tables are not ready yet.',
-      });
-      return;
-    }
-
-    const pulled = await fetchAllSupabaseVoteSnapshot();
-    let addedVotes = 0;
-    let updatedVotes = 0;
-    if (pulled.ok && pulled.votes.length > 0) {
-      const merged = mergeCanonicalPollVotesFromRemote({
-        votes: pulled.votes,
-        aliases: pulled.aliases,
-        history: pulled.history,
-      });
-      addedVotes = merged.addedVotes;
-      updatedVotes = merged.updatedVotes;
-    }
-
-    const exported = exportCanonicalPollVotes();
-    const pushed = await pushBulkVotesToSupabase(exported);
-    if (!pushed.ok) {
-      res.status(502).json({
-        ok: false,
-        error: pushed.error || 'Failed pushing local votes to Supabase.',
-        addedVotes,
-        updatedVotes,
-      });
-      return;
-    }
-
-    res.json({
-      ok: true,
-      addedVotes,
-      updatedVotes,
-      pushedVotes: pushed.pushedVotes,
-      localVoteCount: exported.votes.length,
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(410).json({
+      ok: false,
+      error: 'Permanent database vote syncing has been disabled. Votes are kept only in temporary memory during active polls.',
     });
+  });
+
+  const adminPollSessionSchema = z.object({
+    action: z.enum(['start', 'end', 'reset']),
+    closesAtMs: z.number().finite().nullable().optional(),
+  });
+
+  app.post('/api/admin/polls/:pollId/session', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const pollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+    const parsedBody = adminPollSessionSchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      res.status(400).json({ error: getFirstZodError(parsedBody) });
+      return;
+    }
+
+    const { action, closesAtMs } = parsedBody.data;
+    if (action === 'start') {
+      const tally = startPollSession(pollId, {
+        closesAtMs: closesAtMs ?? null,
+        reset: false,
+      });
+      res.json({ ok: true, pollId, action, tally: tally || { optionCounts: {}, totalVotes: 0 } });
+      return;
+    }
+    if (action === 'end') {
+      endPollSession(pollId);
+      res.json({ ok: true, pollId, action, tally: { optionCounts: {}, totalVotes: 0 } });
+      return;
+    }
+    resetPollVotesInStore(pollId);
+    res.json({ ok: true, pollId, action, tally: { optionCounts: {}, totalVotes: 0 } });
   });
 
   const pollAlertUpdateSchema = z.object({
@@ -5756,14 +5701,6 @@ export function createApiApp(): express.Express {
     }
     resetPollVotesInStore(pollId);
 
-    if (resolveSupabaseVoteDbConfig()) {
-      void resetSupabasePollVotes(pollId).then((sbRes) => {
-        if (!sbRes.ok) {
-          console.warn('[supabase-votes] Reset sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
-        }
-      }).catch(() => undefined);
-    }
-
     const pollAlertCfg = getPollAlertConfig();
     if (pollAlertCfg.enabled && pollAlertCfg.notifyOnReset) {
       const origin = resolveAppOrigin(req);
@@ -5842,31 +5779,12 @@ export function createApiApp(): express.Express {
       optionId,
       delta,
       validOptionIds: effectiveValidOptionIds,
+      closesAtMs: pollMeta?.closesAtMs ?? null,
     });
 
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
-    }
-
-    if (resolveSupabaseVoteDbConfig() && result.appliedDelta !== 0) {
-      if (result.addedVotes.length > 0) {
-        void pushBulkVotesToSupabase({
-          votes: result.addedVotes,
-          aliases: [],
-          history: [],
-        }).then((sbRes) => {
-          if (!sbRes.ok) {
-            console.warn('[supabase-votes] Adjust increase sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
-          }
-        }).catch(() => undefined);
-      } else if (result.removedVoteIds.length > 0) {
-        void deleteSupabasePollVoteIds(pollId, result.removedVoteIds).then((sbRes) => {
-          if (!sbRes.ok) {
-            console.warn('[supabase-votes] Adjust decrease sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
-          }
-        }).catch(() => undefined);
-      }
     }
 
     res.json({
@@ -5884,15 +5802,9 @@ export function createApiApp(): express.Express {
     const loginUsers = loginSnapshot.users;
     const mcLeaderboard = getSyncedLeaderboard();
     const verifiedProfiles = getAllVerifiedProfiles();
-    const pollTallies = getAllPollTalliesSnapshot();
-    const recentVotes = getRecentPollVotesSnapshot(undefined, 40);
     const pollAlerts = getPollAlertAdminSnapshot();
 
     const stores = {
-      'poll-votes': {
-        pollTallies,
-        recentVotes,
-      },
       'login-users': {
         totalUsers: loginSnapshot.counts.total,
         byProvider: {
@@ -5983,7 +5895,6 @@ export function createApiApp(): express.Express {
     if (sbStatus.ready) {
       const snapshot = buildRedactedServerSnapshot();
       const cloudEntries: Array<[string, unknown]> = [
-        ['poll-votes', snapshot.stores['poll-votes']],
         [
           'login-users',
           {
@@ -6107,24 +6018,12 @@ export function createApiApp(): express.Express {
     const snapshot = buildRedactedServerSnapshot();
     const mcLeaderboard = snapshot.stores['mc-leaderboard'];
 
-    const pollCount = Object.keys(snapshot.stores['poll-votes'].pollTallies || {}).length;
-    const totalVotes = Object.values(snapshot.stores['poll-votes'].pollTallies || {}).reduce(
-      (sum, t) => sum + (Number(t?.totalVotes) || 0),
-      0
-    );
-
     const pushRes = await pushStoreSnapshotsToFirebaseFirestore({
       projectId: firebaseConfig.projectId,
       databaseId: dbId,
       idToken: authResult.caller.idToken,
       uid: authResult.caller.uid,
       snapshots: [
-        {
-          storeId: 'poll-votes',
-          recordCount: pollCount + totalVotes,
-          source: 'server_resilient_store',
-          payload: snapshot.stores['poll-votes'] as unknown as Record<string, unknown>,
-        },
         {
           storeId: 'login-users',
           recordCount: snapshot.stores['login-users'].totalUsers,
