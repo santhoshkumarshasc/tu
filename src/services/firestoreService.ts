@@ -3646,6 +3646,67 @@ export async function resetCommunityPollVotes(pollId: string): Promise<void> {
   }
 }
 
+export async function adjustAdminPollOptionVotes(
+  pollId: string,
+  optionId: string,
+  delta: number,
+  validOptionIds?: string[]
+): Promise<{
+  pollId: string;
+  optionId: string;
+  appliedDelta: number;
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+}> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+
+  const token = await caller.getIdToken();
+  const resp = await fetch(`/api/admin/polls/${encodeURIComponent(pollId)}/adjust-votes`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      optionId,
+      delta,
+      ...(Array.isArray(validOptionIds) && validOptionIds.length > 0 ? { validOptionIds } : {}),
+    }),
+  });
+
+  let data: {
+    ok?: boolean;
+    error?: string;
+    pollId?: string;
+    optionId?: string;
+    appliedDelta?: number;
+    optionCounts?: Record<string, number>;
+    totalVotes?: number;
+  } = {};
+  try {
+    data = (await resp.json()) as typeof data;
+  } catch {
+    // ignore malformed JSON
+  }
+
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Unable to update poll option votes.');
+  }
+
+  return {
+    pollId: data.pollId || pollId,
+    optionId: data.optionId || optionId,
+    appliedDelta: typeof data.appliedDelta === 'number' ? data.appliedDelta : delta,
+    optionCounts:
+      data.optionCounts && typeof data.optionCounts === 'object' ? data.optionCounts : {},
+    totalVotes:
+      typeof data.totalVotes === 'number' && Number.isFinite(data.totalVotes) ? data.totalVotes : 0,
+  };
+}
+
 export async function deleteCommunityPoll(pollId: string): Promise<void> {
   const caller = auth.currentUser;
   if (!caller || !caller.emailVerified) {

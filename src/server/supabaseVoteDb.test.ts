@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   aggregateSupabaseVoteRows,
   checkSupabaseVoteDbHealth,
+  deleteSupabasePollVoteIds,
   isValidSupabaseUrl,
+  readSupabaseEnvFile,
   resolveSupabaseVoteDbConfig,
   upsertSupabasePollVote,
 } from './supabaseVoteDb';
@@ -101,4 +106,68 @@ test('upsertSupabasePollVote posts vote, aliases, and history using apikey heade
   assert.match(calls[0].url, /\/rest\/v1\/poll_votes\?on_conflict=poll_id,vote_id$/);
   assert.match(calls[1].url, /\/rest\/v1\/poll_vote_aliases\?on_conflict=poll_id,identity_key$/);
   assert.match(calls[2].url, /\/rest\/v1\/poll_vote_history$/);
+});
+
+test('deleteSupabasePollVoteIds deletes vote and alias rows via PostgREST in batches', async () => {
+  const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+  const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      headers: (init?.headers as Record<string, string>) || {},
+    });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+
+  const res = await deleteSupabasePollVoteIds(
+    'poll_1',
+    ['v_adm_111122223333', 'v_adm_444455556666', 'invalid vote id'],
+    mockFetch,
+    {
+      SUPABASE_URL: 'https://mjzwjpdijyovogpaucyn.supabase.co',
+      SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_testKeyValue123456',
+    }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.deletedVotes, 2);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].method, 'DELETE');
+  assert.match(calls[0].url, /\/rest\/v1\/poll_votes\?poll_id=eq\.poll_1&vote_id=/);
+  assert.match(calls[1].url, /\/rest\/v1\/poll_vote_aliases\?poll_id=eq\.poll_1&vote_id=/);
+});
+
+test('readSupabaseEnvFile loads only Supabase keys from separate env file and lets process env override', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tu-sb-env-'));
+  const envFile = path.join(tmpDir, '.env.supabase');
+  fs.writeFileSync(
+    envFile,
+    [
+      'SUPABASE_URL=https://mjzwjpdijyovogpaucyn.supabase.co',
+      'SUPABASE_PUBLISHABLE_KEY=sb_publishable_fileKeyValue123456',
+      'UNRELATED_SECRET=should_be_ignored',
+    ].join('\n'),
+    'utf-8'
+  );
+
+  try {
+    const parsed = readSupabaseEnvFile(envFile);
+    assert.equal(parsed.SUPABASE_URL, 'https://mjzwjpdijyovogpaucyn.supabase.co');
+    assert.equal(parsed.SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_fileKeyValue123456');
+    assert.equal('UNRELATED_SECRET' in parsed, false);
+
+    const resolvedFromFile = resolveSupabaseVoteDbConfig({}, envFile);
+    assert.ok(resolvedFromFile);
+    assert.equal(resolvedFromFile.keyType, 'publishable');
+    assert.equal(resolvedFromFile.apiKey, 'sb_publishable_fileKeyValue123456');
+
+    const overriddenByHost = resolveSupabaseVoteDbConfig(
+      { SUPABASE_SECRET_KEY: 'sb_secret_hostOverride123456' },
+      envFile
+    );
+    assert.ok(overriddenByHost);
+    assert.equal(overriddenByHost.keyType, 'secret');
+    assert.equal(overriddenByHost.apiKey, 'sb_secret_hostOverride123456');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

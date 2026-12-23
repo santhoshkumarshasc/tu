@@ -166,3 +166,12 @@ export function formatRelativeVoteTime(iso: string, nowMs = Date.now()): string 
   const diffDay = Math.floor(diffHr / 24);
   return `${diffDay}d ago`;
 }
+
+export function sanitizeCustomVoteStep(rawValue: unknown): number {
+  const num = typeof rawValue === 'number' ? rawValue : Number(String(rawValue ?? '').trim());
+  if (!Number.isFinite(num)) return 1;
+  const rounded = Math.floor(num);
+  if (rounded < 1) return 1;
+  if (rounded > 1000) return 1000;
+  return rounded;
+}

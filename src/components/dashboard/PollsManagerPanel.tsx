@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Link2,
   Lock,
+  Minus,
   Palette,
   Pin,
   PinOff,
@@ -17,6 +18,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -38,6 +40,7 @@ import {
   type PollTextTone,
 } from '../../types';
 import {
+  adjustAdminPollOptionVotes,
   createCommunityPoll,
   deleteCommunityPoll,
   resetCommunityPollVotes,
@@ -45,6 +48,7 @@ import {
   toggleCommunityPollPinned,
   updateCommunityPoll,
 } from '../../services/firestoreService';
+import { sanitizeCustomVoteStep } from '../../utils/pollVoting';
 import { normalizePollCustomSlug } from '../../validation/schemas';
 import { EmojiPickerButton } from '../EmojiPickerButton';
 import { ImageUploadField } from '../ImageUploadField';
@@ -148,6 +152,39 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
   } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [voteStepByPoll, setVoteStepByPoll] = useState<Record<string, string>>({});
+  const [customStepOpenByPoll, setCustomStepOpenByPoll] = useState<Record<string, boolean>>({});
+  const [adjustingOptKey, setAdjustingOptKey] = useState<string | null>(null);
+
+  const handleAdjustOptionVotes = async (
+    poll: CommunityPoll,
+    opt: PollOption,
+    direction: 1 | -1
+  ) => {
+    const step = sanitizeCustomVoteStep(voteStepByPoll[poll.id] ?? '1');
+    const delta = direction * step;
+    const lockKey = `${poll.id}:${opt.id}`;
+    setAdjustingOptKey(lockKey);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const validOptionIds = poll.options.map((o) => o.id);
+      const res = await adjustAdminPollOptionVotes(poll.id, opt.id, delta, validOptionIds);
+      await onPollVotesChanged?.();
+      if (res.appliedDelta > 0) {
+        setStatusMessage(`Added +${res.appliedDelta} vote${res.appliedDelta === 1 ? '' : 's'} to "${opt.label}".`);
+      } else if (res.appliedDelta < 0) {
+        const removed = Math.abs(res.appliedDelta);
+        setStatusMessage(`Removed ${removed} vote${removed === 1 ? '' : 's'} from "${opt.label}".`);
+      } else {
+        setStatusMessage(`"${opt.label}" already has 0 votes.`);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to adjust option votes.');
+    } finally {
+      setAdjustingOptKey(null);
+    }
+  };
 
   const copyShareUrl = (slugOrId: string) => {
     const cleanKey = (slugOrId || '').trim();
@@ -1406,49 +1443,153 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
                       </div>
                     </div>
 
-                    {/* Mini Option Counts */}
-                    <div className="space-y-1.5">
-                      {poll.options.map((opt) => {
-                        const cnt = poll.optionCounts[opt.id] ?? 0;
-                        const pct =
-                          poll.totalVotes > 0 ? Math.round((cnt / poll.totalVotes) * 100) : 0;
-                        return (
-                          <div key={opt.id} className="space-y-1">
-                            <div className="flex items-center justify-between text-xs font-bold text-zinc-800 dark:text-zinc-200">
-                              <span className="truncate flex items-center gap-1.5">
-                                {opt.imageUrl ? (
-                                  <img
-                                    src={opt.imageUrl}
-                                    alt=""
-                                    className="w-4 h-4 rounded object-cover shrink-0"
-                                  />
-                                ) : opt.emoji ? (
-                                  <span className="leading-none shrink-0">{opt.emoji}</span>
-                                ) : (
-                                  <span
-                                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                                    style={{ backgroundColor: opt.color }}
-                                  />
-                                )}
-                                <span className="whitespace-pre-line break-words">{opt.label}</span>
-                              </span>
-                              <span className="font-mono tabular-nums shrink-0 ml-2">
-                                {cnt} ({pct}%)
-                              </span>
-                            </div>
-                            <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
-                              <div
-                                className="h-full rounded-full transition-transform duration-300 origin-left"
-                                style={{
-                                  width: '100%',
-                                  transform: `scaleX(${pct / 100})`,
-                                  backgroundColor: opt.color,
-                                }}
-                              />
-                            </div>
+                    {/* Mini Option Counts + Custom Admin Vote Adjustment */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                          Option Tallies &amp; Manual Adjust
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomStepOpenByPoll((prev) => ({
+                              ...prev,
+                              [poll.id]: !prev[poll.id],
+                            }))
+                          }
+                          aria-expanded={Boolean(customStepOpenByPoll[poll.id])}
+                          className={`inline-flex items-center gap-1 px-2 py-1 site-btn-radius border text-[10px] font-extrabold uppercase cursor-pointer transition-colors ${
+                            customStepOpenByPoll[poll.id]
+                              ? 'site-accent-bg text-white site-ink-border'
+                              : 'border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-zinc-700 dark:text-zinc-200 hover:opacity-85'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          Custom Step: ±{sanitizeCustomVoteStep(voteStepByPoll[poll.id] ?? '1')}
+                        </button>
+                      </div>
+
+                      {customStepOpenByPoll[poll.id] && (
+                        <div className="bg-white dark:bg-[#1B1317] border border-zinc-300 dark:border-zinc-600 site-btn-radius p-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-[11px] font-bold text-zinc-700 dark:text-zinc-200">
+                            <span>Custom Votes:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={1000}
+                              value={voteStepByPoll[poll.id] ?? '1'}
+                              onChange={(e) =>
+                                setVoteStepByPoll((prev) => ({
+                                  ...prev,
+                                  [poll.id]: e.target.value,
+                                }))
+                              }
+                              onBlur={() =>
+                                setVoteStepByPoll((prev) => ({
+                                  ...prev,
+                                  [poll.id]: String(sanitizeCustomVoteStep(prev[poll.id] ?? '1')),
+                                }))
+                              }
+                              aria-label={`Custom vote adjustment amount for ${poll.question}`}
+                              className="w-20 site-btn-radius border border-zinc-300 dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] px-2 py-1 text-xs font-mono font-bold text-zinc-900 dark:text-zinc-100"
+                            />
+                          </label>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {[1, 5, 10, 25, 50].map((presetVal) => {
+                              const currentVal = sanitizeCustomVoteStep(voteStepByPoll[poll.id] ?? '1');
+                              return (
+                                <button
+                                  key={presetVal}
+                                  type="button"
+                                  onClick={() =>
+                                    setVoteStepByPoll((prev) => ({
+                                      ...prev,
+                                      [poll.id]: String(presetVal),
+                                    }))
+                                  }
+                                  className={`px-2 py-1 site-btn-radius border text-[10px] font-mono font-bold cursor-pointer ${
+                                    currentVal === presetVal
+                                      ? 'site-accent-bg text-white border-black/30'
+                                      : 'border-zinc-300 dark:border-zinc-600 site-surface-bg dark:bg-[#241A1F] text-zinc-700 dark:text-zinc-300 hover:opacity-85'
+                                  }`}
+                                >
+                                  ±{presetVal}
+                                </button>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        {poll.options.map((opt) => {
+                          const cnt = poll.optionCounts[opt.id] ?? 0;
+                          const pct =
+                            poll.totalVotes > 0 ? Math.round((cnt / poll.totalVotes) * 100) : 0;
+                          const step = sanitizeCustomVoteStep(voteStepByPoll[poll.id] ?? '1');
+                          const rowLocked = isBusy || adjustingOptKey !== null;
+                          return (
+                            <div key={opt.id} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                                <span className="truncate flex items-center gap-1.5 min-w-0">
+                                  {opt.imageUrl ? (
+                                    <img
+                                      src={opt.imageUrl}
+                                      alt=""
+                                      className="w-4 h-4 rounded object-cover shrink-0"
+                                    />
+                                  ) : opt.emoji ? (
+                                    <span className="leading-none shrink-0">{opt.emoji}</span>
+                                  ) : (
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: opt.color }}
+                                    />
+                                  )}
+                                  <span className="whitespace-pre-line break-words">{opt.label}</span>
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="font-mono tabular-nums">
+                                    {cnt} ({pct}%)
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={rowLocked || cnt <= 0}
+                                    onClick={() => void handleAdjustOptionVotes(poll, opt, -1)}
+                                    aria-label={`Decrease "${opt.label}" votes by ${step}`}
+                                    title={`Decrease "${opt.label}" by ${step}`}
+                                    className="inline-flex items-center justify-center gap-0.5 min-w-[28px] h-7 px-1.5 site-btn-radius border border-rose-300 dark:border-rose-700 bg-white dark:bg-[#1B1317] text-[10px] font-mono font-extrabold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-35 cursor-pointer"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                    {step > 1 ? <span>{step}</span> : null}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={rowLocked}
+                                    onClick={() => void handleAdjustOptionVotes(poll, opt, 1)}
+                                    aria-label={`Increase "${opt.label}" votes by ${step}`}
+                                    title={`Increase "${opt.label}" by ${step}`}
+                                    className="inline-flex items-center justify-center gap-0.5 min-w-[28px] h-7 px-1.5 site-btn-radius border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-[#1B1317] text-[10px] font-mono font-extrabold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 disabled:opacity-35 cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    {step > 1 ? <span>{step}</span> : null}
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-transform duration-300 origin-left"
+                                  style={{
+                                    width: '100%',
+                                    transform: `scaleX(${pct / 100})`,
+                                    backgroundColor: opt.color,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 

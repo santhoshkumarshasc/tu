@@ -198,3 +198,84 @@ test('getAllTalliesSnapshot exposes tallies cleanly per poll store instance', ()
   const afterReset = store.getAllTalliesSnapshot();
   assert.equal(afterReset.poll_live_1, undefined);
 });
+
+test('adjustPollOptionVotes increases and decreases option counts cleanly with alias cleanup and zero floor', () => {
+  const store = createPollVoteStore({ persist: false, secretOverride: 'test-admin-adjust-secret-123' });
+
+  // Organic vote on opt_a
+  const organic = store.castPollVote({
+    pollId: 'poll_admin_adj',
+    optionId: 'opt_a',
+    identity: { rawClientIp: '203.0.113.10', voterToken: 'organic_voter_token_123456' },
+    validOptionIds: OPTIONS,
+    allowChangeVote: false,
+  });
+  assert.equal(organic.ok, true);
+
+  // Admin increases opt_a by +5 and opt_b by +3
+  const incA = store.adjustPollOptionVotes({
+    pollId: 'poll_admin_adj',
+    optionId: 'opt_a',
+    delta: 5,
+    validOptionIds: OPTIONS,
+  });
+  assert.equal(incA.ok, true);
+  if (incA.ok) {
+    assert.equal(incA.appliedDelta, 5);
+    assert.equal(incA.addedVotes.length, 5);
+    assert.equal(incA.optionCounts.opt_a, 6);
+    assert.equal(incA.totalVotes, 6);
+    assert.ok(incA.addedVotes.every((row) => /^v_adm_[a-f0-9]+$/.test(row.vote_id)));
+  }
+
+  const incB = store.adjustPollOptionVotes({
+    pollId: 'poll_admin_adj',
+    optionId: 'opt_b',
+    delta: 3,
+    validOptionIds: OPTIONS,
+  });
+  assert.equal(incB.ok, true);
+  if (incB.ok) {
+    assert.equal(incB.optionCounts.opt_b, 3);
+    assert.equal(incB.totalVotes, 9);
+  }
+
+  // Decrease opt_a by -4 -> removes 4 admin votes first, keeping organic + 1 admin vote (= 2)
+  const decPartial = store.adjustPollOptionVotes({
+    pollId: 'poll_admin_adj',
+    optionId: 'opt_a',
+    delta: -4,
+    validOptionIds: OPTIONS,
+  });
+  assert.equal(decPartial.ok, true);
+  if (decPartial.ok) {
+    assert.equal(decPartial.appliedDelta, -4);
+    assert.equal(decPartial.removedVoteIds.length, 4);
+    assert.ok(decPartial.removedVoteIds.every((id) => id.startsWith('v_adm_')));
+    assert.equal(decPartial.optionCounts.opt_a, 2);
+    assert.equal(decPartial.totalVotes, 5);
+  }
+
+  // Decrease opt_b by -10 -> clamps at available 3 votes (never goes negative)
+  const decFloor = store.adjustPollOptionVotes({
+    pollId: 'poll_admin_adj',
+    optionId: 'opt_b',
+    delta: -10,
+    validOptionIds: OPTIONS,
+  });
+  assert.equal(decFloor.ok, true);
+  if (decFloor.ok) {
+    assert.equal(decFloor.appliedDelta, -3);
+    assert.equal(decFloor.optionCounts.opt_b, 0);
+    assert.equal(decFloor.totalVotes, 2);
+  }
+
+  // Invalid delta (0 or > 1000) rejected cleanly
+  const badZero = store.adjustPollOptionVotes({
+    pollId: 'poll_admin_adj',
+    optionId: 'opt_a',
+    delta: 0,
+    validOptionIds: OPTIONS,
+  });
+  assert.equal(badZero.ok, false);
+});

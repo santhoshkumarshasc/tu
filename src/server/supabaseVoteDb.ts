@@ -1,7 +1,59 @@
+import fs from 'fs';
+import path from 'path';
+import dotenv from 'dotenv';
 import type {
   PollVoteActivityRecord,
   PublicPollTally,
 } from './pollVoteStore.js';
+
+const DEFAULT_SUPABASE_ENV_FILE = path.resolve(process.cwd(), '.env.supabase');
+const ALLOWED_SUPABASE_ENV_KEYS = new Set([
+  'SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'VITE_SUPABASE_URL',
+  'SUPABASE_SECRET_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_PUBLISHABLE_KEY',
+  'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+  'VITE_SUPABASE_PUBLISHABLE_KEY',
+  'SUPABASE_ANON_KEY',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+]);
+
+let cachedEnvMtimeMs = -1;
+let cachedEnvVars: Record<string, string> = {};
+
+export function readSupabaseEnvFile(
+  filePath: string = DEFAULT_SUPABASE_ENV_FILE
+): Record<string, string> {
+  try {
+    if (!fs.existsSync(filePath)) {
+      if (filePath === DEFAULT_SUPABASE_ENV_FILE) {
+        cachedEnvMtimeMs = -1;
+        cachedEnvVars = {};
+      }
+      return {};
+    }
+    const stat = fs.statSync(filePath);
+    if (filePath === DEFAULT_SUPABASE_ENV_FILE && stat.mtimeMs === cachedEnvMtimeMs) {
+      return cachedEnvVars;
+    }
+    const parsed = dotenv.parse(fs.readFileSync(filePath, 'utf-8'));
+    const filtered: Record<string, string> = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (ALLOWED_SUPABASE_ENV_KEYS.has(key) && typeof val === 'string' && val.trim()) {
+        filtered[key] = val.trim();
+      }
+    }
+    if (filePath === DEFAULT_SUPABASE_ENV_FILE) {
+      cachedEnvMtimeMs = stat.mtimeMs;
+      cachedEnvVars = filtered;
+    }
+    return filtered;
+  } catch {
+    return {};
+  }
+}
 
 export type SupabaseKeyType = 'secret' | 'publishable' | 'unset';
 
@@ -77,12 +129,19 @@ export function isValidSupabaseUrl(rawUrl: string): boolean {
 }
 
 export function resolveSupabaseVoteDbConfig(
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv,
+  supabaseEnvFile?: string
 ): SupabaseVoteDbConfig | null {
+  const fileVars =
+    env === undefined || supabaseEnvFile !== undefined
+      ? readSupabaseEnvFile(supabaseEnvFile)
+      : {};
+  const effectiveEnv: NodeJS.ProcessEnv = { ...fileVars, ...(env ?? process.env) };
+
   const rawUrl = (
-    env.SUPABASE_URL ||
-    env.NEXT_PUBLIC_SUPABASE_URL ||
-    env.VITE_SUPABASE_URL ||
+    effectiveEnv.SUPABASE_URL ||
+    effectiveEnv.NEXT_PUBLIC_SUPABASE_URL ||
+    effectiveEnv.VITE_SUPABASE_URL ||
     ''
   )
     .trim()
@@ -93,16 +152,16 @@ export function resolveSupabaseVoteDbConfig(
   }
 
   const secretKey = (
-    env.SUPABASE_SECRET_KEY ||
-    env.SUPABASE_SERVICE_ROLE_KEY ||
+    effectiveEnv.SUPABASE_SECRET_KEY ||
+    effectiveEnv.SUPABASE_SERVICE_ROLE_KEY ||
     ''
   ).trim();
   const publishableKey = (
-    env.SUPABASE_PUBLISHABLE_KEY ||
-    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    env.SUPABASE_ANON_KEY ||
-    env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    effectiveEnv.SUPABASE_PUBLISHABLE_KEY ||
+    effectiveEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    effectiveEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    effectiveEnv.SUPABASE_ANON_KEY ||
+    effectiveEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     ''
   ).trim();
 
@@ -181,7 +240,7 @@ export function aggregateSupabaseVoteRows(
 
 export async function checkSupabaseVoteDbHealth(
   fetchImpl: typeof fetch = fetch,
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Promise<SupabaseVoteDbHealth> {
   const cfg = resolveSupabaseVoteDbConfig(env);
   if (!cfg) {
@@ -192,7 +251,7 @@ export async function checkSupabaseVoteDbHealth(
       keyType: 'unset',
       host: '',
       rowCount: null,
-      error: 'Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (or SUPABASE_SECRET_KEY) in environment variables.',
+      error: 'Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (or SUPABASE_SECRET_KEY) in .env.supabase or environment variables.',
     };
   }
 
@@ -252,7 +311,7 @@ export async function upsertSupabasePollVote(
     voteEvent?: PollVoteActivityRecord;
   },
   fetchImpl: typeof fetch = fetch,
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Promise<{ ok: boolean; error?: string }> {
   const cfg = resolveSupabaseVoteDbConfig(env);
   if (!cfg) return { ok: false, error: 'Supabase voting database is not configured.' };
@@ -343,7 +402,7 @@ export async function upsertSupabasePollVote(
 
 export async function fetchAllSupabaseVoteSnapshot(
   fetchImpl: typeof fetch = fetch,
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Promise<{
   ok: boolean;
   votes: SupabaseVoteRow[];
@@ -412,7 +471,7 @@ export async function fetchAllSupabaseVoteSnapshot(
 export async function resetSupabasePollVotes(
   pollId: string,
   fetchImpl: typeof fetch = fetch,
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Promise<{ ok: boolean; error?: string }> {
   const cfg = resolveSupabaseVoteDbConfig(env);
   if (!cfg) return { ok: false, error: 'Supabase not configured.' };
@@ -459,7 +518,7 @@ export async function pushBulkVotesToSupabase(
     history: SupabaseVoteHistoryRow[];
   },
   fetchImpl: typeof fetch = fetch,
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Promise<{ ok: boolean; pushedVotes: number; error?: string }> {
   const cfg = resolveSupabaseVoteDbConfig(env);
   if (!cfg) return { ok: false, pushedVotes: 0, error: 'Supabase not configured.' };
@@ -521,6 +580,66 @@ export async function pushBulkVotesToSupabase(
       ok: false,
       pushedVotes: 0,
       error: err instanceof Error ? err.message : 'Unable to push votes to Supabase.',
+    };
+  }
+}
+
+export async function deleteSupabasePollVoteIds(
+  pollId: string,
+  voteIds: string[],
+  fetchImpl: typeof fetch = fetch,
+  env?: NodeJS.ProcessEnv
+): Promise<{ ok: boolean; deletedVotes: number; error?: string }> {
+  const cfg = resolveSupabaseVoteDbConfig(env);
+  if (!cfg) return { ok: false, deletedVotes: 0, error: 'Supabase not configured.' };
+  if (!VALID_POLL_ID_RE.test(pollId)) {
+    return { ok: false, deletedVotes: 0, error: 'Invalid poll ID.' };
+  }
+
+  const validIds = voteIds.filter((id) => VALID_VOTE_ID_RE.test(id));
+  if (validIds.length === 0) {
+    return { ok: true, deletedVotes: 0 };
+  }
+
+  const encodedPoll = encodeURIComponent(`eq.${pollId}`);
+  let deleted = 0;
+
+  try {
+    for (let i = 0; i < validIds.length; i += 100) {
+      const chunk = validIds.slice(i, i + 100);
+      const inExpr = encodeURIComponent(`in.(${chunk.join(',')})`);
+      const resp = await fetchImpl(
+        `${cfg.url}/rest/v1/poll_votes?poll_id=${encodedPoll}&vote_id=${inExpr}`,
+        {
+          method: 'DELETE',
+          headers: buildHeaders(cfg, { Prefer: 'return=minimal' }),
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '');
+        return {
+          ok: false,
+          deletedVotes: deleted,
+          error: sanitizeSupabaseError(resp.status, text),
+        };
+      }
+      await fetchImpl(
+        `${cfg.url}/rest/v1/poll_vote_aliases?poll_id=${encodedPoll}&vote_id=${inExpr}`,
+        {
+          method: 'DELETE',
+          headers: buildHeaders(cfg, { Prefer: 'return=minimal' }),
+          signal: AbortSignal.timeout(5000),
+        }
+      ).catch(() => undefined);
+      deleted += chunk.length;
+    }
+    return { ok: true, deletedVotes: deleted };
+  } catch (err) {
+    return {
+      ok: false,
+      deletedVotes: deleted,
+      error: err instanceof Error ? err.message : 'Unable to delete votes from Supabase.',
     };
   }
 }

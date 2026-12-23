@@ -7,6 +7,7 @@ import {
   formatOptionVoteSummary,
   reconcilePendingOptionAfterSync,
   resolveNextPendingOption,
+  sanitizeCustomVoteStep,
 } from './pollVoting';
 
 test('poll option selection requires confirmation and allows toggling pending selection', () => {
@@ -173,4 +174,13 @@ test('applyLivePollVoteActivityEvent appends votes and clears entries on reset',
     totalVotes: 0,
   });
   assert.equal(afterReset.length, 0);
+});
+
+test('sanitizeCustomVoteStep clamps custom vote step cleanly between 1 and 1000', () => {
+  assert.equal(sanitizeCustomVoteStep('15'), 15);
+  assert.equal(sanitizeCustomVoteStep(25.9), 25);
+  assert.equal(sanitizeCustomVoteStep(0), 1);
+  assert.equal(sanitizeCustomVoteStep(-12), 1);
+  assert.equal(sanitizeCustomVoteStep('abc'), 1);
+  assert.equal(sanitizeCustomVoteStep(9999), 1000);
 });

@@ -26,6 +26,7 @@ import {
   type AllowedEnvKey,
 } from '../src/server/runtimeEnvConfig.js';
 import {
+  adjustPollOptionVotes,
   castPollVote,
   exportCanonicalPollVotes,
   getAllPollTalliesSnapshot,
@@ -37,6 +38,7 @@ import {
 } from '../src/server/pollVoteStore.js';
 import {
   checkSupabaseVoteDbHealth,
+  deleteSupabasePollVoteIds,
   fetchAllSupabaseVoteSnapshot,
   pushBulkVotesToSupabase,
   resetSupabasePollVotes,
@@ -5752,6 +5754,102 @@ export function createApiApp(): express.Express {
     }
 
     res.json({ ok: true, pollId });
+  });
+
+  const adminPollVoteAdjustSchema = z.object({
+    optionId: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9_-]{1,32}$/, 'Invalid poll option identifier.'),
+    delta: z
+      .number()
+      .int()
+      .min(-1000)
+      .max(1000)
+      .refine((n) => n !== 0, {
+        message: 'Vote adjustment must be a non-zero integer.',
+      }),
+    validOptionIds: z
+      .array(z.string().trim().regex(/^[a-zA-Z0-9_-]{1,32}$/))
+      .min(1)
+      .max(6)
+      .optional(),
+  });
+
+  app.post('/api/admin/polls/:pollId/adjust-votes', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['customizeSite', 'managePrograms']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const pollId = String(req.params.pollId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
+      res.status(400).json({ error: 'Invalid poll identifier.' });
+      return;
+    }
+
+    const parsedBody = adminPollVoteAdjustSchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      res.status(400).json({ error: getFirstZodError(parsedBody) });
+      return;
+    }
+
+    const { optionId, delta, validOptionIds: requestedValidOptionIds } = parsedBody.data;
+    const pollMeta = await readPublicPollFromFirestore(pollId);
+
+    let effectiveValidOptionIds = requestedValidOptionIds;
+    if (pollMeta && pollMeta.exists && pollMeta.status !== 'draft' && pollMeta.optionIds.length > 0) {
+      if (!pollMeta.optionIds.includes(optionId)) {
+        res.status(400).json({ error: 'Selected poll option is not valid for this poll.' });
+        return;
+      }
+      effectiveValidOptionIds = pollMeta.optionIds;
+    } else if (effectiveValidOptionIds && !effectiveValidOptionIds.includes(optionId)) {
+      res.status(400).json({ error: 'Selected poll option is not valid.' });
+      return;
+    }
+
+    const result = adjustPollOptionVotes({
+      pollId,
+      optionId,
+      delta,
+      validOptionIds: effectiveValidOptionIds,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    if (resolveSupabaseVoteDbConfig() && result.appliedDelta !== 0) {
+      if (result.addedVotes.length > 0) {
+        void pushBulkVotesToSupabase({
+          votes: result.addedVotes,
+          aliases: [],
+          history: [],
+        }).then((sbRes) => {
+          if (!sbRes.ok) {
+            console.warn('[supabase-votes] Adjust increase sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
+          }
+        }).catch(() => undefined);
+      } else if (result.removedVoteIds.length > 0) {
+        void deleteSupabasePollVoteIds(pollId, result.removedVoteIds).then((sbRes) => {
+          if (!sbRes.ok) {
+            console.warn('[supabase-votes] Adjust decrease sync skipped:', sanitizeDiscordErrorMessage(sbRes.error));
+          }
+        }).catch(() => undefined);
+      }
+    }
+
+    res.json({
+      ok: true,
+      pollId: result.pollId,
+      optionId: result.optionId,
+      appliedDelta: result.appliedDelta,
+      optionCounts: result.optionCounts,
+      totalVotes: result.totalVotes,
+    });
   });
 
   app.use('/api/*', (_req, res) => {

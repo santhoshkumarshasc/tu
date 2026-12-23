@@ -445,6 +445,23 @@ export type CastIpVoteResult =
       error: string;
     };
 
+export type AdminAdjustVoteResult =
+  | {
+      ok: true;
+      pollId: string;
+      optionId: string;
+      appliedDelta: number;
+      optionCounts: Record<string, number>;
+      totalVotes: number;
+      addedVotes: Array<{ poll_id: string; vote_id: string; option_id: string; updated_at: string }>;
+      removedVoteIds: string[];
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+    };
+
 export function createPollVoteStore(options?: {
   storeFile?: string;
   secretOverride?: string;
@@ -751,6 +768,138 @@ export function createPollVoteStore(options?: {
     }
   };
 
+  const adjustPollOptionVotes = (params: {
+    pollId: string;
+    optionId: string;
+    delta: number;
+    validOptionIds?: string[];
+  }): AdminAdjustVoteResult => {
+    const { pollId, optionId, delta, validOptionIds } = params;
+    if (!VALID_ID_RE.test(pollId) || !VALID_OPTION_ID_RE.test(optionId)) {
+      return { ok: false, status: 400, error: 'Invalid poll or option identifier.' };
+    }
+    if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1000) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Vote adjustment must be a non-zero integer between -1000 and +1000.',
+      };
+    }
+
+    const cleanValidIds = Array.isArray(validOptionIds) && validOptionIds.length > 0
+      ? validOptionIds.filter((id) => VALID_OPTION_ID_RE.test(id))
+      : undefined;
+    if (cleanValidIds && !cleanValidIds.includes(optionId)) {
+      return { ok: false, status: 400, error: 'Selected poll option is not valid.' };
+    }
+
+    const store = getStore();
+    let record = store.polls[pollId];
+    if (!record) {
+      if (delta < 0) {
+        return {
+          ok: true,
+          pollId,
+          optionId,
+          appliedDelta: 0,
+          optionCounts: Object.fromEntries((cleanValidIds || [optionId]).map((id) => [id, 0])),
+          totalVotes: 0,
+          addedVotes: [],
+          removedVoteIds: [],
+        };
+      }
+      record = {
+        optionCounts: Object.fromEntries((cleanValidIds || [optionId]).map((id) => [id, 0])),
+        totalVotes: 0,
+        votesById: {},
+        identityToVoteId: {},
+        votesByIpHash: {},
+        updatedAt: new Date().toISOString(),
+      };
+      store.polls[pollId] = record;
+    }
+
+    const updatedAt = new Date().toISOString();
+    const addedVotes: Array<{ poll_id: string; vote_id: string; option_id: string; updated_at: string }> = [];
+    const removedVoteIds: string[] = [];
+    let appliedDelta = 0;
+
+    if (delta > 0) {
+      const currentTotal = Object.keys(record.votesById).length;
+      const availableCapacity = Math.max(0, MAX_VOTES_PER_POLL - currentTotal);
+      if (availableCapacity === 0) {
+        return { ok: false, status: 429, error: 'This poll has reached the maximum number of votes.' };
+      }
+      const addCount = Math.min(delta, availableCapacity);
+      for (let i = 0; i < addCount; i += 1) {
+        const voteId = `v_adm_${crypto.randomBytes(9).toString('hex')}`;
+        record.votesById[voteId] = optionId;
+        addedVotes.push({
+          poll_id: pollId,
+          vote_id: voteId,
+          option_id: optionId,
+          updated_at: updatedAt,
+        });
+      }
+      appliedDelta = addCount;
+    } else {
+      const removeTarget = Math.abs(delta);
+      const matchingIds = Object.entries(record.votesById)
+        .filter(([, opt]) => opt === optionId)
+        .map(([voteId]) => voteId)
+        .sort((a, b) => {
+          const aAdmin = a.startsWith('v_adm_') ? 0 : 1;
+          const bAdmin = b.startsWith('v_adm_') ? 0 : 1;
+          return aAdmin - bAdmin;
+        });
+
+      const toRemove = matchingIds.slice(0, removeTarget);
+      if (toRemove.length > 0) {
+        const removeSet = new Set(toRemove);
+        for (const voteId of toRemove) {
+          delete record.votesById[voteId];
+          removedVoteIds.push(voteId);
+        }
+        for (const [identityKey, mappedVoteId] of Object.entries(record.identityToVoteId)) {
+          if (removeSet.has(mappedVoteId)) {
+            delete record.identityToVoteId[identityKey];
+          }
+        }
+      }
+      appliedDelta = -toRemove.length;
+    }
+
+    const derived = recomputeCounts(record.votesById, cleanValidIds);
+    record.optionCounts = derived.optionCounts;
+    record.totalVotes = derived.totalVotes;
+    syncLegacyIpMirror(record);
+    record.updatedAt = updatedAt;
+
+    if (appliedDelta !== 0) {
+      persist(store);
+      if (!options?.storeFile && !options?.secretOverride) {
+        emitPollVoteStreamEvent({
+          type: 'vote',
+          pollId,
+          optionCounts: { ...record.optionCounts },
+          totalVotes: record.totalVotes,
+          updatedAt,
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      pollId,
+      optionId,
+      appliedDelta,
+      optionCounts: { ...record.optionCounts },
+      totalVotes: record.totalVotes,
+      addedVotes,
+      removedVoteIds,
+    };
+  };
+
   const exportCanonicalPollVotes = () => {
     const store = getStore();
     const votes: Array<{ poll_id: string; vote_id: string; option_id: string; updated_at: string }> = [];
@@ -920,6 +1069,7 @@ export function createPollVoteStore(options?: {
     getAllTalliesSnapshot,
     getRecentPollVotesSnapshot,
     castPollVote,
+    adjustPollOptionVotes,
     resetPollVotesInStore,
     exportCanonicalPollVotes,
     mergeCanonicalPollVotesFromRemote,
@@ -1002,6 +1152,15 @@ export function castIpPollVote(params: {
 
 export function resetPollVotesInStore(pollId: string): void {
   defaultStore.resetPollVotesInStore(pollId);
+}
+
+export function adjustPollOptionVotes(params: {
+  pollId: string;
+  optionId: string;
+  delta: number;
+  validOptionIds?: string[];
+}): AdminAdjustVoteResult {
+  return defaultStore.adjustPollOptionVotes(params);
 }
 
 export function exportCanonicalPollVotes() {
