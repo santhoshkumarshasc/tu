@@ -9,6 +9,7 @@ import {
   getVotingStateSnapshot,
   listCampaignVoters,
   resetCampaignVotes,
+  setCampaignOptionCounts,
   upsertCachedCampaignMeta,
   type CachedVotingCampaignMeta,
   type VoteCampaignStatus,
@@ -64,6 +65,18 @@ const syncCampaignSchema = z.object({
     .array(z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/))
     .min(2)
     .max(10),
+});
+
+const updateCountsSchema = z.object({
+  optionCounts: z.record(
+    z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/, 'Invalid voting option identifier.'),
+    z.number().int().min(0, 'Vote count cannot be negative.').max(100_000, 'Vote count must be 100,000 or fewer.')
+  ),
+  validOptionIds: z
+    .array(z.string().trim().regex(/^[a-zA-Z0-9_-]{1,40}$/))
+    .min(1)
+    .max(10)
+    .optional(),
 });
 
 function extractBearerToken(req: express.Request): string {
@@ -365,6 +378,53 @@ export function registerVotingRoutes(app: express.Express, deps: VotingRoutesDep
 
     resetCampaignVotes(campaignId);
     res.json({ ok: true, campaignId });
+  });
+
+  app.post('/api/admin/voting/:campaignId/counts', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ ok: false, error: authResult.error });
+      return;
+    }
+
+    const campaignId = String(req.params.campaignId || '').trim();
+    if (!CAMPAIGN_ID_RE.test(campaignId)) {
+      res.status(400).json({ ok: false, error: 'Invalid campaign ID.' });
+      return;
+    }
+
+    const parsed = updateCountsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid vote counts payload.',
+      });
+      return;
+    }
+
+    const meta = await fetchAuthoritativeCampaignFromFirestore(deps, campaignId);
+    const validOptionIds =
+      meta && meta.optionIds.length > 0 ? meta.optionIds : parsed.data.validOptionIds;
+
+    const result = setCampaignOptionCounts({
+      campaignId,
+      targetCounts: parsed.data.optionCounts,
+      validOptionIds,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      campaignId: result.campaignId,
+      optionCounts: result.optionCounts,
+      totalVotes: result.totalVotes,
+    });
   });
 
   app.get('/api/admin/voting/:campaignId/voters', async (req, res) => {

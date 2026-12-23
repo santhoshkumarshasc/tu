@@ -8,6 +8,7 @@ import {
   getVotingStateSnapshot,
   listCampaignVoters,
   resetCampaignVotes,
+  setCampaignOptionCounts,
   setVotingStorePathForTests,
   upsertCachedCampaignMeta,
 } from './votingStore.js';
@@ -186,3 +187,97 @@ test('castVerifiedVote enforces loginMode, deadline, invalid option, vote switch
     fs.rmSync(path.dirname(storePath), { recursive: true, force: true });
   }
 });
+
+test('setCampaignOptionCounts updates custom totals cleanly without mutating real voters and clears on reset', () => {
+  const storePath = createTempStorePath();
+  setVotingStorePathForTests(storePath);
+  try {
+    upsertCachedCampaignMeta({
+      id: 'custom-counts',
+      title: 'Custom Vote Counts',
+      status: 'active',
+      loginMode: 'both',
+      allowChangeVote: true,
+      closesAtMs: null,
+      optionIds: ['alpha', 'beta'],
+      updatedAt: new Date().toISOString(),
+    });
+
+    castVerifiedVote({
+      campaignId: 'custom-counts',
+      voterKey: 'discord:10',
+      provider: 'discord',
+      displayName: 'RealVoter',
+      optionId: 'alpha',
+      validOptionIds: ['alpha', 'beta'],
+      loginMode: 'both',
+      allowChangeVote: true,
+      status: 'active',
+      closesAtMs: null,
+    });
+
+    const adjusted = setCampaignOptionCounts({
+      campaignId: 'custom-counts',
+      targetCounts: { alpha: 15, beta: 7 },
+      validOptionIds: ['alpha', 'beta'],
+    });
+    assert.equal(adjusted.ok, true);
+    if (adjusted.ok) {
+      assert.equal(adjusted.optionCounts.alpha, 15);
+      assert.equal(adjusted.optionCounts.beta, 7);
+      assert.equal(adjusted.totalVotes, 22);
+    }
+
+    // Real voter list stays untouched
+    assert.equal(listCampaignVoters('custom-counts').length, 1);
+
+    // Subsequent real vote adds on top of custom offset cleanly
+    const secondVote = castVerifiedVote({
+      campaignId: 'custom-counts',
+      voterKey: 'google:20',
+      provider: 'google',
+      displayName: 'RealVoter2',
+      optionId: 'beta',
+      validOptionIds: ['alpha', 'beta'],
+      loginMode: 'both',
+      allowChangeVote: true,
+      status: 'active',
+      closesAtMs: null,
+    });
+    assert.equal(secondVote.ok, true);
+    if (secondVote.ok) {
+      assert.equal(secondVote.optionCounts.alpha, 15);
+      assert.equal(secondVote.optionCounts.beta, 8);
+      assert.equal(secondVote.totalVotes, 23);
+    }
+
+    // Rejects invalid option ID
+    const invalidOpt = setCampaignOptionCounts({
+      campaignId: 'custom-counts',
+      targetCounts: { unknown: 5 },
+      validOptionIds: ['alpha', 'beta'],
+    });
+    assert.equal(invalidOpt.ok, false);
+
+    // Lowering below real count clamps cleanly to requested value and reset clears offsets
+    const lowered = setCampaignOptionCounts({
+      campaignId: 'custom-counts',
+      targetCounts: { alpha: 0, beta: 0 },
+      validOptionIds: ['alpha', 'beta'],
+    });
+    assert.equal(lowered.ok, true);
+    if (lowered.ok) {
+      assert.equal(lowered.totalVotes, 0);
+    }
+
+    resetCampaignVotes('custom-counts');
+    const afterReset = getVotingStateSnapshot(['custom-counts'], []);
+    assert.equal(afterReset.tallies['custom-counts']?.totalVotes, 0);
+    assert.equal(afterReset.tallies['custom-counts']?.optionCounts.alpha, 0);
+    assert.equal(afterReset.tallies['custom-counts']?.optionCounts.beta, 0);
+  } finally {
+    setVotingStorePathForTests(null);
+    fs.rmSync(path.dirname(storePath), { recursive: true, force: true });
+  }
+});
+

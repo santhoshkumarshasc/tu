@@ -16,6 +16,7 @@ export interface StoredCampaignVotes {
   optionCounts: Record<string, number>;
   totalVotes: number;
   votes: Record<string, StoredVoteBallot>;
+  manualOffsets?: Record<string, number>;
   updatedAt: string;
 }
 
@@ -82,21 +83,36 @@ function persistStore(store: VotingStoreFile): void {
   writeResilientJson(getStorePath(), store);
 }
 
-function recomputeCounts(votes: Record<string, StoredVoteBallot>, validOptionIds?: string[]): {
+function recomputeCounts(
+  votes: Record<string, StoredVoteBallot>,
+  validOptionIds?: string[],
+  manualOffsets?: Record<string, number>
+): {
   optionCounts: Record<string, number>;
   totalVotes: number;
 } {
-  const optionCounts: Record<string, number> = {};
-  if (validOptionIds) {
-    for (const id of validOptionIds) {
-      optionCounts[id] = 0;
-    }
-  }
-  let totalVotes = 0;
+  const realCounts: Record<string, number> = {};
+  const optionIdSet = new Set<string>(validOptionIds || []);
   for (const ballot of Object.values(votes)) {
     if (!ballot || !ballot.optionId) continue;
-    optionCounts[ballot.optionId] = (optionCounts[ballot.optionId] || 0) + 1;
-    totalVotes += 1;
+    realCounts[ballot.optionId] = (realCounts[ballot.optionId] || 0) + 1;
+    optionIdSet.add(ballot.optionId);
+  }
+  if (manualOffsets && typeof manualOffsets === 'object') {
+    for (const key of Object.keys(manualOffsets)) {
+      if (key) optionIdSet.add(key);
+    }
+  }
+
+  const optionCounts: Record<string, number> = {};
+  let totalVotes = 0;
+  for (const id of optionIdSet) {
+    const base = realCounts[id] || 0;
+    const rawOffset = manualOffsets ? manualOffsets[id] : 0;
+    const offset = typeof rawOffset === 'number' && Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0;
+    const finalCount = Math.max(0, base + offset);
+    optionCounts[id] = finalCount;
+    totalVotes += finalCount;
   }
   return { optionCounts, totalVotes };
 }
@@ -203,7 +219,8 @@ export function castVerifiedVote(params: {
     if (previous.optionId === params.optionId) {
       const { optionCounts, totalVotes } = recomputeCounts(
         existingCampaign.votes,
-        params.validOptionIds
+        params.validOptionIds,
+        existingCampaign.manualOffsets
       );
       return {
         ok: true,
@@ -234,7 +251,11 @@ export function castVerifiedVote(params: {
   };
 
   existingCampaign.votes[params.voterKey] = ballot;
-  const counts = recomputeCounts(existingCampaign.votes, params.validOptionIds);
+  const counts = recomputeCounts(
+    existingCampaign.votes,
+    params.validOptionIds,
+    existingCampaign.manualOffsets
+  );
   existingCampaign.optionCounts = counts.optionCounts;
   existingCampaign.totalVotes = counts.totalVotes;
   existingCampaign.updatedAt = ballot.votedAt;
@@ -270,7 +291,7 @@ export function getVotingStateSnapshot(
     const campaign = store.campaigns[id];
     const meta = store.campaignMeta[id];
     if (campaign) {
-      const counts = recomputeCounts(campaign.votes, meta?.optionIds);
+      const counts = recomputeCounts(campaign.votes, meta?.optionIds, campaign.manualOffsets);
       tallies[id] = counts;
       for (const key of voterKeys) {
         if (campaign.votes[key]) {
@@ -301,9 +322,89 @@ export function resetCampaignVotes(campaignId: string): void {
     optionCounts: counts,
     totalVotes: 0,
     votes: {},
+    manualOffsets: {},
     updatedAt: new Date().toISOString(),
   };
   persistStore(store);
+}
+
+export function setCampaignOptionCounts(params: {
+  campaignId: string;
+  targetCounts: Record<string, number>;
+  validOptionIds?: string[];
+}):
+  | {
+      ok: true;
+      campaignId: string;
+      optionCounts: Record<string, number>;
+      totalVotes: number;
+    }
+  | { ok: false; status: number; error: string } {
+  const store = loadStore();
+  const meta = store.campaignMeta[params.campaignId];
+  const effectiveValidOptionIds =
+    Array.isArray(params.validOptionIds) && params.validOptionIds.length > 0
+      ? params.validOptionIds
+      : meta?.optionIds && meta.optionIds.length > 0
+      ? meta.optionIds
+      : undefined;
+
+  const entries = Object.entries(params.targetCounts || {});
+  if (entries.length === 0) {
+    return { ok: false, status: 400, error: 'Provide at least one option vote count to update.' };
+  }
+
+  const existingCampaign: StoredCampaignVotes = store.campaigns[params.campaignId] || {
+    optionCounts: {},
+    totalVotes: 0,
+    votes: {},
+    manualOffsets: {},
+    updatedAt: new Date().toISOString(),
+  };
+
+  const realCounts: Record<string, number> = {};
+  for (const ballot of Object.values(existingCampaign.votes)) {
+    if (!ballot || !ballot.optionId) continue;
+    realCounts[ballot.optionId] = (realCounts[ballot.optionId] || 0) + 1;
+  }
+
+  const nextOffsets: Record<string, number> = {
+    ...(existingCampaign.manualOffsets || {}),
+  };
+
+  for (const [optId, rawTarget] of entries) {
+    if (!/^[a-zA-Z0-9_-]{1,40}$/.test(optId)) {
+      return { ok: false, status: 400, error: `Invalid option identifier "${optId}".` };
+    }
+    if (effectiveValidOptionIds && !effectiveValidOptionIds.includes(optId)) {
+      return { ok: false, status: 400, error: `Option "${optId}" does not belong to this campaign.` };
+    }
+    if (typeof rawTarget !== 'number' || !Number.isFinite(rawTarget)) {
+      return { ok: false, status: 400, error: 'Vote counts must be valid numbers.' };
+    }
+    const clampedTarget = Math.min(100_000, Math.max(0, Math.floor(rawTarget)));
+    const offset = clampedTarget - (realCounts[optId] || 0);
+    if (offset === 0) {
+      delete nextOffsets[optId];
+    } else {
+      nextOffsets[optId] = offset;
+    }
+  }
+
+  const counts = recomputeCounts(existingCampaign.votes, effectiveValidOptionIds, nextOffsets);
+  existingCampaign.manualOffsets = nextOffsets;
+  existingCampaign.optionCounts = counts.optionCounts;
+  existingCampaign.totalVotes = counts.totalVotes;
+  existingCampaign.updatedAt = new Date().toISOString();
+  store.campaigns[params.campaignId] = existingCampaign;
+  persistStore(store);
+
+  return {
+    ok: true,
+    campaignId: params.campaignId,
+    optionCounts: counts.optionCounts,
+    totalVotes: counts.totalVotes,
+  };
 }
 
 export function listCampaignVoters(campaignId: string): Array<{

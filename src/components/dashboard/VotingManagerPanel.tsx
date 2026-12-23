@@ -5,11 +5,13 @@ import {
   Copy,
   Edit3,
   Loader2,
+  Minus,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Trash2,
   Users,
   Vote,
@@ -31,6 +33,7 @@ import {
   resetVotingCampaignVotes,
   saveRecruitmentConfig,
   saveVotingCampaign,
+  saveVotingCampaignOptionCounts,
   type VotingVoterRecord,
 } from '../../services/firestoreService';
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from '../../utils/smpFeatures';
@@ -123,6 +126,12 @@ export const VotingManagerPanel: React.FC<VotingManagerPanelProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmResetId, setConfirmResetId] = useState<string | null>(null);
+  const [expandedCountsId, setExpandedCountsId] = useState<string | null>(null);
+  const [draftCountsByCampaign, setDraftCountsByCampaign] = useState<
+    Record<string, Record<string, string>>
+  >({});
+  const [stepByCampaign, setStepByCampaign] = useState<Record<string, string>>({});
+  const [savingCountsId, setSavingCountsId] = useState<string | null>(null);
 
   // Voter drawer modal state
   const [voterViewCampaign, setVoterViewCampaign] = useState<VotingCampaign | null>(null);
@@ -338,6 +347,12 @@ export const VotingManagerPanel: React.FC<VotingManagerPanelProps> = ({
     try {
       await resetVotingCampaignVotes(campaignId);
       setConfirmResetId(null);
+      setDraftCountsByCampaign((prev) => {
+        if (!(campaignId in prev)) return prev;
+        const next = { ...prev };
+        delete next[campaignId];
+        return next;
+      });
       setFeedback({ type: 'ok', text: 'Cleared all votes for this campaign.' });
       void loadTallies();
     } catch (err) {
@@ -345,6 +360,108 @@ export const VotingManagerPanel: React.FC<VotingManagerPanelProps> = ({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to reset votes.',
       });
+    }
+  };
+
+  const getStepForCampaign = (campaignId: string): number => {
+    const raw = Number(String(stepByCampaign[campaignId] ?? '1').trim());
+    if (!Number.isFinite(raw)) return 1;
+    return Math.min(1000, Math.max(1, Math.floor(raw)));
+  };
+
+  const parseDraftCount = (rawValue: string | undefined, fallback: number): number => {
+    if (rawValue === undefined || rawValue.trim() === '') return Math.max(0, Math.floor(fallback));
+    const parsed = Number(rawValue.trim());
+    if (!Number.isFinite(parsed)) return Math.max(0, Math.floor(fallback));
+    return Math.min(100_000, Math.max(0, Math.floor(parsed)));
+  };
+
+  const updateDraftOptionCount = (
+    campaign: VotingCampaign,
+    optionId: string,
+    rawNext: string
+  ) => {
+    const baseCounts = tallies[campaign.id]?.optionCounts || {};
+    setDraftCountsByCampaign((prev) => {
+      const existing = prev[campaign.id] || {};
+      const nextCampaignDraft: Record<string, string> = {
+        ...existing,
+        [optionId]: rawNext.replace(/[^\d]/g, '').slice(0, 6),
+      };
+      const hasDiff = campaign.options.some((opt) => {
+        const baseVal = Math.max(0, Math.floor(baseCounts[opt.id] ?? 0));
+        const val = parseDraftCount(nextCampaignDraft[opt.id], baseVal);
+        return val !== baseVal;
+      });
+      const next = { ...prev };
+      if (!hasDiff) {
+        delete next[campaign.id];
+      } else {
+        next[campaign.id] = nextCampaignDraft;
+      }
+      return next;
+    });
+  };
+
+  const nudgeDraftOptionCount = (
+    campaign: VotingCampaign,
+    optionId: string,
+    direction: 1 | -1
+  ) => {
+    const step = getStepForCampaign(campaign.id);
+    const baseVal = Math.max(0, Math.floor(tallies[campaign.id]?.optionCounts?.[optionId] ?? 0));
+    const currentRaw = draftCountsByCampaign[campaign.id]?.[optionId];
+    const currentVal = parseDraftCount(currentRaw, baseVal);
+    const targetVal = Math.min(100_000, Math.max(0, currentVal + direction * step));
+    updateDraftOptionCount(campaign, optionId, String(targetVal));
+  };
+
+  const discardDraftCounts = (campaignId: string) => {
+    setDraftCountsByCampaign((prev) => {
+      if (!(campaignId in prev)) return prev;
+      const next = { ...prev };
+      delete next[campaignId];
+      return next;
+    });
+  };
+
+  const handleSaveCustomCounts = async (campaign: VotingCampaign) => {
+    const campaignDraft = draftCountsByCampaign[campaign.id];
+    if (!campaignDraft) return;
+    const baseCounts = tallies[campaign.id]?.optionCounts || {};
+    const payload: Record<string, number> = {};
+    for (const opt of campaign.options) {
+      const baseVal = Math.max(0, Math.floor(baseCounts[opt.id] ?? 0));
+      payload[opt.id] = parseDraftCount(campaignDraft[opt.id], baseVal);
+    }
+
+    setSavingCountsId(campaign.id);
+    setFeedback(null);
+    try {
+      const result = await saveVotingCampaignOptionCounts(
+        campaign.id,
+        payload,
+        campaign.options.map((o) => o.id)
+      );
+      setTallies((prev) => ({
+        ...prev,
+        [campaign.id]: {
+          optionCounts: result.optionCounts,
+          totalVotes: result.totalVotes,
+        },
+      }));
+      discardDraftCounts(campaign.id);
+      setFeedback({
+        type: 'ok',
+        text: `Saved custom vote counts for "${campaign.title}" (${result.totalVotes} total votes).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save custom vote counts.',
+      });
+    } finally {
+      setSavingCountsId(null);
     }
   };
 
@@ -870,117 +987,338 @@ export const VotingManagerPanel: React.FC<VotingManagerPanelProps> = ({
           <div className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 site-card-radius divide-y divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
             {campaigns.map((c) => {
               const t = tallies[c.id];
+              const baseCounts = t?.optionCounts || {};
               const count = t?.totalVotes ?? 0;
+              const isCountsOpen = expandedCountsId === c.id;
+              const campaignDraft = draftCountsByCampaign[c.id];
+              const stepVal = getStepForCampaign(c.id);
+              const isSavingThis = savingCountsId === c.id;
+
+              const previewCounts: Record<string, number> = {};
+              let previewTotal = 0;
+              let changedOptions = 0;
+              for (const opt of c.options) {
+                const baseVal = Math.max(0, Math.floor(baseCounts[opt.id] ?? 0));
+                const nextVal = campaignDraft
+                  ? parseDraftCount(campaignDraft[opt.id], baseVal)
+                  : baseVal;
+                previewCounts[opt.id] = nextVal;
+                previewTotal += nextVal;
+                if (nextVal !== baseVal) changedOptions += 1;
+              }
+              const netDelta = previewTotal - count;
+              const hasUnsavedCounts = changedOptions > 0;
+
               return (
-                <div
-                  key={c.id}
-                  className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                      <span className="font-semibold" style={{ color: c.accentColor }}>
-                        {c.category}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{c.status}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {c.loginMode === 'both'
-                          ? 'Discord or Google'
-                          : c.loginMode === 'discord'
-                          ? 'Discord only'
-                          : 'Google only'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums font-mono">{count} votes</span>
-                      {c.pinned && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-semibold text-zinc-900 dark:text-zinc-100">Pinned</span>
-                        </>
+                <div key={c.id} className="p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                        <span className="font-semibold" style={{ color: c.accentColor }}>
+                          {c.category}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{c.status}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {c.loginMode === 'both'
+                            ? 'Discord or Google'
+                            : c.loginMode === 'discord'
+                            ? 'Discord only'
+                            : 'Google only'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums font-mono">
+                          {hasUnsavedCounts ? (
+                            <>
+                              {count} →{' '}
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                {previewTotal}
+                              </span>{' '}
+                              votes
+                            </>
+                          ) : (
+                            `${count} votes`
+                          )}
+                        </span>
+                        {c.pinned && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-zinc-900 dark:text-zinc-100">Pinned</span>
+                          </>
+                        )}
+                      </div>
+                      <h4 className="font-poster text-xl sm:text-2xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-tight">
+                        {c.title}
+                      </h4>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCountsId(isCountsOpen ? null : c.id)}
+                        aria-expanded={isCountsOpen}
+                        className={`cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border text-xs font-bold ${
+                          isCountsOpen || hasUnsavedCounts
+                            ? 'border-emerald-700 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
+                            : 'border-zinc-300 dark:border-zinc-600 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        {hasUnsavedCounts ? `Counts (${changedOptions} unsaved)` : 'Counts'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraft(campaignToDraft(c));
+                          setEditing(true);
+                        }}
+                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleQuickToggleStatus(c)}
+                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                      >
+                        {c.status === 'active' ? 'Close' : 'Reopen'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleQuickTogglePin(c)}
+                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                      >
+                        <Pin className="w-3.5 h-3.5" /> {c.pinned ? 'Unpin' : 'Pin'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenVoters(c)}
+                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                      >
+                        <Users className="w-3.5 h-3.5" /> Voters
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyShare(c.id)}
+                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+                      >
+                        {copiedId === c.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedId === c.id ? 'Copied' : 'Link'}
+                      </button>
+                      {confirmResetId === c.id ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleReset(c.id)}
+                          className="cursor-pointer px-3 py-1.5 site-btn-radius bg-amber-600 text-white text-xs font-bold"
+                        >
+                          Confirm Reset
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetId(c.id)}
+                          className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-700 dark:text-zinc-300"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Reset
+                        </button>
+                      )}
+                      {confirmDeleteId === c.id ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(c.id)}
+                          className="cursor-pointer px-3 py-1.5 site-btn-radius bg-rose-600 text-white text-xs font-bold"
+                        >
+                          Confirm Delete
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(c.id)}
+                          className="cursor-pointer p-1.5 text-zinc-500 hover:text-rose-600"
+                          aria-label={`Delete ${c.title}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       )}
                     </div>
-                    <h4 className="font-poster text-xl sm:text-2xl font-extrabold uppercase text-zinc-900 dark:text-zinc-100 leading-tight">
-                      {c.title}
-                    </h4>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDraft(campaignToDraft(c));
-                        setEditing(true);
-                      }}
-                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" /> Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleQuickToggleStatus(c)}
-                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                      {c.status === 'active' ? 'Close' : 'Reopen'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleQuickTogglePin(c)}
-                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                      <Pin className="w-3.5 h-3.5" /> {c.pinned ? 'Unpin' : 'Pin'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenVoters(c)}
-                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                      <Users className="w-3.5 h-3.5" /> Voters
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyShare(c.id)}
-                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
-                    >
-                      {copiedId === c.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedId === c.id ? 'Copied' : 'Link'}
-                    </button>
-                    {confirmResetId === c.id ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleReset(c.id)}
-                        className="cursor-pointer px-3 py-1.5 site-btn-radius bg-amber-600 text-white text-xs font-bold"
-                      >
-                        Confirm Reset
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmResetId(c.id)}
-                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 text-xs font-bold text-zinc-700 dark:text-zinc-300"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> Reset
-                      </button>
-                    )}
-                    {confirmDeleteId === c.id ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(c.id)}
-                        className="cursor-pointer px-3 py-1.5 site-btn-radius bg-rose-600 text-white text-xs font-bold"
-                      >
-                        Confirm Delete
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(c.id)}
-                        className="cursor-pointer p-1.5 text-zinc-500 hover:text-rose-600"
-                        aria-label={`Delete ${c.title}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+                  {isCountsOpen && (
+                    <div className="bg-zinc-50 dark:bg-[#241A1F] border border-zinc-200 dark:border-zinc-700 site-card-radius p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                          Custom Option Vote Counts
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                            Step:
+                          </span>
+                          {[1, 5, 10, 25, 50].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setStepByCampaign((prev) => ({
+                                  ...prev,
+                                  [c.id]: String(preset),
+                                }))
+                              }
+                              className={`cursor-pointer px-2 py-0.5 site-btn-radius border text-[11px] font-mono font-bold ${
+                                stepVal === preset
+                                  ? 'site-accent-bg text-white border-transparent'
+                                  : 'border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-zinc-700 dark:text-zinc-300'
+                              }`}
+                            >
+                              ±{preset}
+                            </button>
+                          ))}
+                          <input
+                            type="number"
+                            min={1}
+                            max={1000}
+                            value={stepByCampaign[c.id] ?? '1'}
+                            onChange={(e) =>
+                              setStepByCampaign((prev) => ({
+                                ...prev,
+                                [c.id]: e.target.value,
+                              }))
+                            }
+                            onBlur={() =>
+                              setStepByCampaign((prev) => ({
+                                ...prev,
+                                [c.id]: String(getStepForCampaign(c.id)),
+                              }))
+                            }
+                            aria-label={`Custom vote step for ${c.title}`}
+                            className="w-16 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2 py-0.5 text-[11px] font-mono font-bold text-zinc-900 dark:text-zinc-100"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {c.options.map((opt) => {
+                          const baseVal = Math.max(0, Math.floor(baseCounts[opt.id] ?? 0));
+                          const val = previewCounts[opt.id] ?? baseVal;
+                          const delta = val - baseVal;
+                          const pct = previewTotal > 0 ? Math.round((val / previewTotal) * 100) : 0;
+                          const inputValue =
+                            campaignDraft?.[opt.id] !== undefined
+                              ? campaignDraft[opt.id]
+                              : String(val);
+
+                          return (
+                            <div key={opt.id} className="space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: opt.color }}
+                                  />
+                                  <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                                    {opt.label}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                                    ({pct}%)
+                                  </span>
+                                  {delta !== 0 && (
+                                    <span
+                                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                                        delta > 0
+                                          ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
+                                          : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/60 dark:text-rose-200'
+                                      }`}
+                                    >
+                                      {delta > 0 ? `+${delta}` : delta}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={isSavingThis || val <= 0}
+                                    onClick={() => nudgeDraftOptionCount(c, opt.id, -1)}
+                                    aria-label={`Decrease "${opt.label}" by ${stepVal}`}
+                                    className="cursor-pointer inline-flex items-center justify-center gap-0.5 min-w-[28px] h-7 px-1.5 site-btn-radius border border-rose-300 dark:border-rose-700 bg-white dark:bg-[#1B1317] text-[11px] font-mono font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-35"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                    {stepVal > 1 ? stepVal : null}
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100000}
+                                    disabled={isSavingThis}
+                                    value={inputValue}
+                                    onChange={(e) =>
+                                      updateDraftOptionCount(c, opt.id, e.target.value)
+                                    }
+                                    aria-label={`Custom vote count for "${opt.label}"`}
+                                    className="w-20 h-7 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-2 text-center text-xs font-mono font-bold tabular-nums text-zinc-900 dark:text-zinc-100 disabled:opacity-50"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={isSavingThis || val >= 100000}
+                                    onClick={() => nudgeDraftOptionCount(c, opt.id, 1)}
+                                    aria-label={`Increase "${opt.label}" by ${stepVal}`}
+                                    className="cursor-pointer inline-flex items-center justify-center gap-0.5 min-w-[28px] h-7 px-1.5 site-btn-radius border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-[#1B1317] text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-35"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    {stepVal > 1 ? stepVal : null}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-transform duration-200 origin-left"
+                                  style={{
+                                    width: '100%',
+                                    transform: `scaleX(${pct / 100})`,
+                                    backgroundColor: opt.color,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {hasUnsavedCounts && (
+                        <div className="pt-2.5 border-t border-dashed border-emerald-600/40 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-amber-800 dark:text-amber-200">
+                            Unsaved count changes ({changedOptions}{' '}
+                            {changedOptions === 1 ? 'option' : 'options'}
+                            {netDelta !== 0 ? ` · ${netDelta > 0 ? `+${netDelta}` : netDelta} net` : ''})
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isSavingThis}
+                              onClick={() => discardDraftCounts(c.id)}
+                              className="cursor-pointer inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-[11px] font-bold text-zinc-700 dark:text-zinc-200 disabled:opacity-40"
+                            >
+                              <X className="w-3 h-3" /> Discard
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingThis}
+                              onClick={() => void handleSaveCustomCounts(c)}
+                              className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-1.5 site-btn-radius site-accent-bg text-white text-[11px] font-extrabold uppercase tracking-wider disabled:opacity-50"
+                            >
+                              {isSavingThis ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Save className="w-3.5 h-3.5" />
+                              )}
+                              {isSavingThis ? 'Saving...' : 'Save Counts'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

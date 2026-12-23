@@ -61,7 +61,7 @@ import {
   verifySessionToken,
   verifyVerificationCodeToken,
 } from './oauthSessionCrypto.js';
-import { hasAdminRuntimeOverride, isHostEnvSet } from './runtimeEnvConfig.js';
+import { hasAdminRuntimeOverride, isHostEnvSet, normalizeEnvValue } from './runtimeEnvConfig.js';
 import {
   clearLoginUsers,
   deleteLoginUser,
@@ -202,8 +202,8 @@ function getDiscordOAuthCredentials(req?: express.Request): {
   appUrl: string;
   missingEnv: string[];
 } {
-  const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
+  const clientId = normalizeEnvValue('DISCORD_CLIENT_ID', process.env.DISCORD_CLIENT_ID || '');
+  const clientSecret = normalizeEnvValue('DISCORD_CLIENT_SECRET', process.env.DISCORD_CLIENT_SECRET || '');
   const appUrl = getConfiguredAppUrl(req);
   const clientIdSource: 'host_env' | 'saved_firestore' | 'unset' = !clientId
     ? 'unset'
@@ -1241,12 +1241,16 @@ export function registerVerificationAndOAuthRoutes(
 
       if (!tokenResp.ok) {
         const errText = await tokenResp.text().catch(() => '');
+        const isInvalidClient =
+          tokenResp.status === 401 && errText.toLowerCase().includes('invalid_client');
         res.status(200).send(
           renderOAuthCallbackHtml({
             ok: false,
-            error: `Discord token exchange failed (${tokenResp.status})${
-              errText ? `: ${errText.slice(0, 120)}` : '.'
-            }`,
+            error: isInvalidClient
+              ? 'Discord rejected your Client ID or Client Secret (invalid_client). Paste the OAuth2 Client Secret (not the Bot Token) from Discord Developer Portal → OAuth2 → General into Settings > Secrets or Admin → QR & Verify.'
+              : `Discord token exchange failed (${tokenResp.status})${
+                  errText ? `: ${errText.slice(0, 120)}` : '.'
+                }`,
           })
         );
         return;

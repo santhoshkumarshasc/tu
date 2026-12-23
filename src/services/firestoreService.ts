@@ -4453,3 +4453,53 @@ export async function fetchVotingCampaignVoters(
   }
   return Array.isArray(json.voters) ? json.voters : [];
 }
+
+export async function saveVotingCampaignOptionCounts(
+  campaignId: string,
+  optionCounts: Record<string, number>,
+  validOptionIds?: string[]
+): Promise<{
+  campaignId: string;
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+}> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required.');
+  }
+  const token = await caller.getIdToken();
+  const resp = await fetch(`/api/admin/voting/${encodeURIComponent(campaignId)}/counts`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      optionCounts,
+      ...(Array.isArray(validOptionIds) && validOptionIds.length > 0 ? { validOptionIds } : {}),
+    }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    campaignId?: string;
+    optionCounts?: Record<string, number>;
+    totalVotes?: number;
+  };
+  if (!resp.ok || !json.ok) {
+    throw new Error(json.error || 'Failed to save custom vote counts.');
+  }
+  void writeActivityLog({
+    category: 'config',
+    action: 'Voting Counts Adjusted',
+    targetId: campaignId,
+    summary: `Updated custom option vote counts (total: ${typeof json.totalVotes === 'number' ? json.totalVotes : 0}).`,
+  }).catch(() => {});
+
+  return {
+    campaignId: json.campaignId || campaignId,
+    optionCounts: json.optionCounts && typeof json.optionCounts === 'object' ? json.optionCounts : {},
+    totalVotes: typeof json.totalVotes === 'number' ? json.totalVotes : 0,
+  };
+}
+
