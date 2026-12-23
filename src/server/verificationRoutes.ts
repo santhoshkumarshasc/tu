@@ -38,7 +38,9 @@ import {
   type PluginBundleConfig,
 } from '../utils/mcPluginBuilder.js';
 import {
+  clearSyncedLeaderboard,
   getSyncedLeaderboard,
+  normalizeLeaderboardCategory,
   normalizeMinecraftLeaderboardPayload,
   upsertSyncedLeaderboard,
 } from './mcLeaderboardStore.js';
@@ -557,6 +559,13 @@ const adminUpdateVerificationConfigSchema = z.object({
     .trim()
     .optional()
     .refine((v) => !v || HEX_COLOR_RE.test(v), 'Invalid verified notification embed color.'),
+  leaderboardSyncEnabled: z.boolean().optional(),
+  leaderboardSyncIntervalSeconds: z.number().int().min(15).max(3600).optional(),
+  leaderboardMaxPlayers: z.number().int().min(0).max(5000).optional(),
+  leaderboardBalancePlaceholder: z.string().trim().max(64).optional(),
+  leaderboardBuildsPlaceholder: z.string().trim().max(64).optional(),
+  leaderboardEventsPlaceholder: z.string().trim().max(64).optional(),
+  leaderboardClanPlaceholder: z.string().trim().max(64).optional(),
   pluginSecret: z
     .string()
     .trim()
@@ -776,6 +785,13 @@ export function registerVerificationAndOAuthRoutes(
       titleMethod: settings.titleMethod,
       customVerifiedMessage: settings.customVerifiedMessage,
       customUnverifiedPrompt: settings.customUnverifiedPrompt,
+      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
+      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
+      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
+      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
+      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
+      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
+      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
     };
   }
 
@@ -814,6 +830,13 @@ export function registerVerificationAndOAuthRoutes(
       verifiedNotifyEmbedTitle:
         settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}',
       verifiedNotifyEmbedColor: settings.verifiedNotifyEmbedColor || '#047857',
+      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
+      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
+      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
+      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
+      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
+      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
+      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
     };
   }
 
@@ -1812,12 +1835,40 @@ export function registerVerificationAndOAuthRoutes(
   });
 
   // 7b. Public Live Synced Minecraft Leaderboard Endpoint
-  app.get('/api/leaderboard', (_req, res) => {
+  app.get('/api/leaderboard', (req, res) => {
     const lb = getSyncedLeaderboard();
+    const categoryParam = normalizeLeaderboardCategory(req.query.category);
+    const searchParam =
+      typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const offsetParam = Number.parseInt(String(req.query.offset ?? '0'), 10);
+    const limitParam = Number.parseInt(String(req.query.limit ?? '0'), 10);
+
+    let filtered = lb.entries;
+    if (categoryParam) {
+      filtered = filtered.filter((e) => e.category === categoryParam);
+    }
+    if (searchParam) {
+      filtered = filtered.filter(
+        (e) =>
+          e.ign.toLowerCase().includes(searchParam) ||
+          (e.clan || '').toLowerCase().includes(searchParam) ||
+          (e.badge || '').toLowerCase().includes(searchParam)
+      );
+    }
+    const totalMatched = filtered.length;
+    if (Number.isFinite(limitParam) && limitParam > 0) {
+      const start = Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0;
+      filtered = filtered.slice(start, start + Math.min(5000, limitParam));
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
-      count: lb.entries.length,
-      entries: lb.entries,
+      count: totalMatched,
+      totalEntries: lb.entries.length,
+      uniquePlayers: lb.uniquePlayers,
+      categoryCounts: lb.categoryCounts,
+      entries: filtered,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
       syncedAt: lb.syncedAt,
@@ -1861,6 +1912,13 @@ export function registerVerificationAndOAuthRoutes(
       titleMethod: settings.titleMethod,
       customVerifiedMessage: settings.customVerifiedMessage,
       customUnverifiedPrompt: settings.customUnverifiedPrompt,
+      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
+      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
+      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
+      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
+      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
+      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
+      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
       pluginVersion: PLUGIN_VERSION,
       verifyUrl,
     });
@@ -2072,9 +2130,12 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
     const lb = getSyncedLeaderboard();
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       count: lb.entries.length,
+      uniquePlayers: lb.uniquePlayers,
+      categoryCounts: lb.categoryCounts,
       entries: lb.entries,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
@@ -2097,10 +2158,24 @@ export function registerVerificationAndOAuthRoutes(
       ok: true,
       count: saved.entries.length,
       updatedCount: saved.updatedCount,
+      uniquePlayers: saved.uniquePlayers,
+      categoryCounts: saved.categoryCounts,
       categories: saved.categoriesUpdated,
+      ...(normalized.data.batchIndex !== undefined ? { batchIndex: normalized.data.batchIndex } : {}),
+      ...(normalized.data.batchTotal !== undefined ? { batchTotal: normalized.data.batchTotal } : {}),
       seasonLabel: saved.seasonLabel,
       syncedAt: saved.syncedAt,
     });
+  });
+
+  app.delete('/api/admin/leaderboard', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, ['customizeSite']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    clearSyncedLeaderboard();
+    res.json({ ok: true, cleared: true });
   });
 
   // 9. Admin Verification, Bot Guilds, Prefix & Minecraft Sync Management
@@ -2154,6 +2229,9 @@ export function registerVerificationAndOAuthRoutes(
       pendingCodeCount: pendingCodes.length,
       leaderboardSyncedAt: lb.syncedAt,
       leaderboardSyncedCount: lb.entries.length,
+      leaderboardUniquePlayers: lb.uniquePlayers,
+      leaderboardCategoryCounts: lb.categoryCounts,
+      leaderboardServerName: lb.serverName,
       lastCloudSavedAt: syncMeta.lastCloudSavedAt,
       lastServerResyncAt: syncMeta.lastServerResyncAt,
     });

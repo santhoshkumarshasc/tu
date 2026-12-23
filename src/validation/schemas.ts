@@ -678,7 +678,7 @@ export const siteCustomizationSchema = z.object({
   smpRules: z.array(smpRuleItemSchema).max(20).optional(),
   launchCountdown: launchCountdownSchema.optional(),
   leaderboardSeasonLabel: z.string().trim().max(80).optional(),
-  leaderboardEntries: z.array(leaderboardEntrySchema).max(50).optional(),
+  leaderboardEntries: z.array(leaderboardEntrySchema).max(1000).optional(),
   teamMembers: z.array(teamMemberSchema).max(25).optional(),
 });
 

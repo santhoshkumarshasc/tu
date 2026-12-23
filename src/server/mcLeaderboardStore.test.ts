@@ -155,3 +155,56 @@ test('resolveVerifyCodeSigningKey keeps tokens verifiable using persisted plugin
     assert.equal(check.minecraftName, 'KarthikMC');
   }
 });
+
+test('upsertSyncedLeaderboard handles chunked multi-batch full server snapshots and categoryCounts', (t) => {
+  const hadExistingFile = fs.existsSync(LEADERBOARD_FILE);
+  const previousContent = hadExistingFile ? fs.readFileSync(LEADERBOARD_FILE, 'utf-8') : null;
+
+  t.after(() => {
+    clearSyncedLeaderboardForTests();
+    if (hadExistingFile && previousContent !== null) {
+      fs.writeFileSync(LEADERBOARD_FILE, previousContent, 'utf-8');
+    } else if (fs.existsSync(LEADERBOARD_FILE)) {
+      fs.unlinkSync(LEADERBOARD_FILE);
+    }
+  });
+
+  clearSyncedLeaderboardForTests();
+
+  const batch0 = normalizeMinecraftLeaderboardPayload({
+    mode: 'replace',
+    replaceAll: true,
+    batchIndex: 0,
+    batchTotal: 2,
+    serverName: 'Tamil Ulagam SMP',
+    entries: [
+      { ign: 'StarterOne', balance: 4500, playtimeHours: 12.5, kills: 6, builds: 310, events: 2 },
+    ],
+  });
+  assert.equal(batch0.ok, true);
+  if (!batch0.ok) return;
+  upsertSyncedLeaderboard(batch0.data);
+
+  // Even if batchIndex 1 passes replaceAll: true, backend keeps batch 0 entries intact
+  const batch1 = normalizeMinecraftLeaderboardPayload({
+    mode: 'replace',
+    replaceAll: true,
+    batchIndex: 1,
+    batchTotal: 2,
+    entries: [
+      { ign: 'StarterTwo', balance: 8200, playtimeHours: 8.3, kills: 14, builds: 120, events: 1 },
+    ],
+  });
+  assert.equal(batch1.ok, true);
+  if (!batch1.ok) return;
+  const saved = upsertSyncedLeaderboard(batch1.data);
+
+  assert.equal(saved.uniquePlayers, 2);
+  assert.equal(saved.entries.length, 10);
+  assert.equal(saved.categoryCounts.Balance, 2);
+  assert.equal(saved.categoryCounts.Playtime, 2);
+  assert.equal(saved.categoryCounts.Kills, 2);
+  assert.equal(saved.categoryCounts.Builds, 2);
+  assert.equal(saved.categoryCounts.Events, 2);
+  assert.equal(getSyncedLeaderboard().serverName, 'Tamil Ulagam SMP');
+});

@@ -46,6 +46,14 @@ export interface VerificationSettings {
   verifiedNotifyTextTemplate?: string;
   verifiedNotifyEmbedTitle?: string;
   verifiedNotifyEmbedColor?: string;
+  // Full Leaderboard Sync settings (v3.3)
+  leaderboardSyncEnabled?: boolean;
+  leaderboardSyncIntervalSeconds?: number;
+  leaderboardMaxPlayers?: number;
+  leaderboardBalancePlaceholder?: string;
+  leaderboardBuildsPlaceholder?: string;
+  leaderboardEventsPlaceholder?: string;
+  leaderboardClanPlaceholder?: string;
 }
 
 interface VerificationStoreData {
@@ -105,6 +113,13 @@ function createInitialSettings(): VerificationSettings {
     verifiedNotifyTextTemplate: 'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.',
     verifiedNotifyEmbedTitle: '✅ Player Verified — {PLAYER}',
     verifiedNotifyEmbedColor: '#047857',
+    leaderboardSyncEnabled: true,
+    leaderboardSyncIntervalSeconds: 120,
+    leaderboardMaxPlayers: 0,
+    leaderboardBalancePlaceholder: '',
+    leaderboardBuildsPlaceholder: '',
+    leaderboardEventsPlaceholder: '',
+    leaderboardClanPlaceholder: '',
   };
 }
 
@@ -294,6 +309,38 @@ function loadStoreFromDisk(): VerificationStoreData {
         parsed.settings?.verifiedNotifyEmbedColor,
         defaults.verifiedNotifyEmbedColor || '#047857'
       ),
+      leaderboardSyncEnabled:
+        typeof parsed.settings?.leaderboardSyncEnabled === 'boolean'
+          ? parsed.settings.leaderboardSyncEnabled
+          : true,
+      leaderboardSyncIntervalSeconds:
+        typeof parsed.settings?.leaderboardSyncIntervalSeconds === 'number' &&
+        parsed.settings.leaderboardSyncIntervalSeconds >= 15 &&
+        parsed.settings.leaderboardSyncIntervalSeconds <= 3600
+          ? Math.round(parsed.settings.leaderboardSyncIntervalSeconds)
+          : 120,
+      leaderboardMaxPlayers:
+        typeof parsed.settings?.leaderboardMaxPlayers === 'number' &&
+        parsed.settings.leaderboardMaxPlayers >= 0 &&
+        parsed.settings.leaderboardMaxPlayers <= 5000
+          ? Math.round(parsed.settings.leaderboardMaxPlayers)
+          : 0,
+      leaderboardBalancePlaceholder:
+        typeof parsed.settings?.leaderboardBalancePlaceholder === 'string'
+          ? parsed.settings.leaderboardBalancePlaceholder.trim().slice(0, 64)
+          : '',
+      leaderboardBuildsPlaceholder:
+        typeof parsed.settings?.leaderboardBuildsPlaceholder === 'string'
+          ? parsed.settings.leaderboardBuildsPlaceholder.trim().slice(0, 64)
+          : '',
+      leaderboardEventsPlaceholder:
+        typeof parsed.settings?.leaderboardEventsPlaceholder === 'string'
+          ? parsed.settings.leaderboardEventsPlaceholder.trim().slice(0, 64)
+          : '',
+      leaderboardClanPlaceholder:
+        typeof parsed.settings?.leaderboardClanPlaceholder === 'string'
+          ? parsed.settings.leaderboardClanPlaceholder.trim().slice(0, 64)
+          : '',
     };
 
     const nowMs = Date.now();
@@ -442,6 +489,13 @@ export function updateVerificationSettings(patch: {
   verifiedNotifyTextTemplate?: string;
   verifiedNotifyEmbedTitle?: string;
   verifiedNotifyEmbedColor?: string;
+  leaderboardSyncEnabled?: boolean;
+  leaderboardSyncIntervalSeconds?: number;
+  leaderboardMaxPlayers?: number;
+  leaderboardBalancePlaceholder?: string;
+  leaderboardBuildsPlaceholder?: string;
+  leaderboardEventsPlaceholder?: string;
+  leaderboardClanPlaceholder?: string;
   pluginSecret?: string;
 }): VerificationSettings & { secretFromEnv: boolean } {
   const store = getStore();
@@ -570,6 +624,42 @@ export function updateVerificationSettings(patch: {
       patch.verifiedNotifyEmbedColor,
       store.settings.verifiedNotifyEmbedColor || '#047857'
     );
+  }
+  if (typeof patch.leaderboardSyncEnabled === 'boolean') {
+    store.settings.leaderboardSyncEnabled = patch.leaderboardSyncEnabled;
+  }
+  if (
+    typeof patch.leaderboardSyncIntervalSeconds === 'number' &&
+    Number.isFinite(patch.leaderboardSyncIntervalSeconds)
+  ) {
+    store.settings.leaderboardSyncIntervalSeconds = Math.min(
+      3600,
+      Math.max(15, Math.round(patch.leaderboardSyncIntervalSeconds))
+    );
+  }
+  if (typeof patch.leaderboardMaxPlayers === 'number' && Number.isFinite(patch.leaderboardMaxPlayers)) {
+    store.settings.leaderboardMaxPlayers = Math.min(
+      5000,
+      Math.max(0, Math.round(patch.leaderboardMaxPlayers))
+    );
+  }
+  if (typeof patch.leaderboardBalancePlaceholder === 'string') {
+    store.settings.leaderboardBalancePlaceholder = patch.leaderboardBalancePlaceholder
+      .trim()
+      .slice(0, 64);
+  }
+  if (typeof patch.leaderboardBuildsPlaceholder === 'string') {
+    store.settings.leaderboardBuildsPlaceholder = patch.leaderboardBuildsPlaceholder
+      .trim()
+      .slice(0, 64);
+  }
+  if (typeof patch.leaderboardEventsPlaceholder === 'string') {
+    store.settings.leaderboardEventsPlaceholder = patch.leaderboardEventsPlaceholder
+      .trim()
+      .slice(0, 64);
+  }
+  if (typeof patch.leaderboardClanPlaceholder === 'string') {
+    store.settings.leaderboardClanPlaceholder = patch.leaderboardClanPlaceholder.trim().slice(0, 64);
   }
   if (typeof patch.pluginSecret === 'string') {
     const cleanSecret = patch.pluginSecret.trim().slice(0, 200);

@@ -112,6 +112,13 @@ interface AdminVerificationSummary {
     verifiedNotifyTextTemplate?: string;
     verifiedNotifyEmbedTitle?: string;
     verifiedNotifyEmbedColor?: string;
+    leaderboardSyncEnabled?: boolean;
+    leaderboardSyncIntervalSeconds?: number;
+    leaderboardMaxPlayers?: number;
+    leaderboardBalancePlaceholder?: string;
+    leaderboardBuildsPlaceholder?: string;
+    leaderboardEventsPlaceholder?: string;
+    leaderboardClanPlaceholder?: string;
   };
   pendingCodes: PendingCodeRow[];
   profiles: PlayerProfile[];
@@ -121,6 +128,9 @@ interface AdminVerificationSummary {
   pendingCodeCount?: number;
   leaderboardSyncedAt?: string | null;
   leaderboardSyncedCount?: number;
+  leaderboardUniquePlayers?: number;
+  leaderboardCategoryCounts?: Record<string, number>;
+  leaderboardServerName?: string;
   lastCloudSavedAt?: string | null;
   lastServerResyncAt?: string | null;
 }
@@ -206,6 +216,13 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
     '✅ Player Verified — {PLAYER}'
   );
   const [verifiedNotifyEmbedColor, setVerifiedNotifyEmbedColor] = useState('#047857');
+  const [leaderboardSyncEnabled, setLeaderboardSyncEnabled] = useState(true);
+  const [leaderboardSyncIntervalSeconds, setLeaderboardSyncIntervalSeconds] = useState(120);
+  const [leaderboardMaxPlayers, setLeaderboardMaxPlayers] = useState(0);
+  const [leaderboardBalancePlaceholder, setLeaderboardBalancePlaceholder] = useState('');
+  const [leaderboardBuildsPlaceholder, setLeaderboardBuildsPlaceholder] = useState('');
+  const [leaderboardEventsPlaceholder, setLeaderboardEventsPlaceholder] = useState('');
+  const [leaderboardClanPlaceholder, setLeaderboardClanPlaceholder] = useState('');
   const [includeSecretInDownload, setIncludeSecretInDownload] = useState(true);
   const [showPluginSecret, setShowPluginSecret] = useState(false);
   const [pluginSecretInput, setPluginSecretInput] = useState('');
@@ -465,6 +482,21 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
         data.settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}'
       );
       setVerifiedNotifyEmbedColor(data.settings.verifiedNotifyEmbedColor || '#047857');
+      setLeaderboardSyncEnabled(data.settings.leaderboardSyncEnabled !== false);
+      setLeaderboardSyncIntervalSeconds(
+        typeof data.settings.leaderboardSyncIntervalSeconds === 'number'
+          ? data.settings.leaderboardSyncIntervalSeconds
+          : 120
+      );
+      setLeaderboardMaxPlayers(
+        typeof data.settings.leaderboardMaxPlayers === 'number'
+          ? data.settings.leaderboardMaxPlayers
+          : 0
+      );
+      setLeaderboardBalancePlaceholder(data.settings.leaderboardBalancePlaceholder || '');
+      setLeaderboardBuildsPlaceholder(data.settings.leaderboardBuildsPlaceholder || '');
+      setLeaderboardEventsPlaceholder(data.settings.leaderboardEventsPlaceholder || '');
+      setLeaderboardClanPlaceholder(data.settings.leaderboardClanPlaceholder || '');
       if (data.discordClientId) {
         setOauthClientId(data.discordClientId);
       }
@@ -736,6 +768,13 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
           verifiedNotifyTextTemplate: verifiedNotifyTextTemplate.trim(),
           verifiedNotifyEmbedTitle: verifiedNotifyEmbedTitle.trim(),
           verifiedNotifyEmbedColor,
+          leaderboardSyncEnabled,
+          leaderboardSyncIntervalSeconds,
+          leaderboardMaxPlayers,
+          leaderboardBalancePlaceholder: leaderboardBalancePlaceholder.trim(),
+          leaderboardBuildsPlaceholder: leaderboardBuildsPlaceholder.trim(),
+          leaderboardEventsPlaceholder: leaderboardEventsPlaceholder.trim(),
+          leaderboardClanPlaceholder: leaderboardClanPlaceholder.trim(),
           ...(trimmedPluginSecret ? { pluginSecret: trimmedPluginSecret } : {}),
         }),
       });
@@ -1219,6 +1258,13 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       titleMethod,
       customVerifiedMessage,
       customUnverifiedPrompt,
+      leaderboardSyncEnabled,
+      leaderboardSyncIntervalSeconds,
+      leaderboardMaxPlayers,
+      leaderboardBalancePlaceholder,
+      leaderboardBuildsPlaceholder,
+      leaderboardEventsPlaceholder,
+      leaderboardClanPlaceholder,
     }),
     [
       effectiveSiteUrl,
@@ -1248,6 +1294,13 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       titleMethod,
       customVerifiedMessage,
       customUnverifiedPrompt,
+      leaderboardSyncEnabled,
+      leaderboardSyncIntervalSeconds,
+      leaderboardMaxPlayers,
+      leaderboardBalancePlaceholder,
+      leaderboardBuildsPlaceholder,
+      leaderboardEventsPlaceholder,
+      leaderboardClanPlaceholder,
     ]
   );
 
@@ -2328,6 +2381,105 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
                 placeholder="give {PLAYER} diamond 5"
                 className={`${inputClass} font-mono text-xs`}
               />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-zinc-900/15 dark:border-zinc-700 bg-white/80 dark:bg-[#1B1317] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider site-accent-text">
+                  Full Server Leaderboard Gathering (Plugin API v{PLUGIN_VERSION})
+                </p>
+                <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                  Plugin automatically reads Playtime, Kills, Block Builds, Vault Economy Balances, and optional PlaceholderAPI stats across your entire server roster.
+                </p>
+              </div>
+              <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-700/30 text-emerald-800 dark:text-emerald-300">
+                {summary?.leaderboardSyncedCount
+                  ? `${summary.leaderboardUniquePlayers ?? 0} players · ${summary.leaderboardSyncedCount} stats synced`
+                  : 'No plugin stats synced yet'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <label className="flex items-center gap-2 rounded-xl site-surface-bg dark:bg-[#241A1F] border border-zinc-900/15 dark:border-zinc-700 px-3 py-2.5 text-xs font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={leaderboardSyncEnabled}
+                  onChange={(e) => setLeaderboardSyncEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                />
+                <span>Enable Auto Leaderboard Sync</span>
+              </label>
+              <div>
+                <label className={labelClass}>Sync Interval (Seconds)</label>
+                <input
+                  type="number"
+                  min={15}
+                  max={3600}
+                  value={leaderboardSyncIntervalSeconds}
+                  onChange={(e) => setLeaderboardSyncIntervalSeconds(Number(e.target.value))}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Max Players (0 = Full Server)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  value={leaderboardMaxPlayers}
+                  onChange={(e) => setLeaderboardMaxPlayers(Number(e.target.value))}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className={labelClass}>Balance PAPI (Auto Vault if blank)</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={leaderboardBalancePlaceholder}
+                  onChange={(e) => setLeaderboardBalancePlaceholder(e.target.value)}
+                  placeholder="%vault_eco_balance%"
+                  className={`${inputClass} font-mono text-xs`}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Builds PAPI (Block stats if blank)</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={leaderboardBuildsPlaceholder}
+                  onChange={(e) => setLeaderboardBuildsPlaceholder(e.target.value)}
+                  placeholder="%statistic_use_item%"
+                  className={`${inputClass} font-mono text-xs`}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Events Wins PAPI (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={leaderboardEventsPlaceholder}
+                  onChange={(e) => setLeaderboardEventsPlaceholder(e.target.value)}
+                  placeholder="%events_wins%"
+                  className={`${inputClass} font-mono text-xs`}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Clan / Tag PAPI (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={leaderboardClanPlaceholder}
+                  onChange={(e) => setLeaderboardClanPlaceholder(e.target.value)}
+                  placeholder="%clans_name%"
+                  className={`${inputClass} font-mono text-xs`}
+                />
+              </div>
             </div>
           </div>
         </div>

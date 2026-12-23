@@ -10,6 +10,7 @@ import {
   Megaphone,
   Palette,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Server,
@@ -24,6 +25,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import { auth } from '../../firebase';
 import {
   DEFAULT_CHAT_SCENARIOS,
   DEFAULT_LAUNCH_COUNTDOWN,
@@ -295,6 +297,137 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
       'leaderboardEntries',
       leaderboardEntries.filter((entry) => entry.id !== id)
     );
+  };
+
+  const [livePluginLb, setLivePluginLb] = useState<{
+    loading: boolean;
+    clearing: boolean;
+    entries: LeaderboardEntry[];
+    uniquePlayers: number;
+    categoryCounts: Record<string, number>;
+    serverName: string;
+    seasonLabel: string;
+    syncedAt: string | null;
+    error: string | null;
+  }>({
+    loading: false,
+    clearing: false,
+    entries: [],
+    uniquePlayers: 0,
+    categoryCounts: {},
+    serverName: '',
+    seasonLabel: '',
+    syncedAt: null,
+    error: null,
+  });
+
+  const fetchLivePluginLeaderboard = async () => {
+    setLivePluginLb((prev) => ({ ...prev, loading: true, error: null }));
+    try {
+      const resp = await fetch('/api/leaderboard');
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        entries?: LeaderboardEntry[];
+        uniquePlayers?: number;
+        categoryCounts?: Record<string, number>;
+        serverName?: string;
+        seasonLabel?: string;
+        syncedAt?: string | null;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not load live plugin leaderboard.');
+      }
+      setLivePluginLb({
+        loading: false,
+        clearing: false,
+        entries: Array.isArray(data.entries) ? data.entries : [],
+        uniquePlayers: typeof data.uniquePlayers === 'number' ? data.uniquePlayers : 0,
+        categoryCounts: data.categoryCounts || {},
+        serverName: data.serverName || '',
+        seasonLabel: data.seasonLabel || '',
+        syncedAt: data.syncedAt || null,
+        error: null,
+      });
+    } catch (err) {
+      setLivePluginLb((prev) => ({
+        ...prev,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Failed to read plugin leaderboard.',
+      }));
+    }
+  };
+
+  useEffect(() => {
+    if (section === 'leaderboard') {
+      void fetchLivePluginLeaderboard();
+    }
+  }, [section]);
+
+  const importLivePluginLeaderboard = () => {
+    if (livePluginLb.entries.length === 0) return;
+    const merged = new Map<string, LeaderboardEntry>();
+    for (const existing of leaderboardEntries) {
+      merged.set(`${existing.category}:${existing.ign.trim().toLowerCase()}`, existing);
+    }
+    for (const synced of livePluginLb.entries) {
+      const key = `${synced.category}:${synced.ign.trim().toLowerCase()}`;
+      const existing = merged.get(key);
+      merged.set(
+        key,
+        existing
+          ? {
+              ...existing,
+              ...synced,
+              clan: synced.clan || existing.clan,
+              badge: synced.badge || existing.badge,
+            }
+          : synced
+      );
+    }
+    const nextList = Array.from(merged.values()).slice(0, 1000);
+    updateField('leaderboardEntries', nextList);
+    if (!draft.leaderboardSeasonLabel && livePluginLb.seasonLabel) {
+      updateField('leaderboardSeasonLabel', livePluginLb.seasonLabel);
+    }
+    setStatusMessage(
+      `Imported ${livePluginLb.entries.length} live plugin stat entries (${livePluginLb.uniquePlayers} players). Click Save Customizer to persist to Firestore.`
+    );
+  };
+
+  const clearLivePluginLeaderboardCache = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setLivePluginLb((prev) => ({ ...prev, clearing: true, error: null }));
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/admin/leaderboard', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) {
+        const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errJson.error || 'Could not clear live plugin cache.');
+      }
+      setLivePluginLb({
+        loading: false,
+        clearing: false,
+        entries: [],
+        uniquePlayers: 0,
+        categoryCounts: {},
+        serverName: '',
+        seasonLabel: '',
+        syncedAt: null,
+        error: null,
+      });
+      setStatusMessage('Cleared live plugin leaderboard cache.');
+    } catch (err) {
+      setLivePluginLb((prev) => ({
+        ...prev,
+        clearing: false,
+        error: err instanceof Error ? err.message : 'Failed to clear plugin cache.',
+      }));
+    }
   };
 
   const teamMembers: TeamMember[] = draft.teamMembers || DEFAULT_TEAM_MEMBERS;
@@ -2721,6 +2854,85 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
               placeholder="Season 1 — Reborn"
               className={inputClass}
             />
+          </div>
+
+          <div className="site-surface-bg dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 site-card-radius p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider site-accent-text inline-flex items-center gap-1.5">
+                  <Server className="w-4 h-4" />
+                  Live Minecraft Plugin API Feed
+                </p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
+                  {livePluginLb.syncedAt ? (
+                    <>
+                      Last synced <strong>{new Date(livePluginLb.syncedAt).toLocaleString()}</strong>
+                      {livePluginLb.serverName ? ` from ${livePluginLb.serverName}` : ''} —{' '}
+                      <strong>{livePluginLb.uniquePlayers}</strong> players,{' '}
+                      <strong>{livePluginLb.entries.length}</strong> stat entries live on{' '}
+                      <code className="font-mono">/leaderboard</code>.
+                    </>
+                  ) : (
+                    'Run /verify leaderboard in-game or enable auto-sync to stream full server stats automatically.'
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={livePluginLb.loading}
+                  onClick={() => void fetchLivePluginLeaderboard()}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] text-xs font-extrabold uppercase disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${livePluginLb.loading ? 'animate-spin' : ''}`} />
+                  Refresh Live
+                </button>
+                {livePluginLb.entries.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={importLivePluginLeaderboard}
+                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Import to Editor ({livePluginLb.entries.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={livePluginLb.clearing}
+                      onClick={() => void clearLivePluginLeaderboardCache()}
+                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius border-2 border-rose-600 bg-white dark:bg-[#1B1317] text-xs font-extrabold uppercase text-rose-700 dark:text-rose-400 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear Cache
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {livePluginLb.error && (
+              <p className="text-xs font-bold text-rose-700 dark:text-rose-400">
+                {livePluginLb.error}
+              </p>
+            )}
+
+            {livePluginLb.entries.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {LEADERBOARD_CATEGORIES.map((cat) => (
+                  <span
+                    key={cat}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#1B1317] border border-zinc-900/15 dark:border-zinc-700 text-[11px] font-bold"
+                  >
+                    <span className="uppercase tracking-wider text-zinc-500 dark:text-zinc-400">{cat}:</span>
+                    <span className="font-mono font-extrabold site-accent-text">
+                      {livePluginLb.categoryCounts[cat] ??
+                        livePluginLb.entries.filter((e) => e.category === cat).length}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {leaderboardEntries.length === 0 ? (

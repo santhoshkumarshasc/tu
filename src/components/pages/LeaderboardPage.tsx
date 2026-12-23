@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Clock,
@@ -7,6 +7,7 @@ import {
   Crown,
   Hammer,
   LayoutGrid,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -40,6 +41,8 @@ interface LeaderboardPageProps {
 
 type LeaderboardTab = LeaderboardCategory | 'All';
 type ViewTab = 'leaderboard' | 'all';
+const INITIAL_VISIBLE_ROWS = 50;
+const LOAD_MORE_STEP = 100;
 
 const CATEGORY_META: Record<
   LeaderboardTab,
@@ -182,40 +185,48 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const [syncedEntries, setSyncedEntries] = useState<LeaderboardEntry[]>([]);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [syncedSeasonLabel, setSyncedSeasonLabel] = useState<string | null>(null);
+  const [syncedServerName, setSyncedServerName] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const mountedRef = useRef(true);
+
+  const loadSyncedLeaderboard = useCallback(async (isManual = false) => {
+    if (isManual && mountedRef.current) setRefreshing(true);
+    try {
+      const resp = await fetch('/api/leaderboard', { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        entries?: LeaderboardEntry[];
+        syncedAt?: string | null;
+        seasonLabel?: string | null;
+        serverName?: string | null;
+      };
+      if (!mountedRef.current || !data.ok) return;
+      if (Array.isArray(data.entries)) {
+        setSyncedEntries(data.entries);
+      }
+      setSyncedAt(typeof data.syncedAt === 'string' ? data.syncedAt : null);
+      setSyncedSeasonLabel(typeof data.seasonLabel === 'string' && data.seasonLabel ? data.seasonLabel : null);
+      setSyncedServerName(typeof data.serverName === 'string' && data.serverName ? data.serverName : null);
+    } catch {
+      // Ignore transient network errors while polling live leaderboard
+    } finally {
+      if (isManual && mountedRef.current) setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    const loadSyncedLeaderboard = async () => {
-      try {
-        const resp = await fetch('/api/leaderboard');
-        if (!resp.ok) return;
-        const data = (await resp.json()) as {
-          ok?: boolean;
-          entries?: LeaderboardEntry[];
-          syncedAt?: string | null;
-          seasonLabel?: string | null;
-        };
-        if (!active || !data.ok) return;
-        if (Array.isArray(data.entries)) {
-          setSyncedEntries(data.entries);
-        }
-        setSyncedAt(typeof data.syncedAt === 'string' ? data.syncedAt : null);
-        setSyncedSeasonLabel(typeof data.seasonLabel === 'string' && data.seasonLabel ? data.seasonLabel : null);
-      } catch {
-        // Ignore transient network errors while polling live leaderboard
-      }
-    };
-
-    void loadSyncedLeaderboard();
+    mountedRef.current = true;
+    void loadSyncedLeaderboard(false);
     const timer = window.setInterval(() => {
-      void loadSyncedLeaderboard();
+      void loadSyncedLeaderboard(false);
     }, 30000);
 
     return () => {
-      active = false;
+      mountedRef.current = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [loadSyncedLeaderboard]);
 
   const entries = useMemo(() => {
     const manual = custom.leaderboardEntries || [];
@@ -249,7 +260,12 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const [category, setCategory] = useState<LeaderboardTab>('Balance');
   const [viewTab, setViewTab] = useState<ViewTab>('leaderboard');
   const [search, setSearch] = useState('');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ROWS);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_ROWS);
+  }, [category, viewTab, search]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -286,6 +302,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const maxScore = first && first.value > 0 ? first.value : 1;
   const listEntries = viewTab === 'leaderboard' ? ranked.slice(3) : ranked;
   const listOffset = viewTab === 'leaderboard' ? 3 : 0;
+  const displayedRows = useMemo(
+    () => listEntries.slice(0, visibleCount),
+    [listEntries, visibleCount]
+  );
+  const remainingRows = Math.max(0, listEntries.length - displayedRows.length);
 
   const activeMeta = CATEGORY_META[category];
   const ActiveCategoryIcon = activeMeta.icon;
@@ -495,13 +516,23 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                 {activeMeta.heading}
               </h2>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
               {syncedAt && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Live MC Sync
+                  Live MC Sync{syncedServerName ? ` · ${syncedServerName}` : ''}
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => void loadSyncedLeaderboard(true)}
+                disabled={refreshing}
+                aria-label="Refresh leaderboard stats"
+                className="cursor-pointer inline-flex items-center gap-1.5 rounded-full bg-white border site-ink-soft-border px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider site-ink-text hover:opacity-80 disabled:opacity-60 transition-opacity"
+              >
+                <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+                {refreshing ? 'Syncing...' : 'Refresh'}
+              </button>
               <p className="text-xs font-extrabold uppercase tracking-wider site-ink-muted tabular-nums">
                 {ranked.length} {ranked.length === 1 ? 'player' : 'players'} tracked
               </p>
@@ -624,9 +655,9 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               )}
 
               {/* Ranked Progress Bar Rows */}
-              {listEntries.length > 0 && (
+              {displayedRows.length > 0 && (
                 <div className="space-y-3 pt-1">
-                  {listEntries.map((player, index) => {
+                  {displayedRows.map((player, index) => {
                     const rank = listOffset + index + 1;
                     const pct = Math.max(
                       4,
@@ -639,7 +670,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         initial={{ opacity: 0, x: -14 }}
                         whileInView={{ opacity: 1, x: 0 }}
                         viewport={{ once: true, amount: 0.1 }}
-                        transition={{ duration: 0.34, delay: Math.min(index, 8) * 0.04, ease: 'easeOut' }}
+                        transition={{ duration: 0.3, delay: Math.min(index, 6) * 0.03, ease: 'easeOut' }}
                         whileHover={{ y: -2 }}
                         className="rounded-2xl border site-ink-soft-border bg-white shadow-[0_8px_22px_rgba(0,0,0,0.06)] px-3.5 py-3 sm:px-5 sm:py-3.5 flex items-center gap-3 sm:gap-4"
                       >
@@ -677,7 +708,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                             initial={{ width: 0 }}
                             whileInView={{ width: `${pct}%` }}
                             viewport={{ once: true, amount: 0.1 }}
-                            transition={{ duration: 0.65, ease: 'easeOut' }}
+                            transition={{ duration: 0.55, ease: 'easeOut' }}
                             className={`h-full rounded-full ${
                               rank <= 3
                                 ? 'bg-gradient-to-r from-amber-500 to-amber-300'
@@ -694,6 +725,36 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                       </motion.div>
                     );
                   })}
+
+                  {listEntries.length > INITIAL_VISIBLE_ROWS && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 px-1">
+                      <p className="text-xs font-bold uppercase tracking-wider site-ink-muted tabular-nums">
+                        Showing {displayedRows.length} of {listEntries.length} ranked entries
+                      </p>
+                      <div className="flex items-center gap-2">
+                        {remainingRows > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setVisibleCount((prev) => prev + LOAD_MORE_STEP)}
+                              className="cursor-pointer px-4 py-2 rounded-full site-header-bg text-xs font-extrabold uppercase tracking-wider text-white hover:opacity-90 transition-opacity"
+                            >
+                              Show +{Math.min(LOAD_MORE_STEP, remainingRows)} More
+                            </button>
+                            {remainingRows > LOAD_MORE_STEP && (
+                              <button
+                                type="button"
+                                onClick={() => setVisibleCount(listEntries.length)}
+                                className="cursor-pointer px-4 py-2 rounded-full bg-white border site-ink-soft-border text-xs font-extrabold uppercase tracking-wider site-ink-text hover:opacity-85 transition-opacity"
+                              >
+                                Show All ({listEntries.length})
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </>
