@@ -9,14 +9,17 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Hash,
   KeyRound,
   Link2,
   Loader2,
+  Megaphone,
   Palette,
   QrCode,
   RefreshCw,
   Save,
   Search,
+  Send,
   Server,
   ShieldCheck,
   Sparkles,
@@ -27,7 +30,13 @@ import {
   Package,
 } from 'lucide-react';
 import { auth } from '../../firebase';
-import { saveRecruitmentConfig } from '../../services/firestoreService';
+import {
+  deleteVerifiedPlayerFromFirestore,
+  fetchVerifiedPlayersFromFirestore,
+  saveRecruitmentConfig,
+  saveVerifiedPlayersToFirestore,
+  sendTestVerifiedChannelNotification,
+} from '../../services/firestoreService';
 import type { PlayerProfile, RecruitmentConfig, UnregisteredPlayerRecord } from '../../types';
 import {
   buildPluginBundleZipBytes,
@@ -98,6 +107,11 @@ interface AdminVerificationSummary {
     titleMethod?: 'skript' | 'minimessage' | 'vanilla';
     customVerifiedMessage?: string;
     customUnverifiedPrompt?: string;
+    verifiedNotifyChannelId?: string;
+    verifiedNotifyMode?: 'embed_and_text' | 'embed' | 'plain';
+    verifiedNotifyTextTemplate?: string;
+    verifiedNotifyEmbedTitle?: string;
+    verifiedNotifyEmbedColor?: string;
   };
   pendingCodes: PendingCodeRow[];
   profiles: PlayerProfile[];
@@ -105,6 +119,10 @@ interface AdminVerificationSummary {
   registeredCount?: number;
   unregisteredCount?: number;
   pendingCodeCount?: number;
+  leaderboardSyncedAt?: string | null;
+  leaderboardSyncedCount?: number;
+  lastCloudSavedAt?: string | null;
+  lastServerResyncAt?: string | null;
 }
 
 interface DiscordGuildOption {
@@ -115,6 +133,12 @@ interface DiscordGuildOption {
 interface DiscordRoleOption {
   id: string;
   name: string;
+}
+
+interface DiscordChannelOption {
+  id: string;
+  name: string;
+  type: number;
 }
 
 interface QrAndVerifyPanelProps {
@@ -171,6 +195,17 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [titleMethod, setTitleMethod] = useState<'skript' | 'minimessage' | 'vanilla'>('skript');
   const [customVerifiedMessage, setCustomVerifiedMessage] = useState('Account linked to Discord @{DISCORD}!');
   const [customUnverifiedPrompt, setCustomUnverifiedPrompt] = useState('Run /verify or open {URL} to link your Discord account.');
+  const [verifiedNotifyChannelId, setVerifiedNotifyChannelId] = useState('');
+  const [verifiedNotifyMode, setVerifiedNotifyMode] = useState<'embed_and_text' | 'embed' | 'plain'>(
+    'embed_and_text'
+  );
+  const [verifiedNotifyTextTemplate, setVerifiedNotifyTextTemplate] = useState(
+    'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.'
+  );
+  const [verifiedNotifyEmbedTitle, setVerifiedNotifyEmbedTitle] = useState(
+    '✅ Player Verified — {PLAYER}'
+  );
+  const [verifiedNotifyEmbedColor, setVerifiedNotifyEmbedColor] = useState('#047857');
   const [includeSecretInDownload, setIncludeSecretInDownload] = useState(true);
   const [showPluginSecret, setShowPluginSecret] = useState(false);
   const [pluginSecretInput, setPluginSecretInput] = useState('');
@@ -181,10 +216,15 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
 
   const [botGuilds, setBotGuilds] = useState<DiscordGuildOption[]>([]);
   const [botRoles, setBotRoles] = useState<DiscordRoleOption[]>([]);
+  const [botChannels, setBotChannels] = useState<DiscordChannelOption[]>([]);
   const [loadingGuilds, setLoadingGuilds] = useState(false);
   const [loadingRoles, setLoadingRoles] = useState(false);
+  const [loadingChannels, setLoadingChannels] = useState(false);
+  const [testingVerifiedChannel, setTestingVerifiedChannel] = useState(false);
   const [resyncingId, setResyncingId] = useState<string | null>(null);
   const [resyncingAll, setResyncingAll] = useState(false);
+  const [savingCloud, setSavingCloud] = useState(false);
+  const [resyncingServer, setResyncingServer] = useState(false);
   const [unverifyingId, setUnverifyingId] = useState<string | null>(null);
   const [unverifyIdentifier, setUnverifyIdentifier] = useState('');
   const [unverifyRemoveRole, setUnverifyRemoveRole] = useState(true);
@@ -199,6 +239,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [simulating, setSimulating] = useState(false);
   const [simulatedCode, setSimulatedCode] = useState<PendingCodeRow | null>(null);
   const [simulatedGradient, setSimulatedGradient] = useState<TitleGradientPayload | null>(null);
+  const [simulatedDirectUrl, setSimulatedDirectUrl] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [snippetTab, setSnippetTab] = useState<PluginArtifactId | 'curl'>('skript');
 
@@ -410,8 +451,67 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       setCustomUnverifiedPrompt(
         data.settings.customUnverifiedPrompt || 'Run /verify or open {URL} to link your Discord account.'
       );
+      setVerifiedNotifyChannelId(data.settings.verifiedNotifyChannelId || '');
+      setVerifiedNotifyMode(
+        data.settings.verifiedNotifyMode === 'embed' || data.settings.verifiedNotifyMode === 'plain'
+          ? data.settings.verifiedNotifyMode
+          : 'embed_and_text'
+      );
+      setVerifiedNotifyTextTemplate(
+        data.settings.verifiedNotifyTextTemplate ??
+          'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.'
+      );
+      setVerifiedNotifyEmbedTitle(
+        data.settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}'
+      );
+      setVerifiedNotifyEmbedColor(data.settings.verifiedNotifyEmbedColor || '#047857');
       if (data.discordClientId) {
         setOauthClientId(data.discordClientId);
+      }
+
+      // Reconcile backend memory with Cloud Firestore if backend lost transient state across deploys
+      try {
+        const cloudProfiles = await fetchVerifiedPlayersFromFirestore();
+        if (cloudProfiles.length > 0) {
+          const serverIds = new Set(data.profiles.map((p) => p.id.toLowerCase()));
+          const serverNames = new Set(data.profiles.map((p) => p.minecraftName.toLowerCase()));
+          const missingOnServer = cloudProfiles.some(
+            (cp) => !serverIds.has(cp.id.toLowerCase()) && !serverNames.has(cp.minecraftName.toLowerCase())
+          );
+          if (missingOnServer) {
+            const syncResp = await fetch('/api/admin/verification/save-cloud', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ profiles: cloudProfiles }),
+            });
+            if (syncResp.ok) {
+              const syncJson = (await syncResp.json()) as {
+                ok?: boolean;
+                profiles?: PlayerProfile[];
+                lastCloudSavedAt?: string | null;
+                lastServerResyncAt?: string | null;
+              };
+              if (syncJson.ok && Array.isArray(syncJson.profiles)) {
+                setSummary((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        profiles: syncJson.profiles!,
+                        registeredCount: syncJson.profiles!.length,
+                        lastCloudSavedAt: syncJson.lastCloudSavedAt ?? prev.lastCloudSavedAt,
+                        lastServerResyncAt: syncJson.lastServerResyncAt ?? prev.lastServerResyncAt,
+                      }
+                    : prev
+                );
+              }
+            }
+          }
+        }
+      } catch {
+        // Non-fatal if Firestore offline or rule-restricted
       }
     } catch (err) {
       setSummaryError(err instanceof Error ? err.message : 'Failed to fetch verification config.');
@@ -483,6 +583,86 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       setSummaryError(err instanceof Error ? err.message : 'Could not load Discord roles.');
     } finally {
       setLoadingRoles(false);
+    }
+  };
+
+  const handleFetchBotChannels = async (explicitGuildId?: string) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setLoadingChannels(true);
+    setSummaryError(null);
+    try {
+      const token = await user.getIdToken();
+      let targetGuild = (explicitGuildId ?? discordGuildId).trim();
+      if (!/^\d{15,24}$/.test(targetGuild)) {
+        const gResp = await fetch('/api/admin/verification/discord-guilds', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const gData = (await gResp.json()) as {
+          ok?: boolean;
+          guilds?: DiscordGuildOption[];
+          error?: string;
+        };
+        if (!gResp.ok || !gData.ok || !gData.guilds?.length) {
+          throw new Error(
+            gData.error || 'Enter a Discord Server (Guild) ID first or invite the bot to a server.'
+          );
+        }
+        setBotGuilds(gData.guilds);
+        targetGuild = gData.guilds[0].id;
+        setDiscordGuildId(targetGuild);
+      }
+
+      const resp = await fetch(
+        `/api/admin/verification/discord-channels?guildId=${encodeURIComponent(targetGuild)}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        channels?: DiscordChannelOption[];
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not list text channels for that Discord server.');
+      }
+      const list = data.channels || [];
+      setBotChannels(list);
+      if (list.length > 0 && !verifiedNotifyChannelId.trim()) {
+        setVerifiedNotifyChannelId(list[0].id);
+      }
+    } catch (err) {
+      setSummaryError(err instanceof Error ? err.message : 'Could not load Discord channels.');
+    } finally {
+      setLoadingChannels(false);
+    }
+  };
+
+  const handleTestVerifiedChannel = async () => {
+    if (!/^\d{15,24}$/.test(verifiedNotifyChannelId.trim())) {
+      setSummaryError(
+        'Enter or select a valid 15–24 digit Discord Channel ID before testing verified notifications.'
+      );
+      return;
+    }
+    setTestingVerifiedChannel(true);
+    setSummaryError(null);
+    setActionNotice(null);
+    try {
+      const result = await sendTestVerifiedChannelNotification({
+        channelId: verifiedNotifyChannelId.trim(),
+        mode: verifiedNotifyMode,
+        textTemplate: verifiedNotifyTextTemplate,
+        embedTitle: verifiedNotifyEmbedTitle,
+        embedColor: verifiedNotifyEmbedColor,
+        channelName: config.channelName || 'Tamil Ulagam',
+      });
+      setActionNotice(result.message);
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error ? err.message : 'Could not send test verified Discord channel notification.'
+      );
+    } finally {
+      setTestingVerifiedChannel(false);
     }
   };
 
@@ -569,6 +749,11 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
           titleMethod,
           customVerifiedMessage: customVerifiedMessage.trim(),
           customUnverifiedPrompt: customUnverifiedPrompt.trim(),
+          verifiedNotifyChannelId: verifiedNotifyChannelId.trim(),
+          verifiedNotifyMode,
+          verifiedNotifyTextTemplate: verifiedNotifyTextTemplate.trim(),
+          verifiedNotifyEmbedTitle: verifiedNotifyEmbedTitle.trim(),
+          verifiedNotifyEmbedColor,
           ...(trimmedPluginSecret ? { pluginSecret: trimmedPluginSecret } : {}),
         }),
       });
@@ -705,6 +890,110 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
     }
   };
 
+  const handleSaveVerifiedDataCloud = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setSavingCloud(true);
+    setSummaryError(null);
+    setActionNotice(null);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/admin/verification/save-cloud', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ profiles: summary?.profiles || [] }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        profiles?: PlayerProfile[];
+        totalProfiles?: number;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not save verified user data.');
+      }
+      const profilesToPersist = Array.isArray(data.profiles)
+        ? data.profiles
+        : summary?.profiles || [];
+      const savedCount = await saveVerifiedPlayersToFirestore(profilesToPersist);
+      setActionNotice(
+        `Saved ${savedCount} verified player record(s) durably to Cloud Firestore.`
+      );
+      await loadSummary();
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error ? err.message : 'Could not save verified user data to cloud.'
+      );
+    } finally {
+      setSavingCloud(false);
+    }
+  };
+
+  const handleExportVerifiedJson = () => {
+    const profiles = summary?.profiles || [];
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      count: profiles.length,
+      profiles,
+    };
+    downloadTextFile(
+      'tamilulagam-verified-users.json',
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8'
+    );
+    setActionNotice(`Exported ${profiles.length} verified user record(s) to JSON backup.`);
+  };
+
+  const handleResyncWithServer = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setResyncingServer(true);
+    setSummaryError(null);
+    setActionNotice(null);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch('/api/admin/verification/resync-server', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ syncDiscord: true, forcePullCloud: true }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        totalProfiles?: number;
+        discordSyncedCount?: number;
+        discordFailedCount?: number;
+        discordSkippedCount?: number;
+        profiles?: PlayerProfile[];
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not resync verified data with server.');
+      }
+      const nextProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+      if (nextProfiles.length > 0) {
+        await saveVerifiedPlayersToFirestore(nextProfiles).catch(() => 0);
+      }
+      setActionNotice(
+        `Resynced ${data.totalProfiles ?? nextProfiles.length} verified user(s) with Cloud & Discord (${
+          data.discordSyncedCount || 0
+        } Discord synced). Minecraft plugin syncs automatically or via ${serverCommandHint} sync.`
+      );
+      await loadSummary();
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error ? err.message : 'Could not resync with server.'
+      );
+    } finally {
+      setResyncingServer(false);
+    }
+  };
+
   const handleSimulateInGameCode = async (e: React.FormEvent) => {
     e.preventDefault();
     const user = auth.currentUser;
@@ -729,6 +1018,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
         ok?: boolean;
         pendingCode?: PendingCodeRow;
         titleGradient?: TitleGradientPayload;
+        directVerifyUrl?: string;
         error?: string;
       };
       if (!resp.ok || !data.ok || !data.pendingCode) {
@@ -736,6 +1026,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       }
       setSimulatedCode(data.pendingCode);
       setSimulatedGradient(data.titleGradient || null);
+      setSimulatedDirectUrl(data.directVerifyUrl || null);
       setActionNotice(
         `Generated in-game test code ${data.pendingCode.code} for ${data.pendingCode.minecraftName}.`
       );
@@ -784,6 +1075,9 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       };
       if (!resp.ok || !data.ok) {
         throw new Error(data.error || 'Could not unverify user.');
+      }
+      if (data.profile?.id) {
+        await deleteVerifiedPlayerFromFirestore(data.profile.id).catch(() => undefined);
       }
       const targetLabel =
         label ||
@@ -834,6 +1128,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
         ok?: boolean;
         pendingCode?: PendingCodeRow;
         titleGradient?: TitleGradientPayload;
+        directVerifyUrl?: string;
         error?: string;
       };
       if (!resp.ok || !data.ok || !data.pendingCode) {
@@ -841,6 +1136,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       }
       setSimulatedCode(data.pendingCode);
       setSimulatedGradient(data.titleGradient || null);
+      setSimulatedDirectUrl(data.directVerifyUrl || null);
       setActionNotice(
         `Generated verification code ${data.pendingCode.code} for ${entry.minecraftName}.`
       );
@@ -1760,26 +2056,146 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={verifiedWebhookEnabled}
-                  onChange={(e) => setVerifiedWebhookEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600"
-                />
-                Post verified players to Discord Webhook
-              </label>
-
-              <div className="flex gap-2">
+            <div className="rounded-xl border border-zinc-900/15 dark:border-zinc-700 bg-white/80 dark:bg-[#1B1317] p-3.5 space-y-3 mt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider site-accent-text inline-flex items-center gap-1.5">
+                  <Megaphone className="w-3.5 h-3.5" />
+                  Verified Player Notification -&gt; Discord Channel
+                </span>
                 <button
                   type="button"
-                  disabled={savingSettings}
-                  onClick={() => void handleSaveVerificationSettings()}
-                  className="cursor-pointer inline-flex items-center gap-1 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white"
+                  disabled={loadingChannels}
+                  onClick={() => void handleFetchBotChannels()}
+                  className="cursor-pointer inline-flex items-center gap-1 text-[11px] font-extrabold uppercase site-accent-text hover:underline disabled:opacity-50"
                 >
-                  Save Settings
+                  {loadingChannels ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Hash className="w-3 h-3" />
+                  )}
+                  Load Channels
                 </button>
+              </div>
+
+              {botChannels.length > 0 && (
+                <select
+                  value={verifiedNotifyChannelId}
+                  onChange={(e) => setVerifiedNotifyChannelId(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">None (Channel Alert Disabled)</option>
+                  {botChannels.map((ch) => (
+                    <option key={ch.id} value={ch.id}>
+                      #{ch.name} ({ch.id})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={labelClass}>Target Discord Channel ID</label>
+                  <input
+                    type="text"
+                    value={verifiedNotifyChannelId}
+                    onChange={(e) => setVerifiedNotifyChannelId(e.target.value)}
+                    placeholder="15–24 digit Channel ID (leave blank to disable)"
+                    className={`${inputClass} font-mono text-xs`}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Notification Format</label>
+                  <select
+                    value={verifiedNotifyMode}
+                    onChange={(e) =>
+                      setVerifiedNotifyMode(
+                        e.target.value as 'embed_and_text' | 'embed' | 'plain'
+                      )
+                    }
+                    className={inputClass}
+                  >
+                    <option value="embed_and_text">Text + Rich Embed</option>
+                    <option value="embed">Rich Embed Only</option>
+                    <option value="plain">Plain Text Only</option>
+                  </select>
+                </div>
+              </div>
+
+              {verifiedNotifyMode !== 'embed' && (
+                <div>
+                  <label className={labelClass}>
+                    Top Text Template ({'{MENTION}'}, {'{PLAYER}'}, {'{DISCORD}'}, {'{EDITION}'}, {'{PROFILE_URL}'})
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={verifiedNotifyTextTemplate}
+                    onChange={(e) => setVerifiedNotifyTextTemplate(e.target.value)}
+                    placeholder="Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account."
+                    className={`${inputClass} text-xs`}
+                  />
+                </div>
+              )}
+
+              {verifiedNotifyMode !== 'plain' && (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                  <div className="sm:col-span-9">
+                    <label className={labelClass}>Embed Title Template</label>
+                    <input
+                      type="text"
+                      maxLength={180}
+                      value={verifiedNotifyEmbedTitle}
+                      onChange={(e) => setVerifiedNotifyEmbedTitle(e.target.value)}
+                      placeholder="✅ Player Verified — {PLAYER}"
+                      className={`${inputClass} text-xs`}
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className={labelClass}>Color</label>
+                    <input
+                      type="color"
+                      value={verifiedNotifyEmbedColor}
+                      onChange={(e) => setVerifiedNotifyEmbedColor(e.target.value)}
+                      className="h-9 w-full rounded-lg border-2 site-ink-border cursor-pointer bg-white p-0.5"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={verifiedWebhookEnabled}
+                    onChange={(e) => setVerifiedWebhookEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  Also post to saved Discord Webhook
+                </label>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={testingVerifiedChannel || !verifiedNotifyChannelId.trim()}
+                    onClick={() => void handleTestVerifiedChannel()}
+                    className="cursor-pointer inline-flex items-center gap-1 px-3 py-1.5 site-btn-radius bg-white dark:bg-[#241A1F] border-2 site-ink-border dark:border-zinc-600 text-[11px] font-extrabold uppercase disabled:opacity-50"
+                  >
+                    {testingVerifiedChannel ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Send className="w-3 h-3 site-accent-text" />
+                    )}
+                    Test Channel Alert
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingSettings}
+                    onClick={() => void handleSaveVerificationSettings()}
+                    className="cursor-pointer inline-flex items-center gap-1 px-3.5 py-1.5 site-btn-radius site-accent-bg border-2 site-ink-border text-[11px] font-extrabold uppercase text-white"
+                  >
+                    Save Settings
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -2124,7 +2540,10 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
                   </div>
                 )}
                 <a
-                  href={`/verify?code=${encodeURIComponent(simulatedCode.code)}`}
+                  href={
+                    simulatedDirectUrl ||
+                    `/verify?code=${encodeURIComponent(simulatedCode.code)}`
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase site-accent-text hover:underline"
@@ -2145,6 +2564,37 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
               Registered &amp; Unregistered Users
             </h3>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={savingCloud || loadingSummary}
+                onClick={() => void handleSaveVerifiedDataCloud()}
+                className="cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius bg-emerald-600 hover:bg-emerald-700 border-2 site-ink-border text-xs font-extrabold uppercase text-white"
+              >
+                {savingCloud ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                Save Verified Data
+              </button>
+              <button
+                type="button"
+                disabled={resyncingServer || loadingSummary}
+                onClick={() => void handleResyncWithServer()}
+                className="cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius bg-sky-600 hover:bg-sky-700 border-2 site-ink-border text-xs font-extrabold uppercase text-white"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${resyncingServer ? 'animate-spin' : ''}`} />
+                Resync With Server
+              </button>
+              <button
+                type="button"
+                disabled={!summary || summary.profiles.length === 0}
+                onClick={handleExportVerifiedJson}
+                className="cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 px-3 py-1.5 site-btn-radius bg-white dark:bg-[#241A1F] border-2 site-ink-border text-xs font-bold uppercase"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export JSON
+              </button>
               {summary && summary.profiles.length > 0 && (
                 <button
                   type="button"
@@ -2166,6 +2616,27 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
               </button>
             </div>
           </div>
+
+          {(summary?.lastCloudSavedAt || summary?.lastServerResyncAt) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+              {summary?.lastCloudSavedAt && (
+                <span>
+                  Last Cloud Save:{' '}
+                  <strong className="text-zinc-900 dark:text-zinc-200">
+                    {new Date(summary.lastCloudSavedAt).toLocaleString()}
+                  </strong>
+                </span>
+              )}
+              {summary?.lastServerResyncAt && (
+                <span>
+                  Last Server Resync:{' '}
+                  <strong className="text-zinc-900 dark:text-zinc-200">
+                    {new Date(summary.lastServerResyncAt).toLocaleString()}
+                  </strong>
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Summary KPI Strip */}
           <div className="grid grid-cols-3 gap-3">

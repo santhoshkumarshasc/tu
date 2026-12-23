@@ -179,8 +179,72 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const custom = config.siteCustomization;
   const smp = { ...DEFAULT_SMP_CONFIG, ...(custom.smpConfig || {}) };
   const countdown = { ...DEFAULT_LAUNCH_COUNTDOWN, ...(custom.launchCountdown || {}) };
-  const entries = custom.leaderboardEntries || [];
-  const seasonLabel = custom.leaderboardSeasonLabel || smp.seasonName || 'Season 1 — Reborn';
+  const [syncedEntries, setSyncedEntries] = useState<LeaderboardEntry[]>([]);
+  const [syncedAt, setSyncedAt] = useState<string | null>(null);
+  const [syncedSeasonLabel, setSyncedSeasonLabel] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadSyncedLeaderboard = async () => {
+      try {
+        const resp = await fetch('/api/leaderboard');
+        if (!resp.ok) return;
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          entries?: LeaderboardEntry[];
+          syncedAt?: string | null;
+          seasonLabel?: string | null;
+        };
+        if (!active || !data.ok) return;
+        if (Array.isArray(data.entries)) {
+          setSyncedEntries(data.entries);
+        }
+        setSyncedAt(typeof data.syncedAt === 'string' ? data.syncedAt : null);
+        setSyncedSeasonLabel(typeof data.seasonLabel === 'string' && data.seasonLabel ? data.seasonLabel : null);
+      } catch {
+        // Ignore transient network errors while polling live leaderboard
+      }
+    };
+
+    void loadSyncedLeaderboard();
+    const timer = window.setInterval(() => {
+      void loadSyncedLeaderboard();
+    }, 30000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const entries = useMemo(() => {
+    const manual = custom.leaderboardEntries || [];
+    if (syncedEntries.length === 0) return manual;
+    const merged = new Map<string, LeaderboardEntry>();
+    for (const item of manual) {
+      const key = `${item.category}:${item.ign.trim().toLowerCase()}`;
+      merged.set(key, item);
+    }
+    for (const synced of syncedEntries) {
+      const key = `${synced.category}:${synced.ign.trim().toLowerCase()}`;
+      const existing = merged.get(key);
+      merged.set(
+        key,
+        existing
+          ? {
+              ...existing,
+              ...synced,
+              clan: synced.clan || existing.clan,
+              badge: synced.badge || existing.badge,
+            }
+          : synced
+      );
+    }
+    return Array.from(merged.values());
+  }, [custom.leaderboardEntries, syncedEntries]);
+
+  const seasonLabel =
+    custom.leaderboardSeasonLabel || syncedSeasonLabel || smp.seasonName || 'Season 1 — Reborn';
 
   const [category, setCategory] = useState<LeaderboardTab>('Balance');
   const [viewTab, setViewTab] = useState<ViewTab>('leaderboard');
@@ -431,9 +495,17 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                 {activeMeta.heading}
               </h2>
             </div>
-            <p className="text-xs font-extrabold uppercase tracking-wider site-ink-muted tabular-nums">
-              {ranked.length} {ranked.length === 1 ? 'player' : 'players'} tracked
-            </p>
+            <div className="flex items-center gap-3">
+              {syncedAt && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  Live MC Sync
+                </span>
+              )}
+              <p className="text-xs font-extrabold uppercase tracking-wider site-ink-muted tabular-nums">
+                {ranked.length} {ranked.length === 1 ? 'player' : 'players'} tracked
+              </p>
+            </div>
           </div>
 
           {/* Empty State / Pre-Launch Podium Showcase */}
@@ -632,8 +704,9 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
         <div className="site-surface-bg rounded-2xl p-4 sm:p-5 flex items-center gap-3 text-xs sm:text-sm site-ink-text">
           <ShieldCheck className="w-5 h-5 site-accent-text shrink-0" />
           <span>
-            Rankings are verified and updated manually by {config.channelName} staff. Any player
-            using x-ray, dupes, or exploits is disqualified from Season 1 standings.
+            {syncedAt
+              ? `Live Minecraft server stats synced on ${new Date(syncedAt).toLocaleString()} and verified by ${config.channelName} staff. Any player using x-ray, dupes, or exploits is disqualified from Season 1 standings.`
+              : `Rankings are verified and updated manually by ${config.channelName} staff. Any player using x-ray, dupes, or exploits is disqualified from Season 1 standings.`}
           </span>
         </div>
       </div>

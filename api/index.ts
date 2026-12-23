@@ -30,6 +30,12 @@ import {
   getPublicPollStateForVoter,
   resetPollVotesInStore,
 } from '../src/server/pollVoteStore.js';
+import {
+  getAllVerifiedProfiles,
+  getVerificationSettings,
+  mergeVerifiedProfilesFromRemote,
+} from '../src/server/verificationStore.js';
+import type { PlayerProfile } from '../src/types.js';
 
 type ApplicationStatus =
   | 'Submitted'
@@ -304,6 +310,138 @@ const discordCustomDmApiSchema = z.object({
   embedImageUrl: optionalCustomImageSchema,
   embedThumbnailUrl: optionalCustomImageSchema,
   channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+});
+
+const discordGuildChannelsSchema = z.object({
+  botToken: z
+    .string()
+    .trim()
+    .max(DISCORD_BOT_TOKEN_MAX_LEN, 'Discord Bot Token must be 200 characters or fewer.')
+    .optional()
+    .refine(
+      (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
+      'Discord Bot Token cannot contain spaces or line breaks.'
+    ),
+  guildId: z
+    .string()
+    .trim()
+    .refine((v) => !v || /^\d{15,24}$/.test(v), 'Discord Server ID must be a 15–24 digit Snowflake ID.')
+    .optional(),
+});
+
+const discordCustomChannelMessageSchema = z
+  .object({
+    botToken: z
+      .string()
+      .trim()
+      .max(DISCORD_BOT_TOKEN_MAX_LEN, 'Discord Bot Token must be 200 characters or fewer.')
+      .optional()
+      .refine(
+        (v) => !v || !/\s/.test(normalizeDiscordBotToken(v)),
+        'Discord Bot Token cannot contain spaces or line breaks.'
+      ),
+    channelIds: z
+      .string()
+      .trim()
+      .min(1, 'Select or enter at least one 15–24 digit Discord Channel ID.')
+      .max(200, 'Channel ID list must be 200 characters or fewer.')
+      .refine((v) => {
+        const ids = parseSnowflakeIds(v);
+        return ids.length > 0 && ids.length <= 5 && ids.every((id) => /^\d{15,24}$/.test(id));
+      }, 'Enter 1–5 valid 15–24 digit Discord Channel Snowflake IDs separated by commas.'),
+    mode: z.enum(['embed_and_text', 'embed', 'plain']).default('embed_and_text'),
+    textContent: z
+      .string()
+      .trim()
+      .max(1900, 'Top message text must be 1900 characters or fewer.')
+      .optional()
+      .default(''),
+    mentionType: z.enum(['none', 'everyone', 'here', 'role']).optional().default('none'),
+    mentionRoleId: z
+      .string()
+      .trim()
+      .refine((v) => !v || /^\d{15,24}$/.test(v), 'Mention Role ID must be a 15–24 digit Snowflake ID.')
+      .optional()
+      .default(''),
+    title: z.string().trim().max(256, 'Embed title must be 256 characters or fewer.').optional().default(''),
+    description: z
+      .string()
+      .trim()
+      .max(2000, 'Embed description must be 2000 characters or fewer.')
+      .optional()
+      .default(''),
+    embedColor: z
+      .string()
+      .trim()
+      .refine((v) => !v || /^#[0-9a-fA-F]{6}$/.test(v), 'Embed color must be a valid hex code.')
+      .optional(),
+    fields: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1, 'Field name required.').max(100, 'Field name max 100 chars.'),
+          value: z.string().trim().min(1, 'Field value required.').max(500, 'Field value max 500 chars.'),
+          inline: z.boolean().optional().default(true),
+        })
+      )
+      .max(8, 'Up to 8 custom embed fields allowed.')
+      .optional()
+      .default([]),
+    footerText: z.string().trim().max(120, 'Footer text must be 120 characters or fewer.').optional().default(''),
+    includeBanner: z.boolean().optional().default(false),
+    embedImageUrl: optionalCustomImageSchema,
+    embedThumbnailUrl: optionalCustomImageSchema,
+    channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mentionType === 'role' && !/^\d{15,24}$/.test(data.mentionRoleId || '')) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Enter a valid 15–24 digit Role Snowflake ID when Role Mention is selected.',
+        path: ['mentionRoleId'],
+      });
+    }
+    const hasText = Boolean(data.textContent.trim());
+    const hasEmbedBody = Boolean(
+      data.title.trim() || data.description.trim() || (data.fields && data.fields.length > 0)
+    );
+    if (data.mode === 'plain' && !hasText && !data.title.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Enter message text to send in Plain Text mode.',
+        path: ['textContent'],
+      });
+    }
+    if (data.mode === 'embed' && !hasEmbedBody) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Enter an embed title, description, or at least one field.',
+        path: ['description'],
+      });
+    }
+    if (data.mode === 'embed_and_text' && !hasText && !hasEmbedBody) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Enter top message text or embed content before sending.',
+        path: ['textContent'],
+      });
+    }
+  });
+
+const discordTestVerifiedChannelSchema = z.object({
+  channelId: z
+    .string()
+    .trim()
+    .refine((v) => !v || /^\d{15,24}$/.test(v), 'Discord Channel ID must be a 15–24 digit Snowflake ID.')
+    .optional(),
+  mode: z.enum(['embed_and_text', 'embed', 'plain']).optional(),
+  textTemplate: z.string().trim().max(1800).optional(),
+  embedTitle: z.string().trim().max(256).optional(),
+  embedColor: z
+    .string()
+    .trim()
+    .refine((v) => !v || /^#[0-9a-fA-F]{6}$/.test(v), 'Embed color must be a valid hex code.')
+    .optional(),
+  channelName: z.string().trim().min(1).max(100).optional().default('Tamil Ulagam'),
 });
 
 const discordBotInfoApiSchema = z.object({
@@ -1462,6 +1600,341 @@ export function createApiApp(): express.Express {
     return stored.values;
   }
 
+  let verifiedPlayersHydratedOk = false;
+  let lastVerifiedHydrateAttemptAt = 0;
+  let verifiedHydrationPromise: Promise<{
+    ok: boolean;
+    added: number;
+    updated: number;
+    total: number;
+    error?: string;
+  }> | null = null;
+  const recentlyUnverifiedIdentifiers = new Set<string>();
+
+  async function readVerifiedPlayersFromFirestoreRest(
+    idToken?: string
+  ): Promise<PlayerProfile[] | null> {
+    if (!firebaseConfig.projectId) return null;
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/verified_players`;
+
+      const results: PlayerProfile[] = [];
+      let pageToken = '';
+
+      for (let page = 0; page < 10; page += 1) {
+        const url = pageToken
+          ? `${baseUrl}?pageSize=300&pageToken=${encodeURIComponent(pageToken)}`
+          : `${baseUrl}?pageSize=300`;
+        const resp = await fetch(url, {
+          headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+        });
+        if (resp.status === 404) {
+          return [];
+        }
+        if (!resp.ok) {
+          return null;
+        }
+        const json = (await resp.json()) as {
+          documents?: Array<{
+            name?: string;
+            fields?: Record<string, Record<string, unknown>>;
+          }>;
+          nextPageToken?: string;
+        };
+        const docs = Array.isArray(json.documents) ? json.documents : [];
+        for (const docItem of docs) {
+          const f = docItem.fields;
+          if (!f) continue;
+          const docId = docItem.name ? docItem.name.split('/').pop() || '' : '';
+          const id = String(parseFirestoreField(f.id) || docId).trim();
+          const minecraftName = String(parseFirestoreField(f.minecraftName) || '').trim();
+          const discordId = String(parseFirestoreField(f.discordId) || '').trim();
+          const discordUsername = String(parseFirestoreField(f.discordUsername) || '').trim();
+          if (!id || !minecraftName || !discordId || !discordUsername) continue;
+
+          const edition =
+            String(parseFirestoreField(f.edition) || 'java') === 'bedrock' ? 'bedrock' : 'java';
+          const authRaw = parseFirestoreField(f.authMethod);
+          const authMethod =
+            authRaw === 'google' || authRaw === 'discord_lookup' || authRaw === 'discord_oauth'
+              ? authRaw
+              : discordId.startsWith('google:')
+              ? 'google'
+              : 'discord_oauth';
+          const syncStatusRaw = parseFirestoreField(f.discordNicknameSyncStatus);
+          const discordNicknameSyncStatus =
+            syncStatusRaw === 'synced' || syncStatusRaw === 'skipped' || syncStatusRaw === 'failed'
+              ? syncStatusRaw
+              : undefined;
+          const discordSyncedNicknameRaw = parseFirestoreField(f.discordSyncedNickname);
+          const discordNicknameSyncNoteRaw = parseFirestoreField(f.discordNicknameSyncNote);
+          const discordServerVerifiedRaw = parseFirestoreField(f.discordServerVerified);
+
+          results.push({
+            id,
+            minecraftName,
+            minecraftUuid: String(parseFirestoreField(f.minecraftUuid) || ''),
+            edition,
+            discordId,
+            discordUsername,
+            discordGlobalName: String(parseFirestoreField(f.discordGlobalName) || discordUsername),
+            discordAvatarUrl: String(
+              parseFirestoreField(f.discordAvatarUrl) ||
+                'https://cdn.discordapp.com/embed/avatars/0.png'
+            ),
+            authMethod,
+            ...(typeof discordServerVerifiedRaw === 'boolean'
+              ? { discordServerVerified: discordServerVerifiedRaw }
+              : {}),
+            ...(typeof discordSyncedNicknameRaw === 'string' && discordSyncedNicknameRaw
+              ? { discordSyncedNickname: discordSyncedNicknameRaw }
+              : {}),
+            ...(discordNicknameSyncStatus ? { discordNicknameSyncStatus } : {}),
+            ...(typeof discordNicknameSyncNoteRaw === 'string' && discordNicknameSyncNoteRaw
+              ? { discordNicknameSyncNote: discordNicknameSyncNoteRaw }
+              : {}),
+            verifiedAt: String(parseFirestoreField(f.verifiedAt) || new Date().toISOString()),
+            updatedAt: String(parseFirestoreField(f.updatedAt) || new Date().toISOString()),
+            bio: String(parseFirestoreField(f.bio) || ''),
+            favoriteMode: String(parseFirestoreField(f.favoriteMode) || 'Survival SMP'),
+            clan: String(parseFirestoreField(f.clan) || ''),
+            playstyleTag: String(parseFirestoreField(f.playstyleTag) || 'Verified Member'),
+          });
+        }
+        if (!json.nextPageToken) break;
+        pageToken = json.nextPageToken;
+      }
+
+      return results;
+    } catch {
+      return null;
+    }
+  }
+
+  async function upsertVerifiedPlayersToFirestoreRest(
+    idToken: string,
+    uid: string,
+    profiles: PlayerProfile[]
+  ): Promise<{ ok: true; savedCount: number } | { ok: false; error: string }> {
+    if (!firebaseConfig.projectId) {
+      return { ok: false, error: 'Firebase project configuration is missing.' };
+    }
+    if (!idToken || !uid) {
+      return { ok: false, error: 'Admin sign-in token is required to save verified data to cloud.' };
+    }
+
+    const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(dbId)}/documents:commit`;
+
+    const writes: Array<Record<string, unknown>> = [];
+    for (const p of profiles) {
+      const cleanId = (p.id || '').trim();
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) continue;
+      const minecraftName = (p.minecraftName || '').trim().slice(0, 32);
+      const discordId = (p.discordId || '').trim().slice(0, 128);
+      const discordUsername = (p.discordUsername || '').trim().slice(0, 80);
+      if (minecraftName.length < 2 || !discordId || !discordUsername) continue;
+
+      const docName = `projects/${firebaseConfig.projectId}/databases/${dbId}/documents/verified_players/${cleanId}`;
+      const nowIso = new Date().toISOString();
+      const verifiedAt =
+        p.verifiedAt && p.verifiedAt.trim().length >= 10 ? p.verifiedAt.trim().slice(0, 40) : nowIso;
+      const updatedAt =
+        p.updatedAt && p.updatedAt.trim().length >= 10 ? p.updatedAt.trim().slice(0, 40) : verifiedAt;
+
+      const fields: Record<string, unknown> = {
+        id: { stringValue: cleanId },
+        minecraftName: { stringValue: minecraftName },
+        minecraftUuid: { stringValue: (p.minecraftUuid || '').trim().slice(0, 64) },
+        edition: { stringValue: p.edition === 'bedrock' ? 'bedrock' : 'java' },
+        discordId: { stringValue: discordId },
+        discordUsername: { stringValue: discordUsername },
+        discordGlobalName: {
+          stringValue: (p.discordGlobalName || discordUsername).trim().slice(0, 100),
+        },
+        discordAvatarUrl: {
+          stringValue: (p.discordAvatarUrl || 'https://cdn.discordapp.com/embed/avatars/0.png')
+            .trim()
+            .slice(0, 400),
+        },
+        verifiedAt: { stringValue: verifiedAt },
+        updatedAt: { stringValue: updatedAt },
+        bio: { stringValue: (p.bio || '').trim().slice(0, 220) },
+        favoriteMode: {
+          stringValue: (p.favoriteMode || 'Survival SMP').trim().slice(0, 60),
+        },
+        clan: { stringValue: (p.clan || '').trim().slice(0, 48) },
+        playstyleTag: {
+          stringValue: (p.playstyleTag || 'Verified Member').trim().slice(0, 40),
+        },
+        savedBy: { stringValue: uid.slice(0, 128) },
+      };
+
+      if (
+        p.authMethod === 'discord_oauth' ||
+        p.authMethod === 'discord_lookup' ||
+        p.authMethod === 'google'
+      ) {
+        fields.authMethod = { stringValue: p.authMethod };
+      }
+      if (typeof p.discordServerVerified === 'boolean') {
+        fields.discordServerVerified = { booleanValue: p.discordServerVerified };
+      }
+      if (p.discordSyncedNickname) {
+        fields.discordSyncedNickname = {
+          stringValue: p.discordSyncedNickname.trim().slice(0, 64),
+        };
+      }
+      if (
+        p.discordNicknameSyncStatus === 'synced' ||
+        p.discordNicknameSyncStatus === 'skipped' ||
+        p.discordNicknameSyncStatus === 'failed'
+      ) {
+        fields.discordNicknameSyncStatus = { stringValue: p.discordNicknameSyncStatus };
+      }
+      if (p.discordNicknameSyncNote) {
+        fields.discordNicknameSyncNote = {
+          stringValue: p.discordNicknameSyncNote.trim().slice(0, 300),
+        };
+      }
+
+      writes.push({
+        update: {
+          name: docName,
+          fields,
+        },
+        updateTransforms: [
+          {
+            fieldPath: 'savedAt',
+            setToServerValue: 'REQUEST_TIME',
+          },
+        ],
+      });
+
+      recentlyUnverifiedIdentifiers.delete(cleanId.toLowerCase());
+      recentlyUnverifiedIdentifiers.delete(minecraftName.toLowerCase());
+      recentlyUnverifiedIdentifiers.delete(discordId.toLowerCase());
+    }
+
+    try {
+      for (let i = 0; i < writes.length; i += 400) {
+        const chunk = writes.slice(i, i + 400);
+        const resp = await fetch(commitUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ writes: chunk }),
+        });
+        if (!resp.ok) {
+          let msg = `Firestore returned HTTP ${resp.status}`;
+          try {
+            const errJson = (await resp.json()) as { error?: { message?: string } };
+            if (errJson?.error?.message) msg = errJson.error.message;
+          } catch {
+            // keep default
+          }
+          return { ok: false, error: msg };
+        }
+      }
+      return { ok: true, savedCount: writes.length };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to save verified profiles to Firestore.',
+      };
+    }
+  }
+
+  async function deleteVerifiedPlayerFromFirestoreRest(
+    idToken: string,
+    profileId: string,
+    extraIdentifiers: string[] = []
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cleanId = (profileId || '').trim();
+    if (cleanId) recentlyUnverifiedIdentifiers.add(cleanId.toLowerCase());
+    for (const extra of extraIdentifiers) {
+      const cleanExtra = (extra || '').trim().toLowerCase();
+      if (cleanExtra) recentlyUnverifiedIdentifiers.add(cleanExtra);
+    }
+
+    if (!firebaseConfig.projectId || !idToken || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) {
+      return { ok: false, error: 'Missing project config or valid profile ID.' };
+    }
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents/verified_players/${encodeURIComponent(
+        cleanId
+      )}`;
+      const resp = await fetch(docUrl, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (resp.ok || resp.status === 404) {
+        return { ok: true };
+      }
+      return { ok: false, error: `Firestore delete returned HTTP ${resp.status}` };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error deleting verified user from Firestore.',
+      };
+    }
+  }
+
+  async function hydrateVerifiedPlayersFromFirestore(
+    adminIdToken?: string,
+    force = false
+  ): Promise<{ ok: boolean; added: number; updated: number; total: number; error?: string }> {
+    if (!force) {
+      if (verifiedPlayersHydratedOk) {
+        return { ok: true, added: 0, updated: 0, total: getAllVerifiedProfiles().length };
+      }
+      if (lastVerifiedHydrateAttemptAt > 0 && Date.now() - lastVerifiedHydrateAttemptAt < 15_000) {
+        return { ok: false, added: 0, updated: 0, total: getAllVerifiedProfiles().length };
+      }
+    }
+
+    if (verifiedHydrationPromise && !force) {
+      return verifiedHydrationPromise;
+    }
+
+    verifiedHydrationPromise = (async () => {
+      lastVerifiedHydrateAttemptAt = Date.now();
+      const remoteProfiles = await readVerifiedPlayersFromFirestoreRest(adminIdToken);
+      if (remoteProfiles === null) {
+        return {
+          ok: false,
+          added: 0,
+          updated: 0,
+          total: getAllVerifiedProfiles().length,
+          error: 'Could not read verified_players collection from Firestore.',
+        };
+      }
+      verifiedPlayersHydratedOk = true;
+      const merged = mergeVerifiedProfilesFromRemote(remoteProfiles, {
+        removedIdentifiers: Array.from(recentlyUnverifiedIdentifiers),
+      });
+      return { ok: true, ...merged };
+    })();
+
+    try {
+      return await verifiedHydrationPromise;
+    } finally {
+      verifiedHydrationPromise = null;
+    }
+  }
+
+  void hydrateVerifiedPlayersFromFirestore(undefined, false);
+
   async function readApplicationAsAdmin(
     idToken: string,
     applicationId: string
@@ -1983,6 +2456,299 @@ export function createApiApp(): express.Express {
     return sentCount > 0
       ? { ok: true, sentCount, ...(failedIds.length > 0 ? { failedIds, error: lastError } : {}) }
       : { ok: false, sentCount: 0, failedIds, error: lastError || 'Unable to deliver Discord DM.' };
+  }
+
+  function renderVerifiedTemplate(
+    template: string,
+    vars: {
+      mention: string;
+      player: string;
+      discord: string;
+      nickname: string;
+      edition: string;
+      profileUrl: string;
+    }
+  ): string {
+    return template
+      .replace(/\{MENTION\}/gi, vars.mention)
+      .replace(/\{PLAYER\}/gi, vars.player)
+      .replace(/\{DISCORD\}/gi, vars.discord)
+      .replace(/\{NICKNAME\}/gi, vars.nickname)
+      .replace(/\{EDITION\}/gi, vars.edition)
+      .replace(/\{PROFILE_URL\}/gi, vars.profileUrl);
+  }
+
+  async function dispatchDiscordChannelMessageBatch(params: {
+    botToken?: string;
+    channelIds: string;
+    mode: 'embed_and_text' | 'embed' | 'plain';
+    textContent?: string;
+    mentionType?: 'none' | 'everyone' | 'here' | 'role';
+    mentionRoleId?: string;
+    allowedUserIds?: string[];
+    embedColor?: string;
+    fallbackToSavedMedia?: boolean;
+    embedImageUrl?: string;
+    embedThumbnailUrl?: string;
+    title?: string;
+    description?: string;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>;
+    footerText?: string;
+  }): Promise<{ ok: boolean; sentCount: number; failedIds?: string[]; error?: string }> {
+    const botToken = getEffectiveBotToken({ inputToken: params.botToken }).token;
+    if (!botToken) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error:
+          'Discord Bot Token is not configured. Save your Bot Token in Admin → Discord Bot first.',
+      };
+    }
+
+    const ids = parseSnowflakeIds(params.channelIds)
+      .filter((id) => /^\d{15,24}$/.test(id))
+      .slice(0, 5);
+    if (ids.length === 0) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error: 'No valid 15–24 digit Discord Channel Snowflake IDs specified.',
+      };
+    }
+
+    let mentionPrefix = '';
+    const allowedMentions: { parse: string[]; roles?: string[]; users?: string[] } = {
+      parse: [],
+    };
+
+    if (params.mentionType === 'everyone') {
+      mentionPrefix = '@everyone';
+      allowedMentions.parse = ['everyone'];
+    } else if (params.mentionType === 'here') {
+      mentionPrefix = '@here';
+      allowedMentions.parse = ['everyone'];
+    } else if (params.mentionType === 'role' && params.mentionRoleId && /^\d{15,24}$/.test(params.mentionRoleId)) {
+      mentionPrefix = `<@&${params.mentionRoleId}>`;
+      allowedMentions.roles = [params.mentionRoleId];
+    }
+
+    const validAllowedUsers = (params.allowedUserIds || []).filter((id) => /^\d{15,24}$/.test(id));
+    if (validAllowedUsers.length > 0) {
+      allowedMentions.users = validAllowedUsers;
+    }
+
+    const bodyText = (params.textContent || '').trim();
+    const rawCombinedContent =
+      params.mode === 'plain'
+        ? [mentionPrefix, params.title?.trim() ? `**${params.title.trim()}**` : '', bodyText || params.description?.trim() || '']
+            .filter(Boolean)
+            .join('\n')
+        : params.mode === 'embed_and_text'
+          ? [mentionPrefix, bodyText].filter(Boolean).join(' ')
+          : mentionPrefix;
+
+    const finalContent = rawCombinedContent.trim().slice(0, 1990);
+
+    const shouldSendEmbed = params.mode !== 'plain';
+    const { embed, files } = shouldSendEmbed
+      ? buildEmbedPayloadWithAttachments({
+          title: params.title || '',
+          description: params.description || '',
+          embedColor: params.embedColor,
+          fields: params.fields,
+          footerText: params.footerText || '',
+          embedImageUrl: params.fallbackToSavedMedia
+            ? params.embedImageUrl
+            : params.embedImageUrl || '',
+          embedThumbnailUrl: params.fallbackToSavedMedia
+            ? params.embedThumbnailUrl
+            : params.embedThumbnailUrl || '',
+        })
+      : { embed: null, files: [] };
+
+    if (shouldSendEmbed && embed) {
+      if (!String(embed.title || '').trim()) delete embed.title;
+      if (!String(embed.description || '').trim()) delete embed.description;
+      if (!Array.isArray(embed.fields) || embed.fields.length === 0) delete embed.fields;
+      if (!(embed.footer as { text?: string } | undefined)?.text?.trim()) delete embed.footer;
+    }
+
+    const formatChannelFailure = (status: number, bodyText: string): string => {
+      if (status === 401) {
+        return 'Discord Bot Token was rejected (401 Unauthorized). Check your saved Bot Token.';
+      }
+      if (status === 403 || bodyText.includes('50001') || bodyText.includes('50013')) {
+        return 'Discord Bot lacks View Channel, Send Messages, or Embed Links permission in that channel.';
+      }
+      if (status === 404 || bodyText.includes('10003')) {
+        return 'Unknown Discord Channel ID — check the 15–24 digit channel ID and confirm the bot is in that server.';
+      }
+      return `Discord Channel API returned HTTP ${status}${bodyText ? `: ${bodyText.slice(0, 140)}` : ''}`;
+    };
+
+    let sentCount = 0;
+    const failedIds: string[] = [];
+    let lastError = '';
+
+    for (const channelId of ids) {
+      const msgUrl = `https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`;
+      const payload: Record<string, unknown> = {
+        ...(finalContent ? { content: finalContent } : {}),
+        allowed_mentions: allowedMentions,
+        ...(shouldSendEmbed && embed ? { embeds: [embed] } : {}),
+      };
+
+      try {
+        let resp: Response;
+        if (files.length > 0) {
+          const formData = new FormData();
+          formData.append('payload_json', JSON.stringify(payload));
+          for (const f of files) {
+            formData.append(f.fieldName, f.blob, f.fileName);
+          }
+          resp = await fetch(msgUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bot ${botToken}`,
+            },
+            body: formData,
+          });
+        } else {
+          resp = await fetch(msgUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bot ${botToken}`,
+            },
+            body: JSON.stringify(payload),
+          });
+        }
+
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => '');
+          lastError = formatChannelFailure(resp.status, text);
+          failedIds.push(channelId);
+          continue;
+        }
+        sentCount += 1;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Network error calling Discord Channel API.';
+        failedIds.push(channelId);
+      }
+    }
+
+    return sentCount > 0
+      ? { ok: true, sentCount, ...(failedIds.length > 0 ? { failedIds, error: lastError } : {}) }
+      : {
+          ok: false,
+          sentCount: 0,
+          failedIds,
+          error: lastError || 'Unable to post message to Discord channel.',
+        };
+  }
+
+  async function dispatchVerifiedPlayerNotification(params: {
+    minecraftName: string;
+    edition: 'java' | 'bedrock';
+    discordUsername: string;
+    discordGlobalName: string;
+    discordId: string;
+    discordSyncedNickname?: string;
+    profileUrl: string;
+    authMethod?: 'discord_oauth' | 'discord_lookup' | 'google';
+    channelId?: string;
+    notifyMode?: 'embed_and_text' | 'embed' | 'plain';
+    notifyTextTemplate?: string;
+    notifyEmbedTitle?: string;
+    notifyEmbedColor?: string;
+    webhookEnabled?: boolean;
+    channelName?: string;
+  }): Promise<{ channelResult?: { ok: boolean; error?: string }; webhookResult?: { ok: boolean; error?: string } }> {
+    const isDiscordUser = /^\d{15,24}$/.test(params.discordId || '');
+    const editionLabel = params.edition === 'bedrock' ? 'Bedrock' : 'Java';
+    const mentionStr = isDiscordUser
+      ? `<@${params.discordId}>`
+      : `**${params.discordGlobalName || params.discordUsername}**`;
+    const vars = {
+      mention: mentionStr,
+      player: params.minecraftName,
+      discord: params.discordUsername,
+      nickname: params.discordSyncedNickname || params.discordGlobalName || params.minecraftName,
+      edition: editionLabel,
+      profileUrl: params.profileUrl,
+    };
+
+    const renderedText = renderVerifiedTemplate(
+      params.notifyTextTemplate ??
+        'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.',
+      vars
+    );
+    const renderedTitle = renderVerifiedTemplate(
+      params.notifyEmbedTitle || '✅ Player Verified — {PLAYER}',
+      vars
+    );
+    const embedColor = params.notifyEmbedColor || cachedDiscordRelay?.embedColor || '#047857';
+    const embedDescription = `**${params.minecraftName}** linked their Minecraft (${editionLabel}) account ${
+      params.authMethod === 'google'
+        ? `via Google (**${params.discordUsername}**)`
+        : `with Discord **@${params.discordUsername}**`
+    } and published a website profile.`;
+    const fields: Array<{ name: string; value: string; inline?: boolean }> = [
+      { name: 'Minecraft IGN', value: params.minecraftName, inline: true },
+      { name: 'Edition', value: editionLabel, inline: true },
+      {
+        name: params.authMethod === 'google' ? 'Verified Account' : 'Discord User',
+        value: isDiscordUser
+          ? `${params.discordGlobalName} (<@${params.discordId}>)`
+          : `${params.discordGlobalName} (${params.discordUsername})`,
+        inline: true,
+      },
+      ...(params.discordSyncedNickname
+        ? [{ name: 'Discord Nickname', value: params.discordSyncedNickname, inline: true }]
+        : []),
+      { name: 'Profile Link', value: params.profileUrl, inline: false },
+    ];
+    const footerText = `${params.channelName || 'Tamil Ulagam SMP'} · Player Verification`;
+
+    let channelResult: { ok: boolean; error?: string } | undefined;
+    if (params.channelId && /^\d{15,24}$/.test(params.channelId.trim())) {
+      const mode = params.notifyMode || 'embed_and_text';
+      const plainSummary =
+        renderedText ||
+        `${vars.mention} verified Minecraft (${editionLabel}) IGN **${params.minecraftName}** — ${params.profileUrl}`;
+      channelResult = await dispatchDiscordChannelMessageBatch({
+        channelIds: params.channelId.trim(),
+        mode,
+        textContent: mode === 'plain' ? `${plainSummary}\n${params.profileUrl}` : renderedText,
+        allowedUserIds: isDiscordUser ? [params.discordId] : [],
+        embedColor,
+        fallbackToSavedMedia: true,
+        title: renderedTitle,
+        description: embedDescription,
+        fields,
+        footerText,
+      });
+    }
+
+    let webhookResult: { ok: boolean; error?: string } | undefined;
+    if (params.webhookEnabled !== false) {
+      const activeRelay = cachedDiscordRelay?.enabled ? cachedDiscordRelay : null;
+      const webhookUrl = getEffectiveWebhookUrl({ requireEnabled: true }).url;
+      if (webhookUrl) {
+        webhookResult = await dispatchDiscordWebhook({
+          webhookUrl,
+          botUsername: activeRelay?.botUsername,
+          avatarUrl: activeRelay?.avatarUrl,
+          embedColor: embedColor || activeRelay?.embedColor || '#047857',
+          title: renderedTitle,
+          description: embedDescription,
+          fields,
+          footerText,
+        });
+      }
+    }
+
+    return { channelResult, webhookResult };
   }
 
   const app = express();
@@ -2714,6 +3480,228 @@ export function createApiApp(): express.Express {
       sentCount: result.sentCount,
       failedIds: result.failedIds || [],
       message: `Custom Discord DM delivered to ${result.sentCount} user(s)!${partialNote}`,
+    });
+  });
+
+  app.post('/api/discord/guild-channels', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordGuildChannelsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    await hydrateEnvConfigFromFirestore(admin.idToken, false);
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const targetBotToken = getEffectiveBotToken({
+      inputToken: parsed.data.botToken,
+      storedConfig,
+    }).token;
+
+    if (!targetBotToken) {
+      res.status(400).json({
+        error: 'Save your Discord Bot Token first so the server can list Discord channels.',
+      });
+      return;
+    }
+
+    try {
+      const guildsResp = await fetch('https://discord.com/api/v10/users/@me/guilds', {
+        headers: { Authorization: `Bot ${targetBotToken}` },
+      });
+      if (!guildsResp.ok) {
+        const text = await guildsResp.text().catch(() => '');
+        res.status(guildsResp.status === 401 ? 401 : 502).json({
+          error:
+            guildsResp.status === 401
+              ? 'Discord Bot Token was rejected (401 Unauthorized).'
+              : `Discord guilds lookup failed (HTTP ${guildsResp.status}): ${text.slice(0, 120)}`,
+        });
+        return;
+      }
+
+      const guildsRaw = (await guildsResp.json()) as Array<{ id: string; name: string }>;
+      const guilds = guildsRaw.map((g) => ({ id: g.id, name: g.name }));
+
+      const requestedGuildId = parsed.data.guildId?.trim() || '';
+      const activeGuildId =
+        requestedGuildId && guilds.some((g) => g.id === requestedGuildId)
+          ? requestedGuildId
+          : guilds[0]?.id || '';
+
+      let channels: Array<{ id: string; name: string; type: number; guildId: string }> = [];
+      if (activeGuildId) {
+        const chResp = await fetch(
+          `https://discord.com/api/v10/guilds/${encodeURIComponent(activeGuildId)}/channels`,
+          { headers: { Authorization: `Bot ${targetBotToken}` } }
+        );
+        if (!chResp.ok) {
+          const text = await chResp.text().catch(() => '');
+          res.status(502).json({
+            error: `Discord channel list lookup failed (HTTP ${chResp.status}): ${text.slice(0, 120)}`,
+          });
+          return;
+        }
+        const chRaw = (await chResp.json()) as Array<{
+          id: string;
+          name: string;
+          type: number;
+          position?: number;
+        }>;
+        channels = chRaw
+          .filter((ch) => ch.type === 0 || ch.type === 5)
+          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+          .map((ch) => ({
+            id: ch.id,
+            name: ch.name,
+            type: ch.type,
+            guildId: activeGuildId,
+          }));
+      }
+
+      res.json({ ok: true, guilds, activeGuildId, channels });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to fetch Discord server channels.',
+      });
+    }
+  });
+
+  app.post('/api/discord/send-channel-message', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, ['manageDiscord']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordCustomChannelMessageSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    await hydrateEnvConfigFromFirestore(admin.idToken, false);
+    const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
+    const targetBotToken = getEffectiveBotToken({
+      inputToken: parsed.data.botToken,
+      storedConfig,
+    }).token;
+
+    const result = await dispatchDiscordChannelMessageBatch({
+      botToken: targetBotToken,
+      channelIds: parsed.data.channelIds,
+      mode: parsed.data.mode,
+      textContent: parsed.data.textContent,
+      mentionType: parsed.data.mentionType,
+      mentionRoleId: parsed.data.mentionRoleId,
+      embedColor: parsed.data.embedColor || storedConfig?.embedColor || '#15803D',
+      fallbackToSavedMedia: Boolean(parsed.data.includeBanner),
+      embedImageUrl:
+        parsed.data.mode !== 'plain' ? parsed.data.embedImageUrl?.trim() || undefined : '',
+      embedThumbnailUrl:
+        parsed.data.mode !== 'plain' ? parsed.data.embedThumbnailUrl?.trim() || undefined : '',
+      title: parsed.data.title,
+      description: parsed.data.description,
+      fields: parsed.data.fields,
+      footerText:
+        parsed.data.footerText ||
+        (parsed.data.mode !== 'plain' ? `${parsed.data.channelName} · Announcement` : ''),
+    });
+
+    if (!result.ok) {
+      res.status(result.error?.includes('Bot Token is not configured') ? 400 : 502).json({
+        ok: false,
+        error: result.error,
+        failedIds: result.failedIds || [],
+      });
+      return;
+    }
+
+    const partialNote =
+      result.failedIds && result.failedIds.length > 0
+        ? ` (${result.failedIds.length} failed: ${result.error || 'missing channel permissions'})`
+        : '';
+    res.json({
+      ok: true,
+      sentCount: result.sentCount,
+      failedIds: result.failedIds || [],
+      message: `Discord channel message posted to ${result.sentCount} channel(s)!${partialNote}`,
+    });
+  });
+
+  app.post('/api/discord/test-verified-channel', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'manageDiscord',
+      'customizeSite',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const admin = authResult.caller;
+
+    const parsed = discordTestVerifiedChannelSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+
+    await hydrateEnvConfigFromFirestore(admin.idToken, false);
+    const savedSettings = getVerificationSettings();
+    const targetChannelId = (parsed.data.channelId || savedSettings.verifiedNotifyChannelId || '').trim();
+    if (!/^\d{15,24}$/.test(targetChannelId)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter or select a valid 15–24 digit Discord Channel ID before sending a test.',
+      });
+      return;
+    }
+
+    const origin = resolveAppOrigin(req);
+    const outcome = await dispatchVerifiedPlayerNotification({
+      minecraftName: 'Steve_TU',
+      edition: 'java',
+      discordUsername: admin.email ? admin.email.split('@')[0] : 'AdminTest',
+      discordGlobalName: admin.email || 'Tamil Ulagam Admin',
+      discordId: '100000000000000000',
+      discordSyncedNickname: 'TU | Steve_TU',
+      profileUrl: `${origin}/verify?player=Steve_TU`,
+      authMethod: 'discord_lookup',
+      channelId: targetChannelId,
+      notifyMode: parsed.data.mode || savedSettings.verifiedNotifyMode || 'embed_and_text',
+      notifyTextTemplate:
+        parsed.data.textTemplate ??
+        savedSettings.verifiedNotifyTextTemplate ??
+        'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.',
+      notifyEmbedTitle:
+        parsed.data.embedTitle ??
+        savedSettings.verifiedNotifyEmbedTitle ??
+        '✅ Player Verified — {PLAYER}',
+      notifyEmbedColor:
+        parsed.data.embedColor || savedSettings.verifiedNotifyEmbedColor || '#047857',
+      webhookEnabled: false,
+      channelName: parsed.data.channelName,
+    });
+
+    if (!outcome.channelResult?.ok) {
+      res.status(outcome.channelResult?.error?.includes('Bot Token') ? 400 : 502).json({
+        ok: false,
+        error: outcome.channelResult?.error || 'Could not post test verified notification to channel.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      message: `Test verified player notification posted to channel #${targetChannelId}!`,
     });
   });
 
@@ -3493,36 +4481,13 @@ export function createApiApp(): express.Express {
       markRuntimeEnvPersisted(applied.updatedKeys, true);
       return { ok: true };
     },
-    onPlayerVerifiedWebhook: async ({
-      minecraftName,
-      edition,
-      discordUsername,
-      discordGlobalName,
-      discordId,
-      discordSyncedNickname,
-      profileUrl,
-    }) => {
-      const activeRelay = cachedDiscordRelay?.enabled ? cachedDiscordRelay : null;
-      const webhookUrl = getEffectiveWebhookUrl({ requireEnabled: true }).url;
-      if (!webhookUrl) return;
-      await dispatchDiscordWebhook({
-        webhookUrl,
-        botUsername: activeRelay?.botUsername,
-        avatarUrl: activeRelay?.avatarUrl,
-        embedColor: activeRelay?.embedColor || '#047857',
-        title: `✅ Player Verified — ${minecraftName}`,
-        description: `**${minecraftName}** linked their Minecraft (${
-          edition === 'bedrock' ? 'Bedrock' : 'Java'
-        }) account with Discord **@${discordUsername}** and published a website profile.`,
-        fields: [
-          { name: 'Minecraft IGN', value: minecraftName, inline: true },
-          { name: 'Discord User', value: `${discordGlobalName} (<@${discordId}>)`, inline: true },
-          ...(discordSyncedNickname
-            ? [{ name: 'Discord Nickname', value: discordSyncedNickname, inline: true }]
-            : []),
-          { name: 'Profile Link', value: profileUrl, inline: false },
-        ],
-        footerText: 'Tamil Ulagam SMP · Player Verification',
+    hydrateVerifiedPlayers: hydrateVerifiedPlayersFromFirestore,
+    saveVerifiedPlayersToCloud: upsertVerifiedPlayersToFirestoreRest,
+    deleteVerifiedPlayerFromCloud: deleteVerifiedPlayerFromFirestoreRest,
+    onPlayerVerifiedWebhook: async (payload) => {
+      await dispatchVerifiedPlayerNotification({
+        ...payload,
+        channelName: 'Tamil Ulagam SMP',
       });
     },
   });

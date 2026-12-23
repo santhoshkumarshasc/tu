@@ -59,7 +59,11 @@ function getFallbackKey(purpose: 'session' | 'state'): Buffer {
   return globalThis.__tuOAuthStateFallbackKey;
 }
 
-function resolveSigningKey(purpose: 'session' | 'state', env: NodeJS.ProcessEnv = process.env): Buffer {
+function resolveSigningKey(
+  purpose: 'session' | 'state',
+  env: NodeJS.ProcessEnv = process.env,
+  pluginSecretFallback = ''
+): Buffer {
   const domain = purpose === 'session' ? 'tu-oauth-session-v1:' : 'tu-oauth-state-v1:';
   const sessionSecret = (env.SESSION_SECRET || '').trim();
   if (sessionSecret) {
@@ -69,24 +73,33 @@ function resolveSigningKey(purpose: 'session' | 'state', env: NodeJS.ProcessEnv 
   if (discordSecret) {
     return sha256Buffer(`${domain}d:${discordSecret}`);
   }
-  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || '').trim();
+  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || pluginSecretFallback || '').trim();
   if (pluginSecret) {
     return sha256Buffer(`${domain}p:${pluginSecret}`);
   }
   return getFallbackKey(purpose);
 }
 
-export function resolveSessionSigningKey(env: NodeJS.ProcessEnv = process.env): Buffer {
-  return resolveSigningKey('session', env);
+export function resolveSessionSigningKey(
+  env: NodeJS.ProcessEnv = process.env,
+  pluginSecretFallback = ''
+): Buffer {
+  return resolveSigningKey('session', env, pluginSecretFallback);
 }
 
-export function resolveStateSigningKey(env: NodeJS.ProcessEnv = process.env): Buffer {
-  return resolveSigningKey('state', env);
+export function resolveStateSigningKey(
+  env: NodeJS.ProcessEnv = process.env,
+  pluginSecretFallback = ''
+): Buffer {
+  return resolveSigningKey('state', env, pluginSecretFallback);
 }
 
-export function resolveVerifyCodeSigningKey(env: NodeJS.ProcessEnv = process.env): Buffer {
+export function resolveVerifyCodeSigningKey(
+  env: NodeJS.ProcessEnv = process.env,
+  pluginSecretFallback = ''
+): Buffer {
   const domain = 'tu-mc-verify-code-v1:';
-  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || '').trim();
+  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || pluginSecretFallback || '').trim();
   if (pluginSecret) {
     return sha256Buffer(`${domain}p:${pluginSecret}`);
   }
@@ -421,7 +434,8 @@ export interface GuildMemberProofPayload {
 
 export function resolveGuildMemberProofKey(
   secretOverride?: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  pluginSecretFallback = ''
 ): Buffer {
   const domain = 'tu-discord-member-proof-v1:';
   const override = (secretOverride || '').trim();
@@ -436,7 +450,7 @@ export function resolveGuildMemberProofKey(
   if (discordSecret) {
     return sha256Buffer(`${domain}d:${discordSecret}`);
   }
-  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || '').trim();
+  const pluginSecret = (env.MINECRAFT_PLUGIN_SECRET || pluginSecretFallback || '').trim();
   if (pluginSecret) {
     return sha256Buffer(`${domain}p:${pluginSecret}`);
   }

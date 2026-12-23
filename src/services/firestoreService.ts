@@ -61,6 +61,7 @@ import {
   type EmailTemplateKey,
   type ModeratorApplication,
   type ModeratorApplicationInput,
+  type PlayerProfile,
   type PollDesignConfig,
   type PollOption,
   type PollStatus,
@@ -1990,6 +1991,144 @@ export async function sendCustomDiscordDm(params: {
   };
 }
 
+export interface DiscordChannelGuildOption {
+  id: string;
+  name: string;
+}
+
+export interface DiscordGuildChannelOption {
+  id: string;
+  name: string;
+  type: number;
+  guildId: string;
+}
+
+export async function fetchDiscordGuildChannels(params?: {
+  guildId?: string;
+  botToken?: string;
+}): Promise<{
+  guilds: DiscordChannelGuildOption[];
+  activeGuildId: string;
+  channels: DiscordGuildChannelOption[];
+}> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Verified administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/discord/guild-channels', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      ...(params?.guildId?.trim() ? { guildId: params.guildId.trim() } : {}),
+      ...(params?.botToken?.trim() ? { botToken: params.botToken.trim() } : {}),
+    }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    guilds?: DiscordChannelGuildOption[];
+    activeGuildId?: string;
+    channels?: DiscordGuildChannelOption[];
+    error?: string;
+  }>(resp, 'Unable to load Discord server channels');
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Could not load Discord server channels.');
+  }
+  return {
+    guilds: Array.isArray(data.guilds) ? data.guilds : [],
+    activeGuildId: typeof data.activeGuildId === 'string' ? data.activeGuildId : '',
+    channels: Array.isArray(data.channels) ? data.channels : [],
+  };
+}
+
+export async function sendCustomDiscordChannelMessage(params: {
+  channelIds: string;
+  mode: 'embed_and_text' | 'embed' | 'plain';
+  textContent?: string;
+  mentionType?: 'none' | 'everyone' | 'here' | 'role';
+  mentionRoleId?: string;
+  title?: string;
+  description?: string;
+  embedColor?: string;
+  fields?: Array<{ name: string; value: string; inline?: boolean }>;
+  footerText?: string;
+  includeBanner?: boolean;
+  embedImageUrl?: string;
+  embedThumbnailUrl?: string;
+  botToken?: string;
+  channelName: string;
+}): Promise<{ ok: true; sentCount: number; failedIds: string[]; message: string }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Verified administrator authentication required.');
+  const storedMedia = loadCustomPortalMedia();
+  const token = await caller.getIdToken();
+  const resolvedImageUrl =
+    params.embedImageUrl?.trim() ||
+    (params.includeBanner ? storedMedia.discordEmbedBannerUrl || undefined : undefined);
+  const resolvedThumbnailUrl =
+    params.embedThumbnailUrl?.trim() ||
+    (params.includeBanner ? storedMedia.discordEmbedThumbnailUrl || undefined : undefined);
+
+  const resp = await fetch('/api/discord/send-channel-message', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      ...params,
+      embedImageUrl: resolvedImageUrl,
+      embedThumbnailUrl: resolvedThumbnailUrl,
+    }),
+  });
+  const data = await safeParseApiJson<{
+    ok?: boolean;
+    sentCount?: number;
+    failedIds?: string[];
+    message?: string;
+    error?: string;
+  }>(resp, 'Custom Discord channel message failed');
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to post Discord channel message.');
+  }
+  return {
+    ok: true,
+    sentCount: typeof data.sentCount === 'number' ? data.sentCount : 1,
+    failedIds: Array.isArray(data.failedIds) ? data.failedIds : [],
+    message: data.message || 'Message posted to Discord channel!',
+  };
+}
+
+export async function sendTestVerifiedChannelNotification(params: {
+  channelId: string;
+  mode: 'embed_and_text' | 'embed' | 'plain';
+  textTemplate: string;
+  embedTitle: string;
+  embedColor: string;
+  channelName: string;
+}): Promise<{ ok: true; message: string }> {
+  const caller = auth.currentUser;
+  if (!caller) throw new Error('Verified administrator authentication required.');
+  const token = await caller.getIdToken();
+  const resp = await fetch('/api/discord/test-verified-channel', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await safeParseApiJson<{ ok?: boolean; message?: string; error?: string }>(
+    resp,
+    'Verified channel notification test failed'
+  );
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to post test verified notification to Discord channel.');
+  }
+  return { ok: true, message: data.message || 'Test verified notification posted!' };
+}
+
 export interface SyncedDiscordBotProfile {
   id: string;
   username: string;
@@ -3661,4 +3800,152 @@ export async function castIpCommunityPollVote(
         : 0,
   };
 }
+
+export async function fetchVerifiedPlayersFromFirestore(): Promise<PlayerProfile[]> {
+  try {
+    const snap = await getDocs(collection(db, 'verified_players'));
+    const list: PlayerProfile[] = [];
+    snap.forEach((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const minecraftName = typeof data.minecraftName === 'string' ? data.minecraftName.trim() : '';
+      const discordId = typeof data.discordId === 'string' ? data.discordId.trim() : '';
+      const discordUsername =
+        typeof data.discordUsername === 'string' ? data.discordUsername.trim() : '';
+      if (!minecraftName || !discordId || !discordUsername) return;
+      list.push({
+        id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : d.id,
+        minecraftName,
+        minecraftUuid: typeof data.minecraftUuid === 'string' ? data.minecraftUuid : '',
+        edition: data.edition === 'bedrock' ? 'bedrock' : 'java',
+        discordId,
+        discordUsername,
+        discordGlobalName:
+          typeof data.discordGlobalName === 'string' ? data.discordGlobalName : discordUsername,
+        discordAvatarUrl:
+          typeof data.discordAvatarUrl === 'string'
+            ? data.discordAvatarUrl
+            : 'https://cdn.discordapp.com/embed/avatars/0.png',
+        ...(data.authMethod === 'discord_oauth' ||
+        data.authMethod === 'discord_lookup' ||
+        data.authMethod === 'google'
+          ? { authMethod: data.authMethod }
+          : {}),
+        ...(typeof data.discordServerVerified === 'boolean'
+          ? { discordServerVerified: data.discordServerVerified }
+          : {}),
+        ...(typeof data.discordSyncedNickname === 'string' && data.discordSyncedNickname
+          ? { discordSyncedNickname: data.discordSyncedNickname }
+          : {}),
+        ...(data.discordNicknameSyncStatus === 'synced' ||
+        data.discordNicknameSyncStatus === 'skipped' ||
+        data.discordNicknameSyncStatus === 'failed'
+          ? { discordNicknameSyncStatus: data.discordNicknameSyncStatus }
+          : {}),
+        ...(typeof data.discordNicknameSyncNote === 'string' && data.discordNicknameSyncNote
+          ? { discordNicknameSyncNote: data.discordNicknameSyncNote }
+          : {}),
+        verifiedAt:
+          typeof data.verifiedAt === 'string' ? data.verifiedAt : new Date().toISOString(),
+        updatedAt:
+          typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
+        bio: typeof data.bio === 'string' ? data.bio : '',
+        favoriteMode:
+          typeof data.favoriteMode === 'string' ? data.favoriteMode : 'Survival SMP',
+        clan: typeof data.clan === 'string' ? data.clan : '',
+        playstyleTag:
+          typeof data.playstyleTag === 'string' ? data.playstyleTag : 'Verified Member',
+      });
+    });
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'verified_players');
+  }
+}
+
+export async function saveVerifiedPlayersToFirestore(profiles: PlayerProfile[]): Promise<number> {
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required to save verified player data.');
+  }
+  const cleanList = profiles.filter(
+    (p) =>
+      p &&
+      typeof p.id === 'string' &&
+      /^[a-zA-Z0-9_-]{1,128}$/.test(p.id) &&
+      typeof p.minecraftName === 'string' &&
+      p.minecraftName.trim().length >= 2 &&
+      typeof p.discordId === 'string' &&
+      p.discordId.trim().length >= 1
+  );
+  if (cleanList.length === 0) return 0;
+
+  try {
+    let saved = 0;
+    for (let i = 0; i < cleanList.length; i += 350) {
+      const chunk = cleanList.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const p of chunk) {
+        const ref = doc(db, 'verified_players', p.id);
+        const payload: Record<string, unknown> = {
+          id: p.id,
+          minecraftName: p.minecraftName.trim().slice(0, 32),
+          minecraftUuid: (p.minecraftUuid || '').trim().slice(0, 64),
+          edition: p.edition === 'bedrock' ? 'bedrock' : 'java',
+          discordId: p.discordId.trim().slice(0, 128),
+          discordUsername: (p.discordUsername || 'player').trim().slice(0, 80),
+          discordGlobalName: (p.discordGlobalName || p.discordUsername || 'Player')
+            .trim()
+            .slice(0, 100),
+          discordAvatarUrl: (
+            p.discordAvatarUrl || 'https://cdn.discordapp.com/embed/avatars/0.png'
+          )
+            .trim()
+            .slice(0, 400),
+          verifiedAt: (p.verifiedAt || new Date().toISOString()).slice(0, 40),
+          updatedAt: (p.updatedAt || p.verifiedAt || new Date().toISOString()).slice(0, 40),
+          bio: (p.bio || '').trim().slice(0, 220),
+          favoriteMode: (p.favoriteMode || 'Survival SMP').trim().slice(0, 60),
+          clan: (p.clan || '').trim().slice(0, 48),
+          playstyleTag: (p.playstyleTag || 'Verified Member').trim().slice(0, 40),
+          savedBy: caller.uid,
+          savedAt: serverTimestamp(),
+        };
+        if (p.authMethod) payload.authMethod = p.authMethod;
+        if (typeof p.discordServerVerified === 'boolean') {
+          payload.discordServerVerified = p.discordServerVerified;
+        }
+        if (p.discordSyncedNickname) {
+          payload.discordSyncedNickname = p.discordSyncedNickname.trim().slice(0, 64);
+        }
+        if (p.discordNicknameSyncStatus) {
+          payload.discordNicknameSyncStatus = p.discordNicknameSyncStatus;
+        }
+        if (p.discordNicknameSyncNote) {
+          payload.discordNicknameSyncNote = p.discordNicknameSyncNote.trim().slice(0, 300);
+        }
+        batch.set(ref, payload);
+        saved += 1;
+      }
+      await batch.commit();
+    }
+    return saved;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'verified_players');
+  }
+}
+
+export async function deleteVerifiedPlayerFromFirestore(profileId: string): Promise<void> {
+  const cleanId = profileId.trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) return;
+  const caller = auth.currentUser;
+  if (!caller || !caller.emailVerified) {
+    throw new Error('Verified administrator sign-in is required to remove verified player data.');
+  }
+  try {
+    await deleteDoc(doc(db, 'verified_players', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `verified_players/${cleanId}`);
+  }
+}
+
 

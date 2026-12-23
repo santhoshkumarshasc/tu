@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildPluginBundleFiles,
   buildPluginBundleZipBytes,
+  buildPluginCurlCommands,
   buildUserConfigJson,
   buildZipArchive,
   crc32,
@@ -64,7 +65,8 @@ test('sanitizers strip slashes, duplicates, and invalid tokens', () => {
   assert.equal(escapeYamlDoubleQuoted('a"b\\c\nd'), 'a\\"b\\\\c d');
 });
 
-test('bundle generates all v3.0 plugin, skript, build, workflow, and user config files', () => {
+test('bundle generates all v3.2 plugin, skript, build, workflow, and user config files with resync support', () => {
+  assert.equal(PLUGIN_VERSION, '3.2.0');
   const files = buildPluginBundleFiles(SAMPLE_CONFIG, { includeSecret: true });
   const paths = files.map((f) => f.path);
 
@@ -83,6 +85,18 @@ test('bundle generates all v3.0 plugin, skript, build, workflow, and user config
   ]) {
     assert.ok(paths.includes(expected), `Missing bundle file: ${expected}`);
   }
+
+  const javaFile = files.find((f) => f.path.endsWith('TamilUlagamVerify.java'))!;
+  assert.ok(javaFile.content.includes('verified-players.yml'));
+  assert.ok(javaFile.content.includes('/api/minecraft/resync'));
+  assert.ok(javaFile.content.includes('resyncVerifiedPlayersAsync'));
+
+  const skriptFile = files.find((f) => f.path.endsWith('tamilulagam-verify.sk'))!;
+  assert.ok(skriptFile.content.includes('tuResyncVerifiedUsers'));
+  assert.ok(skriptFile.content.includes('/api/minecraft/resync'));
+
+  const curlSnippet = buildPluginCurlCommands(SAMPLE_CONFIG, { includeSecret: true });
+  assert.ok(curlSnippet.includes('/api/minecraft/resync'));
 
   const userCfg = JSON.parse(buildUserConfigJson(SAMPLE_CONFIG, { includeSecret: true })) as {
     schemaVersion: string;
@@ -103,6 +117,10 @@ test('includeSecret: false redacts apiSecret from every generated file', () => {
       `Secret leaked in ${file.path}`
     );
   }
+  assert.equal(
+    buildPluginCurlCommands(SAMPLE_CONFIG, { includeSecret: false }).includes(SAMPLE_CONFIG.apiSecret),
+    false
+  );
 });
 
 test('buildZipArchive and buildPluginBundleZipBytes emit valid ZIP headers', () => {

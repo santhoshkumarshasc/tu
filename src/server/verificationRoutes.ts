@@ -7,14 +7,19 @@ import {
   findProfileByDiscordId,
   findProfileByIdentifier,
   formatDiscordNickname,
+  getAllVerifiedProfiles,
   getEffectivePluginSecret,
   getVerificationSettings,
+  getVerificationSyncMeta,
   issueMinecraftVerificationCode,
   listPendingCodes,
   listPublicProfiles,
   listUnregisteredPlayers,
+  markVerificationSyncMeta,
+  mergeVerifiedProfilesFromRemote,
   recordUnregisteredPlayerSeen,
   redeemVerificationCodeForDiscordUser,
+  syncVerifiedRosterWithMinecraftServer,
   updatePlayerProfileByDiscordId,
   updateProfileDiscordSync,
   updateVerificationSettings,
@@ -23,6 +28,7 @@ import {
   type DiscordOAuthUser,
   type VerificationSettings,
 } from './verificationStore.js';
+import type { PlayerProfile } from '../types.js';
 import {
   buildPluginBundleZipBytes,
   getSingleArtifact,
@@ -31,7 +37,16 @@ import {
   type PluginBundleConfig,
 } from '../utils/mcPluginBuilder.js';
 import {
+  getSyncedLeaderboard,
+  normalizeMinecraftLeaderboardPayload,
+  upsertSyncedLeaderboard,
+} from './mcLeaderboardStore.js';
+import {
   pruneExpiryMap,
+  resolveGuildMemberProofKey,
+  resolveSessionSigningKey,
+  resolveStateSigningKey,
+  resolveVerifyCodeSigningKey,
   safeEqualStrings,
   safeJsonForInlineScript,
   sha256Hex,
@@ -224,9 +239,13 @@ function getSessionFromRequest(req: express.Request): {
   const rawCookie = typeof req.cookies?.oauth_session === 'string' ? req.cookies.oauth_session.trim() : '';
   if (!rawCookie) return null;
 
+  const fallbackSecret = getEffectivePluginSecret().secret;
   const revoked = getRevokedSessionJtis();
   pruneExpiryMap(revoked, MAX_SESSION_ENTRIES);
-  const signed = verifySessionToken(rawCookie, { revokedJtis: revoked });
+  const signed = verifySessionToken(rawCookie, {
+    key: resolveSessionSigningKey(process.env, fallbackSecret),
+    revokedJtis: revoked,
+  });
   if (signed) {
     return {
       sessionId: signed.jti,
@@ -414,24 +433,36 @@ function renderOAuthCallbackHtml(result: { ok: true } | { ok: false; error: stri
 </html>`;
 }
 
-const minecraftCodeRequestSchema = z.object({
-  minecraftName: z
-    .string()
-    .trim()
-    .min(2, 'Minecraft username must be at least 2 characters.')
-    .max(32, 'Minecraft username must be 32 characters or fewer.')
-    .regex(/^[a-zA-Z0-9_.* -]{2,32}$/, 'Invalid Minecraft username format.'),
-  minecraftUuid: z.string().trim().max(64).optional().default(''),
-  edition: z.enum(['java', 'bedrock']).optional(),
-  forceNew: z.boolean().optional().default(false),
-});
+const minecraftCodeRequestSchema = z.preprocess(
+  (raw) => {
+    if (!raw || typeof raw !== 'object') return raw;
+    const obj = raw as Record<string, unknown>;
+    return {
+      ...obj,
+      minecraftName:
+        obj.minecraftName ?? obj.player ?? obj.playerName ?? obj.username ?? obj.name,
+      minecraftUuid: obj.minecraftUuid ?? obj.uuid ?? '',
+    };
+  },
+  z.object({
+    minecraftName: z
+      .string()
+      .trim()
+      .min(2, 'Minecraft username must be at least 2 characters.')
+      .max(32, 'Minecraft username must be 32 characters or fewer.')
+      .regex(/^[a-zA-Z0-9_.* -]{2,32}$/, 'Invalid Minecraft username format.'),
+    minecraftUuid: z.string().trim().max(64).optional().default(''),
+    edition: z.enum(['java', 'bedrock']).optional(),
+    forceNew: z.boolean().optional().default(false),
+  })
+);
 
 const completeVerificationSchema = z.object({
   code: z
     .string()
     .trim()
     .min(4, 'Enter the verification code shown in-game.')
-    .max(32, 'Verification code is too long.'),
+    .max(512, 'Verification code is too long.'),
   verifyToken: z.string().trim().max(1024).optional(),
   memberProofToken: z.string().trim().max(2048).optional(),
   googleIdToken: z.string().trim().max(4096).optional(),
@@ -508,6 +539,23 @@ const adminUpdateVerificationConfigSchema = z.object({
   titleMethod: z.enum(['skript', 'minimessage', 'vanilla']).optional(),
   customVerifiedMessage: z.string().trim().max(180).optional(),
   customUnverifiedPrompt: z.string().trim().max(180).optional(),
+  verifiedNotifyChannelId: z
+    .string()
+    .trim()
+    .max(32)
+    .optional()
+    .refine(
+      (v) => !v || /^\d{15,24}$/.test(v),
+      'Verified Notification Channel ID must be a 15–24 digit numeric ID.'
+    ),
+  verifiedNotifyMode: z.enum(['embed_and_text', 'embed', 'plain']).optional(),
+  verifiedNotifyTextTemplate: z.string().trim().max(500).optional(),
+  verifiedNotifyEmbedTitle: z.string().trim().max(120).optional(),
+  verifiedNotifyEmbedColor: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || HEX_COLOR_RE.test(v), 'Invalid verified notification embed color.'),
   pluginSecret: z
     .string()
     .trim()
@@ -556,6 +604,26 @@ const adminUnverifySchema = z.object({
   resetDiscordNickname: z.boolean().optional().default(false),
 });
 
+const minecraftResyncSchema = z.object({
+  players: z
+    .array(
+      z.object({
+        minecraftName: z.string().trim().min(2).max(32),
+        minecraftUuid: z.string().trim().max(64).optional(),
+        edition: z.enum(['java', 'bedrock']).optional(),
+        verifiedLocally: z.boolean().optional(),
+      })
+    )
+    .max(500)
+    .optional()
+    .default([]),
+});
+
+const adminResyncServerSchema = z.object({
+  syncDiscord: z.boolean().optional().default(true),
+  forcePullCloud: z.boolean().optional().default(true),
+});
+
 export interface VerificationRoutesDeps {
   verifyAdminWithPermission: (
     req: express.Request,
@@ -580,6 +648,20 @@ export interface VerificationRoutesDeps {
     photoUrl: string;
   } | null>;
   hydrateAdminConfig?: (adminIdToken: string) => Promise<void>;
+  hydrateVerifiedPlayers?: (
+    adminIdToken?: string,
+    force?: boolean
+  ) => Promise<{ ok: boolean; added: number; updated: number; total: number; error?: string }>;
+  saveVerifiedPlayersToCloud?: (
+    adminIdToken: string,
+    adminUid: string,
+    profiles: PlayerProfile[]
+  ) => Promise<{ ok: true; savedCount: number } | { ok: false; error: string }>;
+  deleteVerifiedPlayerFromCloud?: (
+    adminIdToken: string,
+    profileId: string,
+    extraIdentifiers?: string[]
+  ) => Promise<{ ok: boolean; error?: string }>;
   saveAdminIntegrationsConfig?: (
     adminIdToken: string,
     adminUid: string,
@@ -598,6 +680,13 @@ export interface VerificationRoutesDeps {
     discordId: string;
     discordSyncedNickname?: string;
     profileUrl: string;
+    authMethod?: 'discord_oauth' | 'discord_lookup' | 'google';
+    channelId?: string;
+    notifyMode?: 'embed_and_text' | 'embed' | 'plain';
+    notifyTextTemplate?: string;
+    notifyEmbedTitle?: string;
+    notifyEmbedColor?: string;
+    webhookEnabled?: boolean;
   }) => Promise<void>;
 }
 
@@ -605,6 +694,11 @@ export function registerVerificationAndOAuthRoutes(
   app: express.Express,
   deps: VerificationRoutesDeps
 ): void {
+  async function ensureVerifiedPlayersHydrated(adminIdToken?: string, force = false): Promise<void> {
+    if (!deps.hydrateVerifiedPlayers) return;
+    await deps.hydrateVerifiedPlayers(adminIdToken, force).catch(() => undefined);
+  }
+
   function verifyMinecraftServerSecret(req: express.Request): boolean {
     const authHeader = req.headers.authorization || '';
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -697,6 +791,14 @@ export function registerVerificationAndOAuthRoutes(
       titleMethod: settings.titleMethod,
       customVerifiedMessage: settings.customVerifiedMessage,
       customUnverifiedPrompt: settings.customUnverifiedPrompt,
+      verifiedNotifyChannelId: settings.verifiedNotifyChannelId || '',
+      verifiedNotifyMode: settings.verifiedNotifyMode || 'embed_and_text',
+      verifiedNotifyTextTemplate:
+        settings.verifiedNotifyTextTemplate ??
+        'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.',
+      verifiedNotifyEmbedTitle:
+        settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}',
+      verifiedNotifyEmbedColor: settings.verifiedNotifyEmbedColor || '#047857',
     };
   }
 
@@ -942,7 +1044,8 @@ export function registerVerificationAndOAuthRoutes(
     }
 
     const nonce = crypto.randomBytes(32).toString('hex');
-    const { state } = signOAuthState(nonce, OAUTH_STATE_TTL_MS);
+    const stateKey = resolveStateSigningKey(process.env, getEffectivePluginSecret().secret);
+    const { state } = signOAuthState(nonce, OAUTH_STATE_TTL_MS, { key: stateKey });
 
     res.cookie('oauth_state_nonce', nonce, {
       httpOnly: true,
@@ -999,7 +1102,11 @@ export function registerVerificationAndOAuthRoutes(
 
     const consumed = getConsumedOAuthStates();
     pruneExpiryMap(consumed, MAX_STATE_ENTRIES);
-    const signedCheck = verifyOAuthState(state, cookieNonce, { consumedIds: consumed });
+    const stateKey = resolveStateSigningKey(process.env, getEffectivePluginSecret().secret);
+    const signedCheck = verifyOAuthState(state, cookieNonce, {
+      key: stateKey,
+      consumedIds: consumed,
+    });
 
     let stateValid = false;
     if (signedCheck.ok) {
@@ -1133,7 +1240,10 @@ export function registerVerificationAndOAuthRoutes(
         avatarUrl,
       };
 
-      const { token: sessionToken } = signSessionToken(discordUser, OAUTH_SESSION_TTL_MS);
+      const sessionKey = resolveSessionSigningKey(process.env, getEffectivePluginSecret().secret);
+      const { token: sessionToken } = signSessionToken(discordUser, OAUTH_SESSION_TTL_MS, {
+        key: sessionKey,
+      });
 
       res.cookie('oauth_session', sessionToken, {
         httpOnly: true,
@@ -1159,6 +1269,7 @@ export function registerVerificationAndOAuthRoutes(
 
   // 3. Discord OAuth Auth Status
   app.get('/api/auth/status', async (req, res) => {
+    await ensureVerifiedPlayersHydrated();
     const { missingEnv } = getDiscordOAuthCredentials(req);
     const session = getSessionFromRequest(req);
     const linkedProfile = session ? findProfileByDiscordId(session.user.id) : null;
@@ -1346,9 +1457,15 @@ export function registerVerificationAndOAuthRoutes(
         )}.png?size=256`
       : 'https://cdn.discordapp.com/embed/avatars/0.png';
     const nick = matchedMember.nick ? String(matchedMember.nick) : undefined;
+    const memberProofKey = resolveGuildMemberProofKey(
+      undefined,
+      process.env,
+      getEffectivePluginSecret().secret
+    );
     const { token: memberProofToken, expiresAtMs } = signGuildMemberProof(
       { id, username, globalName, avatarUrl, guildId: effectiveGuildId, nick },
-      15 * 60 * 1000
+      15 * 60 * 1000,
+      { key: memberProofKey }
     );
     const existingProfile = findProfileByDiscordId(id);
 
@@ -1396,7 +1513,13 @@ export function registerVerificationAndOAuthRoutes(
       const settings = getVerificationSettings();
       const effectiveGuildId =
         settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
+      const memberProofKey = resolveGuildMemberProofKey(
+        undefined,
+        process.env,
+        getEffectivePluginSecret().secret
+      );
       const proof = verifyGuildMemberProof(parsed.data.memberProofToken, {
+        key: memberProofKey,
         expectedGuildId: effectiveGuildId || undefined,
       });
       if (!proof.ok) {
@@ -1459,8 +1582,26 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
+    let submittedCode = parsed.data.code.trim();
+    let submittedToken = (parsed.data.verifyToken || '').trim();
+    if (submittedCode.includes('?') || /(?:^|[?&])code=/i.test(submittedCode)) {
+      try {
+        const parsedUrl = new URL(
+          submittedCode.startsWith('http')
+            ? submittedCode
+            : `https://example.invalid/${submittedCode.replace(/^\/+/, '')}`
+        );
+        const qCode = parsedUrl.searchParams.get('code');
+        const qToken = parsedUrl.searchParams.get('t');
+        if (qCode) submittedCode = qCode.trim();
+        if (!submittedToken && qToken) submittedToken = qToken.trim();
+      } catch {
+        // fall through with raw string
+      }
+    }
+
     let result = redeemVerificationCodeForDiscordUser({
-      code: parsed.data.code,
+      code: submittedCode,
       discordUser: resolvedUser,
       authMethod,
       discordServerVerified,
@@ -1472,10 +1613,15 @@ export function registerVerificationAndOAuthRoutes(
     });
 
     // Cross-instance / restart-safe fallback using the signed direct-link token from Minecraft
-    if (!result.ok && parsed.data.verifyToken) {
+    if (!result.ok && submittedToken) {
       const consumed = getConsumedVerifyTokens();
       pruneExpiryMap(consumed, MAX_STATE_ENTRIES);
-      const tokenCheck = verifyVerificationCodeToken(parsed.data.verifyToken, parsed.data.code, {
+      const verifyKey = resolveVerifyCodeSigningKey(
+        process.env,
+        getEffectivePluginSecret().secret
+      );
+      const tokenCheck = verifyVerificationCodeToken(submittedToken, submittedCode, {
+        key: verifyKey,
         consumedIds: consumed,
       });
       if (tokenCheck.ok) {
@@ -1503,6 +1649,11 @@ export function registerVerificationAndOAuthRoutes(
         result = {
           ok: false,
           error: 'This verification link was already used. Run /verify inside Minecraft if you need to re-link.',
+        };
+      } else if (tokenCheck.reason === 'mismatch') {
+        result = {
+          ok: false,
+          error: 'The entered code does not match this verification link. Check your in-game code and try again.',
         };
       }
     }
@@ -1543,17 +1694,29 @@ export function registerVerificationAndOAuthRoutes(
 
     const settings = getVerificationSettings();
     const appUrl = getConfiguredAppUrl(req);
-    if (settings.verifiedWebhookEnabled && deps.onPlayerVerifiedWebhook) {
+    if ((settings.verifiedWebhookEnabled || Boolean(settings.verifiedNotifyChannelId)) && deps.onPlayerVerifiedWebhook) {
       const baseOrigin = appUrl || `https://${req.get('host') || 'tamilulagam.in'}`;
       void deps.onPlayerVerifiedWebhook({
         minecraftName: syncedProfile.minecraftName,
         edition: syncedProfile.edition,
-        discordUsername: authMethod === 'google' ? `${syncedProfile.discordUsername} (Google)` : syncedProfile.discordUsername,
+        discordUsername:
+          authMethod === 'google'
+            ? `${syncedProfile.discordUsername} (Google)`
+            : syncedProfile.discordUsername,
         discordGlobalName: syncedProfile.discordGlobalName,
         discordId: syncedProfile.discordId,
         discordSyncedNickname:
           syncOutcome.status === 'synced' ? syncOutcome.targetNickname : undefined,
         profileUrl: `${baseOrigin}/verify?player=${encodeURIComponent(syncedProfile.minecraftName)}`,
+        authMethod,
+        channelId: settings.verifiedNotifyChannelId || '',
+        notifyMode: settings.verifiedNotifyMode || 'embed_and_text',
+        notifyTextTemplate:
+          settings.verifiedNotifyTextTemplate ??
+          'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.',
+        notifyEmbedTitle: settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}',
+        notifyEmbedColor: settings.verifiedNotifyEmbedColor || '#047857',
+        webhookEnabled: settings.verifiedWebhookEnabled,
       });
     }
 
@@ -1609,7 +1772,8 @@ export function registerVerificationAndOAuthRoutes(
   });
 
   // 7. Public Verified Profiles Directory & Individual Lookup
-  app.get('/api/profiles', (req, res) => {
+  app.get('/api/profiles', async (req, res) => {
+    await ensureVerifiedPlayersHydrated();
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const limitParam = Number(req.query.limit || 60);
     const profiles = listPublicProfiles(q, Number.isFinite(limitParam) ? limitParam : 60);
@@ -1620,13 +1784,27 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
-  app.get('/api/profiles/:identifier', (req, res) => {
+  app.get('/api/profiles/:identifier', async (req, res) => {
+    await ensureVerifiedPlayersHydrated();
     const profile = findProfileByIdentifier(req.params.identifier || '');
     if (!profile) {
       res.status(404).json({ ok: false, error: 'Verified player profile not found.' });
       return;
     }
     res.json({ ok: true, profile });
+  });
+
+  // 7b. Public Live Synced Minecraft Leaderboard Endpoint
+  app.get('/api/leaderboard', (_req, res) => {
+    const lb = getSyncedLeaderboard();
+    res.json({
+      ok: true,
+      count: lb.entries.length,
+      entries: lb.entries,
+      seasonLabel: lb.seasonLabel,
+      serverName: lb.serverName,
+      syncedAt: lb.syncedAt,
+    });
   });
 
   // 8. Minecraft Server Interaction APIs (Server -> Website)
@@ -1670,11 +1848,12 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
-  app.post('/api/minecraft/code', (req, res) => {
+  app.post('/api/minecraft/code', async (req, res) => {
     if (!verifyMinecraftServerSecret(req)) {
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
+    await ensureVerifiedPlayersHydrated();
     const parsed = minecraftCodeRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({
@@ -1713,13 +1892,17 @@ export function registerVerificationAndOAuthRoutes(
     });
     const expiresAtMs = Date.parse(pending.expiresAt);
     const expiresInSeconds = Math.max(1, Math.round((expiresAtMs - Date.now()) / 1000));
-    const { token: verifyToken } = signVerificationCodeToken({
-      code: pending.code,
-      minecraftName: pending.minecraftName,
-      minecraftUuid: pending.minecraftUuid,
-      edition: pending.edition,
-      expiresAtMs,
-    });
+    const verifyKey = resolveVerifyCodeSigningKey(process.env, getEffectivePluginSecret().secret);
+    const { token: verifyToken } = signVerificationCodeToken(
+      {
+        code: pending.code,
+        minecraftName: pending.minecraftName,
+        minecraftUuid: pending.minecraftUuid,
+        edition: pending.edition,
+        expiresAtMs,
+      },
+      { key: verifyKey }
+    );
     const directVerifyUrl = `${verifyUrl}?code=${encodeURIComponent(pending.code)}&t=${encodeURIComponent(verifyToken)}`;
 
     const titleGradient = buildMinecraftTitleGradient({
@@ -1748,11 +1931,12 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
-  app.get('/api/minecraft/status', (req, res) => {
+  app.get('/api/minecraft/status', async (req, res) => {
     if (!verifyMinecraftServerSecret(req)) {
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
+    await ensureVerifiedPlayersHydrated();
     const player =
       typeof req.query.player === 'string'
         ? req.query.player.trim()
@@ -1781,16 +1965,92 @@ export function registerVerificationAndOAuthRoutes(
     });
   });
 
-  app.get('/api/minecraft/profiles', (req, res) => {
+  app.get('/api/minecraft/profiles', async (req, res) => {
     if (!verifyMinecraftServerSecret(req)) {
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
+    await ensureVerifiedPlayersHydrated();
     const profiles = listPublicProfiles('', 200);
     res.json({
       ok: true,
       count: profiles.length,
       profiles,
+    });
+  });
+
+  app.post('/api/minecraft/resync', async (req, res) => {
+    if (!verifyMinecraftServerSecret(req)) {
+      res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
+      return;
+    }
+    await ensureVerifiedPlayersHydrated();
+    const parsed = minecraftResyncSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid server resync payload.',
+      });
+      return;
+    }
+
+    const syncResult = syncVerifiedRosterWithMinecraftServer(parsed.data.players);
+    const settings = getVerificationSettings();
+    const appUrl = getConfiguredAppUrl(req);
+    const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
+
+    res.json({
+      ok: true,
+      syncedAt: syncResult.syncedAt,
+      count: syncResult.profiles.length,
+      profiles: syncResult.profiles,
+      verifiedNames: syncResult.verifiedNames,
+      verifiedUuids: syncResult.verifiedUuids,
+      revokedNames: syncResult.revokedNames,
+      updatedUuids: syncResult.updatedUuids,
+      recordedUnverified: syncResult.recordedUnverified,
+      settings: {
+        ...formatSettingsResponse(settings),
+        pluginVersion: PLUGIN_VERSION,
+        verifyUrl,
+      },
+    });
+  });
+
+  app.get('/api/minecraft/leaderboard', (req, res) => {
+    if (!verifyMinecraftServerSecret(req)) {
+      res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
+      return;
+    }
+    const lb = getSyncedLeaderboard();
+    res.json({
+      ok: true,
+      count: lb.entries.length,
+      entries: lb.entries,
+      seasonLabel: lb.seasonLabel,
+      serverName: lb.serverName,
+      syncedAt: lb.syncedAt,
+    });
+  });
+
+  app.post('/api/minecraft/leaderboard', (req, res) => {
+    if (!verifyMinecraftServerSecret(req)) {
+      res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
+      return;
+    }
+    const normalized = normalizeMinecraftLeaderboardPayload(req.body ?? {});
+    if (!normalized.ok) {
+      res.status(400).json({ ok: false, error: normalized.error });
+      return;
+    }
+    const saved = upsertSyncedLeaderboard(normalized.data);
+    res.json({
+      ok: true,
+      count: saved.entries.length,
+      updatedCount: saved.updatedCount,
+      categories: saved.categoriesUpdated,
+      seasonLabel: saved.seasonLabel,
+      syncedAt: saved.syncedAt,
     });
   });
 
@@ -1809,6 +2069,7 @@ export function registerVerificationAndOAuthRoutes(
     if (deps.hydrateAdminConfig && authResult.caller.idToken) {
       await deps.hydrateAdminConfig(authResult.caller.idToken);
     }
+    await ensureVerifiedPlayersHydrated(authResult.caller.idToken);
 
     const { missingEnv, appUrl, clientId, clientSecret, clientIdSource, clientSecretSource } =
       getDiscordOAuthCredentials(req);
@@ -1818,6 +2079,8 @@ export function registerVerificationAndOAuthRoutes(
     const pendingCodes = listPendingCodes();
     const profiles = listPublicProfiles('', 200);
     const unregisteredUsers = listUnregisteredPlayers();
+    const lb = getSyncedLeaderboard();
+    const syncMeta = getVerificationSyncMeta();
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
 
     res.json({
@@ -1840,6 +2103,154 @@ export function registerVerificationAndOAuthRoutes(
       registeredCount: profiles.length,
       unregisteredCount: unregisteredUsers.length,
       pendingCodeCount: pendingCodes.length,
+      leaderboardSyncedAt: lb.syncedAt,
+      leaderboardSyncedCount: lb.entries.length,
+      lastCloudSavedAt: syncMeta.lastCloudSavedAt,
+      lastServerResyncAt: syncMeta.lastServerResyncAt,
+    });
+  });
+
+  app.post('/api/admin/verification/save-cloud', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    await ensureVerifiedPlayersHydrated(authResult.caller.idToken);
+
+    const incomingProfiles = Array.isArray(req.body?.profiles)
+      ? (req.body.profiles as Array<Partial<PlayerProfile>>)
+      : [];
+    if (incomingProfiles.length > 0) {
+      mergeVerifiedProfilesFromRemote(incomingProfiles);
+    }
+
+    const allProfiles = getAllVerifiedProfiles();
+    let savedCount = allProfiles.length;
+    let firestoreSaved = false;
+    let cloudError = '';
+
+    if (deps.saveVerifiedPlayersToCloud && authResult.caller.idToken) {
+      const saveRes = await deps.saveVerifiedPlayersToCloud(
+        authResult.caller.idToken,
+        authResult.caller.uid,
+        allProfiles
+      );
+      if (saveRes.ok) {
+        firestoreSaved = true;
+        savedCount = saveRes.savedCount;
+      } else {
+        cloudError = saveRes.error;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const meta = markVerificationSyncMeta({ lastCloudSavedAt: nowIso });
+
+    res.json({
+      ok: true,
+      firestoreSaved,
+      savedCount,
+      totalProfiles: allProfiles.length,
+      profiles: allProfiles,
+      lastCloudSavedAt: meta.lastCloudSavedAt,
+      lastServerResyncAt: meta.lastServerResyncAt,
+      ...(cloudError ? { cloudError } : {}),
+    });
+  });
+
+  app.post('/api/admin/verification/resync-server', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const parsed = adminResyncServerSchema.safeParse(req.body ?? {});
+    const syncDiscord = parsed.success ? parsed.data.syncDiscord : true;
+    const forcePullCloud = parsed.success ? parsed.data.forcePullCloud : true;
+
+    let pulled = { ok: false, added: 0, updated: 0, total: getAllVerifiedProfiles().length };
+    if (deps.hydrateVerifiedPlayers) {
+      pulled = await deps.hydrateVerifiedPlayers(authResult.caller.idToken, forcePullCloud);
+    }
+
+    const currentProfiles = getAllVerifiedProfiles();
+    let discordSyncedCount = 0;
+    let discordFailedCount = 0;
+    let discordSkippedCount = 0;
+
+    if (syncDiscord) {
+      for (const profile of currentProfiles) {
+        if (profile.authMethod === 'google' || profile.discordId.startsWith('google:')) {
+          discordSkippedCount += 1;
+          continue;
+        }
+        const outcome = await syncDiscordMemberNicknameAndRole({
+          discordId: profile.discordId,
+          minecraftName: profile.minecraftName,
+          adminIdToken: authResult.caller.idToken,
+        });
+        updateProfileDiscordSync(profile.discordId, {
+          discordSyncedNickname:
+            outcome.status === 'synced' ? outcome.targetNickname : profile.discordSyncedNickname,
+          discordNicknameSyncStatus: outcome.status,
+          discordNicknameSyncNote: outcome.note,
+        });
+        if (outcome.status === 'synced') discordSyncedCount += 1;
+        else if (outcome.status === 'failed') discordFailedCount += 1;
+        else discordSkippedCount += 1;
+      }
+    }
+
+    const allProfiles = getAllVerifiedProfiles();
+    let savedToCloudCount = 0;
+    let firestoreSaved = false;
+    if (deps.saveVerifiedPlayersToCloud && authResult.caller.idToken) {
+      const saveRes = await deps.saveVerifiedPlayersToCloud(
+        authResult.caller.idToken,
+        authResult.caller.uid,
+        allProfiles
+      );
+      if (saveRes.ok) {
+        firestoreSaved = true;
+        savedToCloudCount = saveRes.savedCount;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const meta = markVerificationSyncMeta({
+      lastCloudSavedAt: firestoreSaved ? nowIso : undefined,
+      lastServerResyncAt: nowIso,
+    });
+    const unregisteredUsers = listUnregisteredPlayers();
+
+    res.json({
+      ok: true,
+      pulledFromCloud: {
+        ok: pulled.ok,
+        added: pulled.added,
+        updated: pulled.updated,
+      },
+      firestoreSaved,
+      savedToCloudCount,
+      totalProfiles: allProfiles.length,
+      discordSyncedCount,
+      discordFailedCount,
+      discordSkippedCount,
+      profiles: allProfiles,
+      unregisteredUsers,
+      lastCloudSavedAt: meta.lastCloudSavedAt,
+      lastServerResyncAt: meta.lastServerResyncAt,
     });
   });
 
@@ -1954,6 +2365,63 @@ export function registerVerificationAndOAuthRoutes(
       res.json({ ok: true, roles });
     } catch {
       res.status(502).json({ ok: false, error: 'Could not reach Discord API for roles.' });
+    }
+  });
+
+  app.get('/api/admin/verification/discord-channels', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    const guildId = typeof req.query.guildId === 'string' ? req.query.guildId.trim() : '';
+    if (!/^\d{15,24}$/.test(guildId)) {
+      res.status(400).json({ ok: false, error: 'Enter a valid 15–24 digit Discord Server ID.' });
+      return;
+    }
+
+    const botToken = await resolveActiveBotToken(authResult.caller.idToken);
+    if (!botToken) {
+      res.status(400).json({ ok: false, error: 'Discord Bot Token is required to list channels.' });
+      return;
+    }
+
+    try {
+      const channelsResp = await fetch(
+        `https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/channels`,
+        { headers: { Authorization: `Bot ${botToken}` } }
+      );
+      if (!channelsResp.ok) {
+        res.status(502).json({
+          ok: false,
+          error: `Could not fetch channels (HTTP ${channelsResp.status}). Verify the Bot is inside that Discord server.`,
+        });
+        return;
+      }
+      const rawChannels = (await channelsResp.json()) as Array<{
+        id?: string;
+        name?: string;
+        type?: number;
+        position?: number;
+      }>;
+      const channels = Array.isArray(rawChannels)
+        ? rawChannels
+            .filter((c) => c && (c.type === 0 || c.type === 5) && typeof c.id === 'string')
+            .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+            .map((c) => ({
+              id: String(c.id || ''),
+              name: String(c.name || 'channel'),
+              type: c.type === 5 ? ('announcement' as const) : ('text' as const),
+            }))
+        : [];
+      res.json({ ok: true, channels });
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not reach Discord API for channels.' });
     }
   });
 
@@ -2121,6 +2589,14 @@ export function registerVerificationAndOAuthRoutes(
       discordNicknameSyncNote: syncOutcome.note,
     });
 
+    if (updatedProfile && deps.saveVerifiedPlayersToCloud && authResult.caller.idToken) {
+      void deps.saveVerifiedPlayersToCloud(
+        authResult.caller.idToken,
+        authResult.caller.uid,
+        [updatedProfile]
+      );
+    }
+
     res.json({
       ok: syncOutcome.status === 'synced',
       syncOutcome,
@@ -2138,6 +2614,7 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
 
+    await ensureVerifiedPlayersHydrated(authResult.caller.idToken);
     const profiles = listPublicProfiles('', 200);
     let syncedCount = 0;
     let failedCount = 0;
@@ -2158,6 +2635,14 @@ export function registerVerificationAndOAuthRoutes(
       if (outcome.status === 'synced') syncedCount += 1;
       else if (outcome.status === 'failed') failedCount += 1;
       else skippedCount += 1;
+    }
+
+    if (deps.saveVerifiedPlayersToCloud && authResult.caller.idToken) {
+      await deps.saveVerifiedPlayersToCloud(
+        authResult.caller.idToken,
+        authResult.caller.uid,
+        getAllVerifiedProfiles()
+      );
     }
 
     res.json({
@@ -2195,13 +2680,17 @@ export function registerVerificationAndOAuthRoutes(
     });
     const appUrl = getConfiguredAppUrl(req);
     const verifyUrl = appUrl ? `${appUrl}/verify` : `https://${req.get('host') || 'tamilulagam.in'}/verify`;
-    const { token: verifyToken } = signVerificationCodeToken({
-      code: pending.code,
-      minecraftName: pending.minecraftName,
-      minecraftUuid: pending.minecraftUuid,
-      edition: pending.edition,
-      expiresAtMs: Date.parse(pending.expiresAt),
-    });
+    const verifyKey = resolveVerifyCodeSigningKey(process.env, getEffectivePluginSecret().secret);
+    const { token: verifyToken } = signVerificationCodeToken(
+      {
+        code: pending.code,
+        minecraftName: pending.minecraftName,
+        minecraftUuid: pending.minecraftUuid,
+        edition: pending.edition,
+        expiresAtMs: Date.parse(pending.expiresAt),
+      },
+      { key: verifyKey }
+    );
     const directVerifyUrl = `${verifyUrl}?code=${encodeURIComponent(pending.code)}&t=${encodeURIComponent(verifyToken)}`;
     const titleGradient = buildMinecraftTitleGradient({
       code: pending.code,
@@ -2257,6 +2746,13 @@ export function registerVerificationAndOAuthRoutes(
       adminIdToken: authResult.caller.idToken,
     });
 
+    if (deps.deleteVerifiedPlayerFromCloud && authResult.caller.idToken) {
+      await deps.deleteVerifiedPlayerFromCloud(authResult.caller.idToken, removed.id, [
+        removed.minecraftName,
+        removed.discordId,
+      ]);
+    }
+
     res.json({
       ok: true,
       profile: removed,
@@ -2290,6 +2786,13 @@ export function registerVerificationAndOAuthRoutes(
       resetDiscordNickname,
       adminIdToken: authResult.caller.idToken,
     });
+
+    if (deps.deleteVerifiedPlayerFromCloud && authResult.caller.idToken) {
+      await deps.deleteVerifiedPlayerFromCloud(authResult.caller.idToken, removed.id, [
+        removed.minecraftName,
+        removed.discordId,
+      ]);
+    }
 
     res.json({ ok: true, profile: removed, discordCleanup });
   });

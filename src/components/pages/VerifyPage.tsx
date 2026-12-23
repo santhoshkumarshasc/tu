@@ -1032,11 +1032,52 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
                     <input
                       type="text"
                       required
-                      maxLength={16}
+                      maxLength={512}
                       disabled={!hasReadyIdentity || submittingCode}
                       value={codeInput}
-                      onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
-                      placeholder="e.g. K7M9P2"
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw.includes('?')) {
+                          try {
+                            const parsed = new URL(
+                              raw.trim().startsWith('http')
+                                ? raw.trim()
+                                : `https://example.invalid/${raw.trim().replace(/^\/+/, '')}`
+                            );
+                            const parsedCode = (parsed.searchParams.get('code') || '').trim().toUpperCase();
+                            const parsedToken = (parsed.searchParams.get('t') || '').trim();
+                            if (parsedCode) {
+                              setCodeInput(parsedCode);
+                              setVerifyToken(parsedToken);
+                              try {
+                                sessionStorage.setItem(
+                                  'tu_verify_link_draft',
+                                  JSON.stringify({ code: parsedCode, verifyToken: parsedToken })
+                                );
+                              } catch {
+                                // ignore storage errors
+                              }
+                              return;
+                            }
+                          } catch {
+                            // fall through to normal input
+                          }
+                        }
+                        const upper = raw.toUpperCase();
+                        setCodeInput(upper);
+                        if (verifyToken) {
+                          setVerifyToken('');
+                        }
+                        try {
+                          sessionStorage.setItem(
+                            'tu_verify_link_draft',
+                            JSON.stringify({ code: upper.trim(), verifyToken: '' })
+                          );
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                      placeholder="e.g. K7M9P2 or paste full /verify link"
                       className="w-full site-btn-radius border-2 site-ink-border site-surface-bg pl-10 pr-4 py-3 font-mono text-base font-extrabold uppercase tracking-[0.18em] text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:opacity-60"
                     />
                   </div>

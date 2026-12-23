@@ -171,4 +171,20 @@ export const DIRTY_DOZEN_CASES = [
     auth: { uid: 'reviewer_uid', token: { email: 'reviewer@example.com', email_verified: true } },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '21. Unauthorized Verified Player Profile Forgery',
+    operation: 'create',
+    path: '/verified_players/plr_fake_1',
+    auth: { uid: 'player_uid', token: { email: 'player@example.com', email_verified: true } },
+    payload: { id: 'plr_fake_1', minecraftName: 'FakePlayer', discordId: '123456789012345678' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '22. Verified Player Shadow Field / PII Injection',
+    operation: 'create',
+    path: '/verified_players/plr_123',
+    auth: { uid: 'owner_uid', token: { email: 'ag2ktamilan@gmail.com', email_verified: true } },
+    payload: { id: 'plr_123', minecraftName: 'KarthikMC', email: 'leak@example.com', isStaff: true },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;

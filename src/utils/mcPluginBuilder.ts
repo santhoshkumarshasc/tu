@@ -45,7 +45,7 @@ export type PluginArtifactId =
   | 'github_workflow'
   | 'readme_md';
 
-export const PLUGIN_VERSION = '3.0.0';
+export const PLUGIN_VERSION = '3.2.0';
 
 export function sanitizeCommandName(raw: string): string {
   return (
@@ -185,6 +185,54 @@ function tuSyncRemoteConfig():
     set {tu::cfg::unverifiedPrompt} to {_cfg::customUnverifiedPrompt}
     set {tu::cfg::nicknamePrefix} to {_cfg::discordNicknamePrefix}
 
+function tuResyncVerifiedUsers(notifyTarget: text):
+  set {_rows::*} to ""
+  clear {_rows::*}
+  loop all players:
+    set {_pName} to tuEscapeJson("%name of loop-player%")
+    set {_pUuid} to tuEscapeJson("%uuid of loop-player%")
+    set {_vLocal} to "false"
+    if {tu::verified::%uuid of loop-player%} is true:
+      set {_vLocal} to "true"
+    add "{""minecraftName"":""%{_pName}%"",""minecraftUuid"":""%{_pUuid}%"",""verifiedLocally"":%{_vLocal}%}" to {_rows::*}
+  set {_joined} to join {_rows::*} with ","
+  set {_body} to "{""players"":[%{_joined}%]}"
+  send a "POST" request to "{@api_base}/api/minecraft/resync" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
+  set {_res} to last http response
+  set {_code} to status code of {_res}
+  if {_code} is not 200:
+    if {_notifyTarget} is "console":
+      send "&c[TamilUlagamVerify] Verified user resync failed (HTTP %{_code}%)." to console
+    else if {_notifyTarget} is not "":
+      set {_sender} to ({_notifyTarget} parsed as player)
+      if {_sender} is online:
+        send "&c[VERIFY] Verified user resync failed (HTTP %{_code}%)." to {_sender}
+    stop
+  map json {_res}'s body to {_sync::*}
+  if {_sync::ok} is true:
+    delete {tu::verifiedNames::*}
+    loop {_sync::verifiedNames::*}:
+      set {tu::verifiedNames::%loop-value%} to true
+    set {_vCount} to size of {_sync::verifiedNames::*}
+    loop all players:
+      set {_isMatched} to false
+      loop {_sync::verifiedNames::*}:
+        if "%name of loop-player%" is loop-value-2:
+          set {_isMatched} to true
+      if {_isMatched} is true:
+        delete {tu::unverified::%uuid of loop-player%}
+        set {tu::verified::%uuid of loop-player%} to true
+      else:
+        if {tu::verified::%uuid of loop-player%} is true:
+          delete {tu::verified::%uuid of loop-player%}
+          send "&c[VERIFY] Your website verification was reset by staff. Run &e/verify &cto re-link." to loop-player
+    if {_notifyTarget} is "console":
+      send "&a[TamilUlagamVerify] Resynced %{_vCount}% verified player(s) with website." to console
+    else if {_notifyTarget} is not "":
+      set {_sender} to ({_notifyTarget} parsed as player)
+      if {_sender} is online:
+        send "&a[VERIFY] Resynced &e%{_vCount}% &averified user(s) with the server & website." to {_sender}
+
 function tuBoolSetting(key: text, fallback: boolean) :: boolean:
   if {@respect_remote_config} is true:
     if {tu::cfg::%{_key}%} is set:
@@ -289,6 +337,7 @@ function tuSendVerifyCode(p: player, forceNew: boolean, notifyAlready: boolean):
 
 on load:
   tuSyncRemoteConfig()
+  tuResyncVerifiedUsers("console")
 
 on join:
   delete {tu::unverified::%uuid of player%}
@@ -319,6 +368,9 @@ on command:
             cancel event
             send "&c[VERIFY] &fPlease verify your account first with &e/${cleanCmd}&f." to player
 
+every 120 seconds:
+  tuResyncVerifiedUsers("")
+
 every ${pollSeconds} seconds:
   loop all players:
     if {tu::unverified::%uuid of loop-player%} is true:
@@ -339,7 +391,7 @@ command /${cleanCmd} [<text>]:${aliasesLine}
         send " &e/${cleanCmd} relink &7- Generate a fresh code to re-link Discord" to player
       if player has permission "{@perm_admin}":
         send " &e/${cleanCmd} info &7- Show active verification plugin config" to player
-        send " &e/${cleanCmd} sync &7- Sync live config from Website Admin Panel" to player
+        send " &e/${cleanCmd} sync &7- Sync config & verified users with Website" to player
       stop
     if arg-1 is "info":
       if player does not have permission "{@perm_admin}":
@@ -356,7 +408,8 @@ command /${cleanCmd} [<text>]:${aliasesLine}
         send "&cYou do not have permission to sync verification config." to player
         stop
       tuSyncRemoteConfig()
-      send "&a[VERIFY] Synced remote verification settings from {@api_base}." to player
+      tuResyncVerifiedUsers("%name of player%")
+      send "&a[VERIFY] Synced remote verification settings & user roster from {@api_base}." to player
       stop
     if arg-1 is "check" or "status":
       send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of player%&uuid=%uuid of player%" with headers "Authorization: Bearer {@api_secret}"
@@ -401,7 +454,9 @@ import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.Sound;
+import org.bukkit.Statistic;
 import org.bukkit.command.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -432,9 +487,13 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private final Set<UUID> pendingPlayers = ConcurrentHashMap.newKeySet();
   private final Set<UUID> verifiedPlayers = ConcurrentHashMap.newKeySet();
   private final Set<String> rewardedUuids = ConcurrentHashMap.newKeySet();
+  private final Set<String> cachedVerifiedNames = ConcurrentHashMap.newKeySet();
+  private final Set<String> cachedVerifiedUuids = ConcurrentHashMap.newKeySet();
 
   private File rewardsFile;
   private YamlConfiguration rewardsYaml;
+  private File verifiedCacheFile;
+  private YamlConfiguration verifiedCacheYaml;
 
   // Local config.yml defaults
   private String apiBase;
@@ -451,11 +510,15 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private List<String> rewardCommands = new ArrayList<>();
   private int joinDelaySeconds;
   private int pollIntervalSeconds;
+  private int resyncIntervalSeconds;
   private int requestTimeoutSeconds;
   private String msgVerified;
   private String msgPrompt;
   private String msgChatBlocked;
   private String msgCommandBlocked;
+  private boolean leaderboardSyncEnabled;
+  private int leaderboardSyncIntervalSeconds;
+  private int leaderboardMaxPlayers;
 
   // Live remote overrides synced from /api/minecraft/config
   private volatile Boolean remoteShowTitleOnJoin = null;
@@ -469,12 +532,16 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private volatile String remoteUnverifiedPrompt = null;
   private volatile String remoteNicknamePrefix = null;
   private volatile String remoteVerifyUrl = null;
+  private volatile boolean leaderboard404Suppressed = false;
   private BukkitTask pollTask;
+  private BukkitTask resyncTask;
+  private BukkitTask leaderboardTask;
 
   @Override
   public void onEnable() {
     saveDefaultConfig();
     loadRewardsData();
+    loadVerifiedCache();
     loadLocalConfig();
 
     getServer().getPluginManager().registerEvents(this, this);
@@ -488,13 +555,18 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
     syncRemoteConfigAsync(null);
     startPollingTask();
+    startResyncTask();
+    startLeaderboardTask();
     getLogger().info("TamilUlagamVerify v${PLUGIN_VERSION} enabled -> " + apiBase);
   }
 
   @Override
   public void onDisable() {
     if (pollTask != null) pollTask.cancel();
+    if (resyncTask != null) resyncTask.cancel();
+    if (leaderboardTask != null) leaderboardTask.cancel();
     saveRewardsData();
+    saveVerifiedCache();
     pendingPlayers.clear();
     verifiedPlayers.clear();
   }
@@ -524,6 +596,67 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     }
   }
 
+  private void loadVerifiedCache() {
+    verifiedCacheFile = new File(getDataFolder(), "verified-players.yml");
+    if (!verifiedCacheFile.exists()) {
+      getDataFolder().mkdirs();
+      try {
+        verifiedCacheFile.createNewFile();
+      } catch (IOException ex) {
+        getLogger().warning("Could not create verified-players.yml: " + ex.getMessage());
+      }
+    }
+    verifiedCacheYaml = YamlConfiguration.loadConfiguration(verifiedCacheFile);
+    cachedVerifiedNames.clear();
+    cachedVerifiedUuids.clear();
+    for (String n : verifiedCacheYaml.getStringList("verified-names")) {
+      if (n != null && !n.isBlank()) cachedVerifiedNames.add(n.trim().toLowerCase(Locale.ROOT));
+    }
+    for (String u : verifiedCacheYaml.getStringList("verified-uuids")) {
+      if (u != null && !u.isBlank()) cachedVerifiedUuids.add(u.trim().toLowerCase(Locale.ROOT));
+    }
+    for (Player online : Bukkit.getOnlinePlayers()) {
+      String uuidStr = online.getUniqueId().toString().toLowerCase(Locale.ROOT);
+      String lowerName = online.getName().toLowerCase(Locale.ROOT);
+      if (cachedVerifiedUuids.contains(uuidStr) || cachedVerifiedNames.contains(lowerName)) {
+        verifiedPlayers.add(online.getUniqueId());
+      }
+    }
+  }
+
+  private synchronized void saveVerifiedCache() {
+    if (verifiedCacheYaml == null || verifiedCacheFile == null) return;
+    verifiedCacheYaml.set("verified-names", new ArrayList<>(cachedVerifiedNames));
+    verifiedCacheYaml.set("verified-uuids", new ArrayList<>(cachedVerifiedUuids));
+    try {
+      verifiedCacheYaml.save(verifiedCacheFile);
+    } catch (IOException ex) {
+      getLogger().warning("Could not save verified-players.yml: " + ex.getMessage());
+    }
+  }
+
+  private void markPlayerCachedVerified(String playerName, UUID uuid) {
+    boolean changed = false;
+    if (playerName != null && !playerName.isBlank()) {
+      if (cachedVerifiedNames.add(playerName.trim().toLowerCase(Locale.ROOT))) changed = true;
+    }
+    if (uuid != null) {
+      if (cachedVerifiedUuids.add(uuid.toString().toLowerCase(Locale.ROOT))) changed = true;
+    }
+    if (changed) saveVerifiedCache();
+  }
+
+  private void unmarkPlayerCachedVerified(String playerName, UUID uuid) {
+    boolean changed = false;
+    if (playerName != null && !playerName.isBlank()) {
+      if (cachedVerifiedNames.remove(playerName.trim().toLowerCase(Locale.ROOT))) changed = true;
+    }
+    if (uuid != null) {
+      if (cachedVerifiedUuids.remove(uuid.toString().toLowerCase(Locale.ROOT))) changed = true;
+    }
+    if (changed) saveVerifiedCache();
+  }
+
   private void loadLocalConfig() {
     reloadConfig();
     apiBase = getConfig().getString("api-base", "${escapeJavaString(siteUrl)}").replaceAll("/+$", "");
@@ -538,6 +671,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     blockCommandsWhileUnverified = getConfig().getBoolean("restrictions.block-commands-while-unverified", ${cfg.blockCommandsWhileUnverified ? 'true' : 'false'});
     joinDelaySeconds = Math.max(0, Math.min(30, getConfig().getInt("join-delay-seconds", ${cfg.joinDelaySeconds})));
     pollIntervalSeconds = Math.max(0, Math.min(300, getConfig().getInt("poll-interval-seconds", ${cfg.pollIntervalSeconds})));
+    resyncIntervalSeconds = Math.max(0, Math.min(3600, getConfig().getInt("resync-interval-seconds", 120)));
     requestTimeoutSeconds = Math.max(3, Math.min(30, getConfig().getInt("request-timeout-seconds", 8)));
 
     Set<String> cmds = new HashSet<>();
@@ -552,6 +686,9 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     msgPrompt = getConfig().getString("messages.unverified-prompt", "${escapeJavaString(cfg.customUnverifiedPrompt || 'Run /verify or open {URL} to link your Discord account.')}");
     msgChatBlocked = getConfig().getString("messages.chat-blocked", "<red>[VERIFY]</red> <white>Please verify your Discord account before chatting: <yellow>/{CMD}</yellow>");
     msgCommandBlocked = getConfig().getString("messages.command-blocked", "<red>[VERIFY]</red> <white>Please verify your Discord account first using <yellow>/{CMD}</yellow>");
+    leaderboardSyncEnabled = getConfig().getBoolean("leaderboard-sync.enabled", true);
+    leaderboardSyncIntervalSeconds = Math.max(15, Math.min(3600, getConfig().getInt("leaderboard-sync.interval-seconds", 120)));
+    leaderboardMaxPlayers = Math.max(1, Math.min(100, getConfig().getInt("leaderboard-sync.max-players", 25)));
   }
 
   private boolean effShowTitleOnJoin() {
@@ -619,6 +756,221 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     }, ticks, ticks);
   }
 
+  private void startResyncTask() {
+    if (resyncTask != null) {
+      resyncTask.cancel();
+      resyncTask = null;
+    }
+    if (resyncIntervalSeconds <= 0) return;
+    long ticks = resyncIntervalSeconds * 20L;
+    resyncTask = getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
+      resyncVerifiedPlayersAsync(null);
+    }, 60L, ticks);
+  }
+
+  private void resyncVerifiedPlayersAsync(CommandSender notifyTarget) {
+    getServer().getScheduler().runTask(this, () -> {
+      JsonArray roster = new JsonArray();
+      for (Player online : Bukkit.getOnlinePlayers()) {
+        String lowerName = online.getName().toLowerCase(Locale.ROOT);
+        String uuidStr = online.getUniqueId().toString().toLowerCase(Locale.ROOT);
+        boolean isVerifiedLocally =
+            verifiedPlayers.contains(online.getUniqueId())
+            || cachedVerifiedNames.contains(lowerName)
+            || cachedVerifiedUuids.contains(uuidStr);
+        String edition = (!bedrockPrefix.isEmpty() && online.getName().startsWith(bedrockPrefix)) ? "bedrock" : "java";
+        JsonObject row = new JsonObject();
+        row.addProperty("minecraftName", online.getName());
+        row.addProperty("minecraftUuid", online.getUniqueId().toString());
+        row.addProperty("edition", edition);
+        row.addProperty("verifiedLocally", isVerifiedLocally);
+        roster.add(row);
+      }
+
+      JsonObject payload = new JsonObject();
+      payload.add("players", roster);
+      String jsonBody = payload.toString();
+
+      getServer().getScheduler().runTaskAsynchronously(this, () -> {
+        try {
+          HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/resync"))
+              .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+              .header("Content-Type", "application/json")
+              .header("Authorization", "Bearer " + apiSecret)
+              .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+              .build();
+          HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+          if (resp.statusCode() != 200) {
+            getLogger().warning("Verified user resync returned HTTP " + resp.statusCode());
+            if (notifyTarget != null) {
+              getServer().getScheduler().runTask(this, () ->
+                  notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Server user resync failed (HTTP " + resp.statusCode() + ").")));
+            }
+            return;
+          }
+          JsonObject obj = JsonParser.parseString(resp.body()).getAsJsonObject();
+          if (!obj.has("ok") || !obj.get("ok").getAsBoolean()) return;
+
+          Set<String> freshNames = new HashSet<>();
+          Set<String> freshUuids = new HashSet<>();
+          Set<String> revokedLower = new HashSet<>();
+
+          if (obj.has("verifiedNames") && obj.get("verifiedNames").isJsonArray()) {
+            for (JsonElement el : obj.getAsJsonArray("verifiedNames")) {
+              String n = el.getAsString().trim().toLowerCase(Locale.ROOT);
+              if (!n.isEmpty()) freshNames.add(n);
+            }
+          }
+          if (obj.has("verifiedUuids") && obj.get("verifiedUuids").isJsonArray()) {
+            for (JsonElement el : obj.getAsJsonArray("verifiedUuids")) {
+              String u = el.getAsString().trim().toLowerCase(Locale.ROOT);
+              if (!u.isEmpty()) freshUuids.add(u);
+            }
+          }
+          if (obj.has("revokedNames") && obj.get("revokedNames").isJsonArray()) {
+            for (JsonElement el : obj.getAsJsonArray("revokedNames")) {
+              String r = el.getAsString().trim().toLowerCase(Locale.ROOT);
+              if (!r.isEmpty()) revokedLower.add(r);
+            }
+          }
+
+          cachedVerifiedNames.clear();
+          cachedVerifiedNames.addAll(freshNames);
+          cachedVerifiedUuids.clear();
+          cachedVerifiedUuids.addAll(freshUuids);
+          saveVerifiedCache();
+
+          int syncedTotal = freshNames.size();
+          int revokedCount = revokedLower.size();
+
+          getServer().getScheduler().runTask(this, () -> {
+            for (Player online : Bukkit.getOnlinePlayers()) {
+              String lowerName = online.getName().toLowerCase(Locale.ROOT);
+              String uuidStr = online.getUniqueId().toString().toLowerCase(Locale.ROOT);
+              if (freshNames.contains(lowerName) || freshUuids.contains(uuidStr)) {
+                pendingPlayers.remove(online.getUniqueId());
+                verifiedPlayers.add(online.getUniqueId());
+              } else {
+                boolean wasLocallyVerified = verifiedPlayers.remove(online.getUniqueId());
+                if (wasLocallyVerified || revokedLower.contains(lowerName)) {
+                  online.sendMessage(mm.deserialize("<red>[VERIFY] Your account verification was reset by an admin. Run <yellow>/" + commandName + "</yellow> to re-link."));
+                }
+              }
+            }
+            if (notifyTarget != null) {
+              notifyTarget.sendMessage(mm.deserialize("<green>[VERIFY] Resynced <yellow>" + syncedTotal + "</yellow> verified player(s) from website cloud" + (revokedCount > 0 ? " (revoked " + revokedCount + " online)." : ".")));
+            }
+          });
+        } catch (Exception ex) {
+          getLogger().warning("Verified user resync error: " + ex.getMessage());
+        }
+      });
+    });
+  }
+
+  private void startLeaderboardTask() {
+    if (leaderboardTask != null) {
+      leaderboardTask.cancel();
+      leaderboardTask = null;
+    }
+    if (!leaderboardSyncEnabled || leaderboardSyncIntervalSeconds <= 0) return;
+    long ticks = leaderboardSyncIntervalSeconds * 20L;
+    leaderboardTask = getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
+      syncLeaderboardAsync(null, false);
+    }, 100L, ticks);
+  }
+
+  private void syncLeaderboardAsync(CommandSender notifyTarget, boolean forceReset) {
+    if (forceReset) {
+      leaderboard404Suppressed = false;
+    }
+    if (!leaderboardSyncEnabled || leaderboard404Suppressed) return;
+
+    // Snapshot player stats on the main server thread safely before posting over HTTP
+    getServer().getScheduler().runTask(this, () -> {
+      JsonArray rows = new JsonArray();
+      Set<UUID> seen = new HashSet<>();
+
+      List<OfflinePlayer> candidates = new ArrayList<>(Bukkit.getOnlinePlayers());
+      OfflinePlayer[] offline = Bukkit.getOfflinePlayers();
+      Arrays.sort(offline, Comparator.comparingLong(OfflinePlayer::getLastSeen).reversed());
+      for (OfflinePlayer op : offline) {
+        if (candidates.size() >= leaderboardMaxPlayers) break;
+        if (op.getName() != null && !op.getName().isBlank()) {
+          candidates.add(op);
+        }
+      }
+
+      for (OfflinePlayer op : candidates) {
+        if (rows.size() >= leaderboardMaxPlayers) break;
+        if (op.getUniqueId() == null || !seen.add(op.getUniqueId())) continue;
+        String name = op.getName();
+        if (name == null || name.isBlank()) continue;
+
+        int playTicks = 0;
+        int kills = 0;
+        try {
+          playTicks = Math.max(0, op.getStatistic(Statistic.PLAY_ONE_MINUTE));
+        } catch (Exception ignored) {}
+        try {
+          kills = Math.max(0, op.getStatistic(Statistic.PLAYER_KILLS));
+        } catch (Exception ignored) {}
+
+        long playtimeHours = Math.round(playTicks / 72000.0);
+        if (playtimeHours <= 0 && kills <= 0) continue;
+
+        JsonObject row = new JsonObject();
+        row.addProperty("ign", name);
+        row.addProperty("playtimeHours", playtimeHours);
+        row.addProperty("kills", kills);
+        rows.add(row);
+      }
+
+      if (rows.isEmpty()) {
+        if (notifyTarget != null) {
+          notifyTarget.sendMessage(mm.deserialize("<yellow>[VERIFY] No player playtime/kill stats available to sync yet."));
+        }
+        return;
+      }
+
+      JsonObject payload = new JsonObject();
+      payload.addProperty("mode", "merge");
+      payload.add("entries", rows);
+      String jsonBody = payload.toString();
+
+      getServer().getScheduler().runTaskAsynchronously(this, () -> {
+        try {
+          HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/leaderboard"))
+              .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+              .header("Content-Type", "application/json")
+              .header("Authorization", "Bearer " + apiSecret)
+              .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+              .build();
+          HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+          if (resp.statusCode() == 404) {
+            leaderboard404Suppressed = true;
+            getLogger().warning("POST /api/minecraft/leaderboard -> HTTP 404 (endpoint not on website yet; suppressing further 404 logs until /verify sync).");
+            if (notifyTarget != null) {
+              getServer().getScheduler().runTask(this, () ->
+                  notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Leaderboard sync returned HTTP 404. Update the website and run /" + commandName + " sync.")));
+            }
+            return;
+          }
+          if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+            getLogger().warning("Leaderboard sync returned HTTP " + resp.statusCode());
+            return;
+          }
+          if (notifyTarget != null) {
+            getServer().getScheduler().runTask(this, () ->
+                notifyTarget.sendMessage(mm.deserialize("<green>[VERIFY] Synced " + rows.size() + " player leaderboard stats to website.")));
+          }
+        } catch (Exception ex) {
+          getLogger().warning("Leaderboard sync error: " + ex.getMessage());
+        }
+      });
+    });
+  }
+
   private void syncRemoteConfigAsync(CommandSender notifyTarget) {
     getServer().getScheduler().runTaskAsynchronously(this, () -> {
       try {
@@ -676,9 +1028,15 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   public void onJoin(PlayerJoinEvent e) {
     Player p = e.getPlayer();
     pendingPlayers.remove(p.getUniqueId());
-    verifiedPlayers.remove(p.getUniqueId());
+    String uuidLower = p.getUniqueId().toString().toLowerCase(Locale.ROOT);
+    String nameLower = p.getName().toLowerCase(Locale.ROOT);
+    if (cachedVerifiedUuids.contains(uuidLower) || cachedVerifiedNames.contains(nameLower)) {
+      verifiedPlayers.add(p.getUniqueId());
+    } else {
+      verifiedPlayers.remove(p.getUniqueId());
+    }
     long delayTicks = Math.max(1L, joinDelaySeconds * 20L);
-    boolean shouldRequest = effShowTitleOnJoin() || effRequireChat() || effBlockCommands();
+    boolean shouldRequest = effShowTitleOnJoin() || effRequireChat() || effBlockCommands() || verifiedPlayers.contains(p.getUniqueId());
     if (!shouldRequest) return;
     getServer().getScheduler().runTaskLaterAsynchronously(this, () -> {
       if (p.isOnline()) requestCode(p, false, false, effShowTitleOnJoin());
@@ -734,7 +1092,11 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       }
       loadLocalConfig();
       startPollingTask();
+      startResyncTask();
+      startLeaderboardTask();
       syncRemoteConfigAsync(sender);
+      resyncVerifiedPlayersAsync(sender);
+      syncLeaderboardAsync(sender, true);
       return true;
     }
 
@@ -781,6 +1143,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     List<String> opts = new ArrayList<>(List.of("check", "help"));
     if (effAllowRelink()) opts.add("relink");
     if (sender.hasPermission("tamilulagam.verify.admin")) {
+      opts.add("sync");
       opts.add("reload");
       opts.add("info");
     }
@@ -839,6 +1202,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       if (obj.has("alreadyVerified") && obj.get("alreadyVerified").getAsBoolean()) {
         pendingPlayers.remove(p.getUniqueId());
         verifiedPlayers.add(p.getUniqueId());
+        markPlayerCachedVerified(p.getName(), p.getUniqueId());
         if (notifyAlready) {
           JsonObject profile = obj.has("profile") && obj.get("profile").isJsonObject()
               ? obj.getAsJsonObject("profile") : null;
@@ -869,6 +1233,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
       pendingPlayers.add(p.getUniqueId());
       verifiedPlayers.remove(p.getUniqueId());
+      unmarkPlayerCachedVerified(p.getName(), p.getUniqueId());
       if (!showTitle) return;
 
       getServer().getScheduler().runTask(this, () -> {
@@ -910,6 +1275,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       if (obj.has("verified") && obj.get("verified").getAsBoolean()) {
         pendingPlayers.remove(p.getUniqueId());
         verifiedPlayers.add(p.getUniqueId());
+        markPlayerCachedVerified(p.getName(), p.getUniqueId());
         JsonObject profile = obj.getAsJsonObject("profile");
         String dUser = profile != null && profile.has("discordUsername")
             ? profile.get("discordUsername").getAsString() : "Discord";
@@ -935,11 +1301,15 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
           }
           runRewardCommandsOnce(p, dUser, dNick);
         });
-      } else if (notifyIfPending) {
-        getServer().getScheduler().runTask(this, () -> {
-          if (!p.isOnline()) return;
-          p.sendMessage(mm.deserialize("<red>Not verified yet! Open <aqua>" + mm.escapeTags(effVerifyUrl()) + "</aqua> or run <yellow>/" + commandName + "</yellow>."));
-        });
+      } else {
+        verifiedPlayers.remove(p.getUniqueId());
+        unmarkPlayerCachedVerified(p.getName(), p.getUniqueId());
+        if (notifyIfPending) {
+          getServer().getScheduler().runTask(this, () -> {
+            if (!p.isOnline()) return;
+            p.sendMessage(mm.deserialize("<red>Not verified yet! Open <aqua>" + mm.escapeTags(effVerifyUrl()) + "</aqua> or run <yellow>/" + commandName + "</yellow>."));
+          });
+        }
       }
     } catch (Exception ex) {
       getLogger().warning("Status check failed for " + p.getName() + ": " + ex.getMessage());
@@ -993,6 +1363,9 @@ join-delay-seconds: ${Math.max(0, Math.min(30, cfg.joinDelaySeconds ?? 2))}
 # How often (seconds) to check online unverified players for completion (0 = off)
 poll-interval-seconds: ${Math.max(0, Math.min(300, cfg.pollIntervalSeconds ?? 20))}
 
+# How often (seconds) to bidirectionally resync verified-players.yml with website cloud (0 = off)
+resync-interval-seconds: 120
+
 # Play chime & level-up sound cues on code issue / verification complete
 enable-sounds: ${cfg.enableSounds ? 'true' : 'false'}
 
@@ -1004,6 +1377,12 @@ bedrock-prefix: "${escapeYamlDoubleQuoted(cfg.bedrockPrefix || '.')}"
 
 # HTTP client timeout in seconds
 request-timeout-seconds: 8
+
+# Periodic live leaderboard sync (POST /api/minecraft/leaderboard)
+leaderboard-sync:
+  enabled: true
+  interval-seconds: 120
+  max-players: 25
 
 # Optional restrictions for players who have NOT verified yet
 # Bypass permission: tamilulagam.verify.bypass
@@ -1279,7 +1658,7 @@ Edit \`plugins/TamilUlagamVerify/config.yml\` anytime, then run \`/${cleanCmd} r
 - \`/${cleanCmd} check\` — Check verification status immediately
 - \`/${cleanCmd} relink\` — Issue a new code to switch Discord accounts (when enabled)
 - \`/${cleanCmd} info\` (\`tamilulagam.verify.admin\`, default: op) — Show live config summary
-- \`/${cleanCmd} reload\` / \`/${cleanCmd} sync\` (\`tamilulagam.verify.admin\`, default: op) — Reload \`config.yml\` & pull Admin Panel settings
+- \`/${cleanCmd} reload\` / \`/${cleanCmd} sync\` (\`tamilulagam.verify.admin\`, default: op) — Reload \`config.yml\`, pull Admin Panel settings & resync \`verified-players.yml\`
 - \`tamilulagam.verify.bypass\` (default: op) — Bypass optional chat/command verification locks
 `;
 }
@@ -1307,7 +1686,19 @@ curl -H "Authorization: Bearer ${apiSecret}" \\
 
 # 4. List all verified profiles synced with Discord
 curl -H "Authorization: Bearer ${apiSecret}" \\
-  "${siteUrl}/api/minecraft/profiles"`;
+  "${siteUrl}/api/minecraft/profiles"
+
+# 5. Push live Minecraft leaderboard stats to /leaderboard
+curl -X POST "${siteUrl}/api/minecraft/leaderboard" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${apiSecret}" \\
+  -d '{"mode":"merge","entries":[{"ign":"KarthikMC","balance":25000,"playtimeHours":42,"kills":18}]}'
+
+# 6. Bidirectional resync verified player roster & UUIDs with the server (POST /api/minecraft/resync)
+curl -X POST "${siteUrl}/api/minecraft/resync" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${apiSecret}" \\
+  -d '{"players":[{"minecraftName":"KarthikMC","minecraftUuid":"0000-uuid","edition":"java","verifiedLocally":true}]}'`;
 }
 
 export function buildPluginBundleFiles(

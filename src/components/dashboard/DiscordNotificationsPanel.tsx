@@ -49,6 +49,7 @@ import { normalizeDiscordBotToken } from '../../validation/schemas';
 import { loadCustomPortalMedia, saveCustomPortalMedia } from '../../utils/imageUpload';
 import { ImageUploadField } from '../ImageUploadField';
 import { CustomDiscordDmCard } from './CustomDiscordDmCard';
+import { CustomDiscordChannelCard } from './CustomDiscordChannelCard';
 
 interface DiscordNotificationsPanelProps {
   channelName: string;
@@ -1709,6 +1710,14 @@ export const DiscordNotificationsPanel: React.FC<DiscordNotificationsPanelProps>
           </div>
         </div>
       </div>
+
+      <CustomDiscordChannelCard
+        channelName={channelName}
+        defaultEmbedColor={embedColor}
+        botUsername={botUsername}
+        botAvatarUrl={previewAvatarUrl}
+        botTokenOverride={botToken}
+      />
 
       <CustomDiscordDmCard
         channelName={channelName}

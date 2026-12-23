@@ -270,6 +270,52 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
       }
+    },
+    "VerifiedPlayerProfile": {
+      "title": "VerifiedPlayerProfile",
+      "description": "Persisted verified Minecraft-Discord/Google player profile synced across Website, Cloud Firestore, Discord, and Minecraft Server (zero private PII such as email or raw Google UID).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "minecraftName": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "minecraftUuid": { "type": "string", "maxLength": 64 },
+        "edition": { "type": "string", "enum": ["java", "bedrock"] },
+        "discordId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "discordUsername": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "discordGlobalName": { "type": "string", "maxLength": 100 },
+        "discordAvatarUrl": { "type": "string", "maxLength": 400 },
+        "authMethod": { "type": "string", "enum": ["discord_oauth", "discord_lookup", "google"] },
+        "discordServerVerified": { "type": "boolean" },
+        "discordSyncedNickname": { "type": "string", "maxLength": 64 },
+        "discordNicknameSyncStatus": { "type": "string", "enum": ["synced", "skipped", "failed"] },
+        "discordNicknameSyncNote": { "type": "string", "maxLength": 300 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "bio": { "type": "string", "maxLength": 220 },
+        "favoriteMode": { "type": "string", "maxLength": 60 },
+        "clan": { "type": "string", "maxLength": 48 },
+        "playstyleTag": { "type": "string", "maxLength": 40 },
+        "savedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "minecraftName",
+        "minecraftUuid",
+        "edition",
+        "discordId",
+        "discordUsername",
+        "discordGlobalName",
+        "discordAvatarUrl",
+        "verifiedAt",
+        "updatedAt",
+        "bio",
+        "favoriteMode",
+        "clan",
+        "playstyleTag",
+        "savedBy",
+        "savedAt"
+      ]
     }
   },
   "firestore": {
@@ -316,6 +362,10 @@
     "/polls/{pollId}": {
       "schema": { "$ref": "#/entities/PollRecord" },
       "description": "Admin-managed community poll documents in the shared Firestore database."
+    },
+    "/verified_players/{profileId}": {
+      "schema": { "$ref": "#/entities/VerifiedPlayerProfile" },
+      "description": "Cloud-persisted verified Minecraft-Discord/Google player profiles for durable server resync."
     }
   }
 }

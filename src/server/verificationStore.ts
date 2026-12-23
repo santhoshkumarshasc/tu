@@ -40,6 +40,12 @@ export interface VerificationSettings {
   titleMethod: 'skript' | 'minimessage' | 'vanilla';
   customVerifiedMessage: string;
   customUnverifiedPrompt: string;
+  // Verified user Discord channel notification settings
+  verifiedNotifyChannelId?: string;
+  verifiedNotifyMode?: 'embed_and_text' | 'embed' | 'plain';
+  verifiedNotifyTextTemplate?: string;
+  verifiedNotifyEmbedTitle?: string;
+  verifiedNotifyEmbedColor?: string;
 }
 
 interface VerificationStoreData {
@@ -47,6 +53,8 @@ interface VerificationStoreData {
   pendingCodes: PendingVerificationCode[];
   profiles: PlayerProfile[];
   unregisteredPlayers: UnregisteredPlayerRecord[];
+  lastCloudSavedAt?: string | null;
+  lastServerResyncAt?: string | null;
 }
 
 const DATA_DIR = process.env.VERCEL
@@ -92,6 +100,11 @@ function createInitialSettings(): VerificationSettings {
     titleMethod: 'skript',
     customVerifiedMessage: 'Account linked to Discord @{DISCORD}!',
     customUnverifiedPrompt: 'Run /verify or open {URL} to link your Discord account.',
+    verifiedNotifyChannelId: '',
+    verifiedNotifyMode: 'embed_and_text',
+    verifiedNotifyTextTemplate: 'Welcome {MENTION}! **{PLAYER}** has verified their Minecraft account.',
+    verifiedNotifyEmbedTitle: '✅ Player Verified — {PLAYER}',
+    verifiedNotifyEmbedColor: '#047857',
   };
 }
 
@@ -115,6 +128,8 @@ function loadStoreFromDisk(): VerificationStoreData {
     pendingCodes: [],
     profiles: [],
     unregisteredPlayers: [],
+    lastCloudSavedAt: null,
+    lastServerResyncAt: null,
   };
 
   try {
@@ -255,6 +270,30 @@ function loadStoreFromDisk(): VerificationStoreData {
         parsed.settings.customUnverifiedPrompt.trim()
           ? parsed.settings.customUnverifiedPrompt.trim().slice(0, 180)
           : defaults.customUnverifiedPrompt,
+      verifiedNotifyChannelId:
+        typeof parsed.settings?.verifiedNotifyChannelId === 'string' &&
+        /^\d{15,24}$/.test(parsed.settings.verifiedNotifyChannelId.trim())
+          ? parsed.settings.verifiedNotifyChannelId.trim()
+          : '',
+      verifiedNotifyMode:
+        parsed.settings?.verifiedNotifyMode === 'embed' ||
+        parsed.settings?.verifiedNotifyMode === 'plain' ||
+        parsed.settings?.verifiedNotifyMode === 'embed_and_text'
+          ? parsed.settings.verifiedNotifyMode
+          : defaults.verifiedNotifyMode,
+      verifiedNotifyTextTemplate:
+        typeof parsed.settings?.verifiedNotifyTextTemplate === 'string'
+          ? parsed.settings.verifiedNotifyTextTemplate.trim().slice(0, 500)
+          : defaults.verifiedNotifyTextTemplate,
+      verifiedNotifyEmbedTitle:
+        typeof parsed.settings?.verifiedNotifyEmbedTitle === 'string' &&
+        parsed.settings.verifiedNotifyEmbedTitle.trim()
+          ? parsed.settings.verifiedNotifyEmbedTitle.trim().slice(0, 120)
+          : defaults.verifiedNotifyEmbedTitle,
+      verifiedNotifyEmbedColor: sanitizeHexColor(
+        parsed.settings?.verifiedNotifyEmbedColor,
+        defaults.verifiedNotifyEmbedColor || '#047857'
+      ),
     };
 
     const nowMs = Date.now();
@@ -280,7 +319,23 @@ function loadStoreFromDisk(): VerificationStoreData {
           .slice(0, MAX_UNREGISTERED)
       : [];
 
-    return { settings, pendingCodes, profiles, unregisteredPlayers };
+    const lastCloudSavedAt =
+      typeof parsed.lastCloudSavedAt === 'string' && parsed.lastCloudSavedAt.trim()
+        ? parsed.lastCloudSavedAt.trim()
+        : null;
+    const lastServerResyncAt =
+      typeof parsed.lastServerResyncAt === 'string' && parsed.lastServerResyncAt.trim()
+        ? parsed.lastServerResyncAt.trim()
+        : null;
+
+    return {
+      settings,
+      pendingCodes,
+      profiles,
+      unregisteredPlayers,
+      lastCloudSavedAt,
+      lastServerResyncAt,
+    };
   } catch {
     return fallback;
   }
@@ -382,6 +437,11 @@ export function updateVerificationSettings(patch: {
   titleMethod?: 'skript' | 'minimessage' | 'vanilla';
   customVerifiedMessage?: string;
   customUnverifiedPrompt?: string;
+  verifiedNotifyChannelId?: string;
+  verifiedNotifyMode?: 'embed_and_text' | 'embed' | 'plain';
+  verifiedNotifyTextTemplate?: string;
+  verifiedNotifyEmbedTitle?: string;
+  verifiedNotifyEmbedColor?: string;
   pluginSecret?: string;
 }): VerificationSettings & { secretFromEnv: boolean } {
   const store = getStore();
@@ -486,6 +546,30 @@ export function updateVerificationSettings(patch: {
     store.settings.customUnverifiedPrompt =
       patch.customUnverifiedPrompt.trim().slice(0, 180) ||
       'Run /verify or open {URL} to link your Discord account.';
+  }
+  if (typeof patch.verifiedNotifyChannelId === 'string') {
+    const cleanChannel = patch.verifiedNotifyChannelId.trim();
+    store.settings.verifiedNotifyChannelId = /^\d{15,24}$/.test(cleanChannel) ? cleanChannel : '';
+  }
+  if (
+    patch.verifiedNotifyMode === 'embed_and_text' ||
+    patch.verifiedNotifyMode === 'embed' ||
+    patch.verifiedNotifyMode === 'plain'
+  ) {
+    store.settings.verifiedNotifyMode = patch.verifiedNotifyMode;
+  }
+  if (typeof patch.verifiedNotifyTextTemplate === 'string') {
+    store.settings.verifiedNotifyTextTemplate = patch.verifiedNotifyTextTemplate.trim().slice(0, 500);
+  }
+  if (typeof patch.verifiedNotifyEmbedTitle === 'string') {
+    store.settings.verifiedNotifyEmbedTitle =
+      patch.verifiedNotifyEmbedTitle.trim().slice(0, 120) || '✅ Player Verified — {PLAYER}';
+  }
+  if (typeof patch.verifiedNotifyEmbedColor === 'string') {
+    store.settings.verifiedNotifyEmbedColor = sanitizeHexColor(
+      patch.verifiedNotifyEmbedColor,
+      store.settings.verifiedNotifyEmbedColor || '#047857'
+    );
   }
   if (typeof patch.pluginSecret === 'string') {
     const cleanSecret = patch.pluginSecret.trim().slice(0, 200);
@@ -857,7 +941,23 @@ export function redeemVerificationCodeForDiscordUser(params: {
   const store = getStore();
   pruneExpiredCodes(store);
 
-  const cleanCode = params.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let rawCodeInput = params.code.trim();
+  if (rawCodeInput.includes('?') || /(?:^|[?&])code=/i.test(rawCodeInput)) {
+    try {
+      const parsed = new URL(
+        rawCodeInput.startsWith('http')
+          ? rawCodeInput
+          : `https://example.invalid/${rawCodeInput.replace(/^\/+/, '')}`
+      );
+      const qCode = parsed.searchParams.get('code');
+      if (qCode) rawCodeInput = qCode.trim();
+    } catch {
+      const match = rawCodeInput.match(/(?:^|[?&])code=([A-Za-z0-9-]+)/i);
+      if (match?.[1]) rawCodeInput = match[1].trim();
+    }
+  }
+
+  const cleanCode = rawCodeInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!cleanCode || cleanCode.length < 4) {
     return { ok: false, error: 'Enter the verification code shown inside Minecraft.' };
   }
@@ -1038,4 +1138,298 @@ export function unverifyProfileByIdentifier(identifier: string): PlayerProfile |
 
 export function deleteProfileById(id: string): boolean {
   return Boolean(unverifyProfileByIdentifier(id));
+}
+
+export function getAllVerifiedProfiles(): PlayerProfile[] {
+  const store = getStore();
+  return [...store.profiles];
+}
+
+export function getVerificationSyncMeta(): {
+  lastCloudSavedAt: string | null;
+  lastServerResyncAt: string | null;
+  profileCount: number;
+} {
+  const store = getStore();
+  return {
+    lastCloudSavedAt: store.lastCloudSavedAt || null,
+    lastServerResyncAt: store.lastServerResyncAt || null,
+    profileCount: store.profiles.length,
+  };
+}
+
+export function markVerificationSyncMeta(patch: {
+  lastCloudSavedAt?: string | null;
+  lastServerResyncAt?: string | null;
+}): {
+  lastCloudSavedAt: string | null;
+  lastServerResyncAt: string | null;
+} {
+  const store = getStore();
+  if (patch.lastCloudSavedAt !== undefined) {
+    store.lastCloudSavedAt = patch.lastCloudSavedAt;
+  }
+  if (patch.lastServerResyncAt !== undefined) {
+    store.lastServerResyncAt = patch.lastServerResyncAt;
+  }
+  persistStore(store);
+  return {
+    lastCloudSavedAt: store.lastCloudSavedAt || null,
+    lastServerResyncAt: store.lastServerResyncAt || null,
+  };
+}
+
+function sanitizeIncomingProfile(raw: Partial<PlayerProfile> | null | undefined): PlayerProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const minecraftName = typeof raw.minecraftName === 'string' ? raw.minecraftName.trim().slice(0, 32) : '';
+  const discordId = typeof raw.discordId === 'string' ? raw.discordId.trim().slice(0, 128) : '';
+  const discordUsername =
+    typeof raw.discordUsername === 'string' ? raw.discordUsername.trim().slice(0, 80) : '';
+  if (minecraftName.length < 2 || !discordId || !discordUsername) return null;
+
+  const edition: 'java' | 'bedrock' =
+    raw.edition === 'bedrock' || minecraftName.startsWith('.') ? 'bedrock' : 'java';
+  const authMethod: PlayerAuthMethod =
+    raw.authMethod === 'google' || discordId.startsWith('google:')
+      ? 'google'
+      : raw.authMethod === 'discord_lookup'
+      ? 'discord_lookup'
+      : 'discord_oauth';
+  const cleanId =
+    typeof raw.id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.id.trim())
+      ? raw.id.trim()
+      : authMethod === 'google'
+      ? `plr_google_${discordId.replace(/^google:/, '').replace(/[^a-zA-Z0-9_-]/g, '')}`.slice(0, 128)
+      : `plr_${discordId.replace(/[^a-zA-Z0-9_-]/g, '')}`.slice(0, 128);
+
+  const nowIso = new Date().toISOString();
+  const verifiedAt =
+    typeof raw.verifiedAt === 'string' && raw.verifiedAt.trim().length >= 10
+      ? raw.verifiedAt.trim().slice(0, 40)
+      : nowIso;
+  const updatedAt =
+    typeof raw.updatedAt === 'string' && raw.updatedAt.trim().length >= 10
+      ? raw.updatedAt.trim().slice(0, 40)
+      : verifiedAt;
+
+  return {
+    id: cleanId,
+    minecraftName,
+    minecraftUuid: typeof raw.minecraftUuid === 'string' ? raw.minecraftUuid.trim().slice(0, 64) : '',
+    edition,
+    discordId,
+    discordUsername,
+    discordGlobalName:
+      typeof raw.discordGlobalName === 'string' && raw.discordGlobalName.trim()
+        ? raw.discordGlobalName.trim().slice(0, 100)
+        : discordUsername,
+    discordAvatarUrl:
+      typeof raw.discordAvatarUrl === 'string'
+        ? raw.discordAvatarUrl.trim().slice(0, 400)
+        : 'https://cdn.discordapp.com/embed/avatars/0.png',
+    authMethod,
+    discordServerVerified:
+      typeof raw.discordServerVerified === 'boolean'
+        ? raw.discordServerVerified
+        : authMethod === 'discord_lookup',
+    ...(typeof raw.discordSyncedNickname === 'string' && raw.discordSyncedNickname.trim()
+      ? { discordSyncedNickname: raw.discordSyncedNickname.trim().slice(0, 64) }
+      : {}),
+    ...(raw.discordNicknameSyncStatus === 'synced' ||
+    raw.discordNicknameSyncStatus === 'skipped' ||
+    raw.discordNicknameSyncStatus === 'failed'
+      ? { discordNicknameSyncStatus: raw.discordNicknameSyncStatus }
+      : {}),
+    ...(typeof raw.discordNicknameSyncNote === 'string' && raw.discordNicknameSyncNote.trim()
+      ? { discordNicknameSyncNote: raw.discordNicknameSyncNote.trim().slice(0, 300) }
+      : {}),
+    verifiedAt,
+    updatedAt,
+    bio: typeof raw.bio === 'string' ? raw.bio.trim().slice(0, 220) : '',
+    favoriteMode:
+      typeof raw.favoriteMode === 'string' && raw.favoriteMode.trim()
+        ? raw.favoriteMode.trim().slice(0, 60)
+        : 'Survival SMP',
+    clan: typeof raw.clan === 'string' ? raw.clan.trim().slice(0, 48) : '',
+    playstyleTag:
+      typeof raw.playstyleTag === 'string' && raw.playstyleTag.trim()
+        ? raw.playstyleTag.trim().slice(0, 40)
+        : 'Verified Member',
+  };
+}
+
+export function mergeVerifiedProfilesFromRemote(
+  remoteProfiles: Array<Partial<PlayerProfile>>,
+  options?: {
+    removedIdentifiers?: string[];
+  }
+): { added: number; updated: number; total: number } {
+  const store = getStore();
+  const skipSet = new Set(
+    (options?.removedIdentifiers || [])
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  let added = 0;
+  let updated = 0;
+
+  for (const raw of remoteProfiles || []) {
+    const clean = sanitizeIncomingProfile(raw);
+    if (!clean) continue;
+
+    const ignLower = clean.minecraftName.toLowerCase();
+    const discordLower = clean.discordId.toLowerCase();
+    const idLower = clean.id.toLowerCase();
+    if (skipSet.has(ignLower) || skipSet.has(discordLower) || skipSet.has(idLower)) {
+      continue;
+    }
+
+    const matchIdx = store.profiles.findIndex(
+      (p) =>
+        p.id.toLowerCase() === idLower ||
+        p.discordId.toLowerCase() === discordLower ||
+        p.minecraftName.toLowerCase() === ignLower
+    );
+
+    if (matchIdx === -1) {
+      store.profiles.push(clean);
+      added += 1;
+    } else {
+      const current = store.profiles[matchIdx];
+      const currentMs = Date.parse(current.updatedAt || current.verifiedAt || '') || 0;
+      const incomingMs = Date.parse(clean.updatedAt || clean.verifiedAt || '') || 0;
+      if (incomingMs > currentMs || (!current.minecraftUuid && clean.minecraftUuid)) {
+        store.profiles[matchIdx] = {
+          ...current,
+          ...clean,
+          minecraftUuid: clean.minecraftUuid || current.minecraftUuid,
+          verifiedAt: current.verifiedAt || clean.verifiedAt,
+        };
+        updated += 1;
+      }
+    }
+
+    // Clear unregistered & pending entries for verified players
+    const uuidLower = clean.minecraftUuid.toLowerCase();
+    store.unregisteredPlayers = store.unregisteredPlayers.filter(
+      (u) =>
+        u.minecraftName.toLowerCase() !== ignLower &&
+        (!uuidLower || !u.minecraftUuid || u.minecraftUuid.toLowerCase() !== uuidLower)
+    );
+    store.pendingCodes = store.pendingCodes.filter(
+      (c) =>
+        c.minecraftName.toLowerCase() !== ignLower &&
+        (!uuidLower || !c.minecraftUuid || c.minecraftUuid.toLowerCase() !== uuidLower)
+    );
+  }
+
+  store.profiles.sort(
+    (a, b) =>
+      (Date.parse(b.updatedAt || b.verifiedAt || '') || 0) -
+      (Date.parse(a.updatedAt || a.verifiedAt || '') || 0)
+  );
+  if (store.profiles.length > MAX_PROFILES) {
+    store.profiles = store.profiles.slice(0, MAX_PROFILES);
+  }
+
+  if (added > 0 || updated > 0) {
+    persistStore(store);
+  }
+
+  return {
+    added,
+    updated,
+    total: store.profiles.length,
+  };
+}
+
+export function syncVerifiedRosterWithMinecraftServer(
+  roster: Array<{
+    minecraftName: string;
+    minecraftUuid?: string;
+    edition?: 'java' | 'bedrock';
+    verifiedLocally?: boolean;
+  }> = []
+): {
+  profiles: PlayerProfile[];
+  verifiedNames: string[];
+  verifiedUuids: string[];
+  revokedNames: string[];
+  updatedUuids: number;
+  recordedUnverified: number;
+  syncedAt: string;
+} {
+  const store = getStore();
+  pruneExpiredCodes(store);
+  const nowIso = new Date().toISOString();
+  let updatedUuids = 0;
+  let recordedUnverified = 0;
+  const revokedNames: string[] = [];
+
+  for (const row of roster) {
+    const cleanName = typeof row.minecraftName === 'string' ? row.minecraftName.trim().slice(0, 32) : '';
+    if (!cleanName || cleanName.length < 2) continue;
+    const cleanUuid = typeof row.minecraftUuid === 'string' ? row.minecraftUuid.trim().slice(0, 64) : '';
+    const uuidHex = cleanUuid.toLowerCase().replace(/-/g, '');
+    const edition: 'java' | 'bedrock' =
+      row.edition === 'bedrock' || cleanName.startsWith('.') ? 'bedrock' : 'java';
+
+    const matchedProfile = store.profiles.find(
+      (p) =>
+        p.minecraftName.toLowerCase() === cleanName.toLowerCase() ||
+        (cleanUuid &&
+          p.minecraftUuid &&
+          p.minecraftUuid.toLowerCase().replace(/-/g, '') === uuidHex)
+    );
+
+    if (matchedProfile) {
+      let changed = false;
+      if (cleanUuid && !matchedProfile.minecraftUuid) {
+        matchedProfile.minecraftUuid = cleanUuid;
+        matchedProfile.updatedAt = nowIso;
+        updatedUuids += 1;
+        changed = true;
+      }
+      if (matchedProfile.edition !== edition && cleanName.startsWith('.')) {
+        matchedProfile.edition = 'bedrock';
+        matchedProfile.updatedAt = nowIso;
+        changed = true;
+      }
+      if (changed) {
+        store.unregisteredPlayers = store.unregisteredPlayers.filter(
+          (u) => u.minecraftName.toLowerCase() !== cleanName.toLowerCase()
+        );
+      }
+    } else {
+      if (row.verifiedLocally) {
+        revokedNames.push(cleanName);
+      }
+      upsertUnregisteredRecord(store, {
+        minecraftName: cleanName,
+        minecraftUuid: cleanUuid,
+        edition,
+        reason: 'seen_unverified',
+      });
+      recordedUnverified += 1;
+    }
+  }
+
+  store.lastServerResyncAt = nowIso;
+  persistStore(store);
+
+  const verifiedNames = store.profiles.map((p) => p.minecraftName);
+  const verifiedUuids = store.profiles
+    .map((p) => p.minecraftUuid.trim())
+    .filter(Boolean);
+
+  return {
+    profiles: [...store.profiles],
+    verifiedNames,
+    verifiedUuids,
+    revokedNames,
+    updatedUuids,
+    recordedUnverified,
+    syncedAt: nowIso,
+  };
 }

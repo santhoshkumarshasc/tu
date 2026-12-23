@@ -402,6 +402,45 @@ service cloud.firestore {
         data.keys().size() <= 50;
     }
 
+    function isValidVerifiedPlayer(data, profileId) {
+      return data.keys().hasAll([
+          'id', 'minecraftName', 'minecraftUuid', 'edition',
+          'discordId', 'discordUsername', 'discordGlobalName', 'discordAvatarUrl',
+          'verifiedAt', 'updatedAt', 'bio', 'favoriteMode', 'clan', 'playstyleTag',
+          'savedBy', 'savedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'minecraftName', 'minecraftUuid', 'edition',
+          'discordId', 'discordUsername', 'discordGlobalName', 'discordAvatarUrl',
+          'authMethod', 'discordServerVerified',
+          'discordSyncedNickname', 'discordNicknameSyncStatus', 'discordNicknameSyncNote',
+          'verifiedAt', 'updatedAt', 'bio', 'favoriteMode', 'clan', 'playstyleTag',
+          'savedBy', 'savedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == profileId &&
+        data.minecraftName is string && data.minecraftName.size() >= 2 && data.minecraftName.size() <= 32 &&
+        data.minecraftUuid is string && data.minecraftUuid.size() <= 64 &&
+        data.edition in ['java', 'bedrock'] &&
+        data.discordId is string && data.discordId.size() >= 1 && data.discordId.size() <= 128 &&
+        data.discordUsername is string && data.discordUsername.size() >= 1 && data.discordUsername.size() <= 80 &&
+        data.discordGlobalName is string && data.discordGlobalName.size() <= 100 &&
+        data.discordAvatarUrl is string && data.discordAvatarUrl.size() <= 400 &&
+        (!data.keys().hasAny(['authMethod']) || data.authMethod in ['discord_oauth', 'discord_lookup', 'google']) &&
+        (!data.keys().hasAny(['discordServerVerified']) || data.discordServerVerified is bool) &&
+        (!data.keys().hasAny(['discordSyncedNickname']) || data.discordSyncedNickname == null || (data.discordSyncedNickname is string && data.discordSyncedNickname.size() <= 64)) &&
+        (!data.keys().hasAny(['discordNicknameSyncStatus']) || data.discordNicknameSyncStatus == null || data.discordNicknameSyncStatus in ['synced', 'skipped', 'failed']) &&
+        (!data.keys().hasAny(['discordNicknameSyncNote']) || data.discordNicknameSyncNote == null || (data.discordNicknameSyncNote is string && data.discordNicknameSyncNote.size() <= 300)) &&
+        data.verifiedAt is string && data.verifiedAt.size() >= 10 && data.verifiedAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40 &&
+        data.bio is string && data.bio.size() <= 220 &&
+        data.favoriteMode is string && data.favoriteMode.size() <= 60 &&
+        data.clan is string && data.clan.size() <= 48 &&
+        data.playstyleTag is string && data.playstyleTag.size() <= 40 &&
+        data.savedBy is string && data.savedBy.size() >= 1 && data.savedBy.size() <= 128 &&
+        data.savedAt is timestamp;
+    }
+
     // 1. Admins & Managing Team Registry (Permission-Scoped RBAC + Atomic Invite Redemption)
     // Custom Email-Based Admin Accounts (Pre-approved Google Sign-In)
     match /custom_admins/{emailId} {
@@ -798,6 +837,19 @@ service cloud.firestore {
         allow delete: if isValidId(pollId) && isValidId(voteId) && isAdmin();
         allow create, update: if false;
       }
+    }
+
+    // 10. Verified Player Profiles (Non-PII Public Directory; Admin-Scoped Save & Delete)
+    match /verified_players/{profileId} {
+      allow get: if isValidId(profileId);
+      allow list: if true;
+      allow create, update: if isValidId(profileId) &&
+        (hasAdminPermission('customizeSite') || hasAdminPermission('manageDiscord') || hasAdminPermission('manageTeam')) &&
+        isValidVerifiedPlayer(incoming(), profileId) &&
+        incoming().savedBy == request.auth.uid &&
+        incoming().savedAt == request.time;
+      allow delete: if isValidId(profileId) &&
+        (hasAdminPermission('customizeSite') || hasAdminPermission('manageDiscord') || hasAdminPermission('manageTeam'));
     }
   }
 }
