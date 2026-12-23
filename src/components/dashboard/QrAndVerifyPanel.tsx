@@ -128,6 +128,17 @@ interface AdminVerificationSummary {
   pendingCodeCount?: number;
   leaderboardSyncedAt?: string | null;
   leaderboardSyncedCount?: number;
+  lastVerifiedNotifyStatus?: {
+    attemptedAt: string;
+    minecraftName: string;
+    channelAttempted: boolean;
+    channelOk: boolean | null;
+    channelError?: string;
+    webhookAttempted: boolean;
+    webhookOk: boolean | null;
+    webhookError?: string;
+    overallOk: boolean;
+  } | null;
   leaderboardUniquePlayers?: number;
   leaderboardCategoryCounts?: Record<string, number>;
   leaderboardServerName?: string;
@@ -2232,6 +2243,29 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
                   </button>
                 </div>
               </div>
+              {summary?.lastVerifiedNotifyStatus && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-[11px] font-semibold ${
+                    summary.lastVerifiedNotifyStatus.overallOk
+                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                      : 'border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
+                  Last alert for <strong>{summary.lastVerifiedNotifyStatus.minecraftName || 'player'}</strong>:{' '}
+                  {summary.lastVerifiedNotifyStatus.overallOk
+                    ? 'Delivered successfully'
+                    : [
+                        summary.lastVerifiedNotifyStatus.channelAttempted && !summary.lastVerifiedNotifyStatus.channelOk
+                          ? `Channel: ${summary.lastVerifiedNotifyStatus.channelError || 'failed'}`
+                          : '',
+                        summary.lastVerifiedNotifyStatus.webhookAttempted && !summary.lastVerifiedNotifyStatus.webhookOk
+                          ? `Webhook: ${summary.lastVerifiedNotifyStatus.webhookError || 'failed'}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'Delivery failed'}
+                </div>
+              )}
             </div>
           </div>
         </div>

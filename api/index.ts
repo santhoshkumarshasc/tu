@@ -29,6 +29,7 @@ import {
   castPollVote,
   getAllPollTalliesSnapshot,
   getPublicPollStateForVoter,
+  getRecentPollVotesSnapshot,
   resetPollVotesInStore,
   subscribeToPollVoteUpdates,
 } from '../src/server/pollVoteStore.js';
@@ -38,6 +39,25 @@ import {
   getVerificationSettings,
   mergeVerifiedProfilesFromRemote,
 } from '../src/server/verificationStore.js';
+import {
+  buildVerifiedNotifyDeliveryStatus,
+  hasRenderableDiscordEmbed,
+  loadDiscordRelayCache,
+  loadVerifiedNotifyStatus,
+  sanitizeDiscordErrorMessage,
+  saveDiscordRelayCache,
+  saveVerifiedNotifyStatus,
+  type VerifiedNotifyDeliveryStatus,
+} from '../src/server/discordNotifyHelper.js';
+import {
+  getPollAlertAdminSnapshot,
+  getPollAlertConfig,
+  recordPollAlertStatus,
+  renderPollAlertTemplate,
+  updatePollAlertConfig,
+  DISCORD_WEBHOOK_URL_RE as POLL_DISCORD_WEBHOOK_URL_RE,
+  type PollAlertEventType,
+} from '../src/server/pollAlertStore.js';
 import type { PlayerProfile } from '../src/types.js';
 
 type ApplicationStatus =
@@ -332,8 +352,32 @@ const discordGuildChannelsSchema = z.object({
     .optional(),
 });
 
+const isValidHttpLinkUrl = (val: string): boolean => {
+  const trimmed = val.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
 const discordCustomChannelMessageSchema = z
   .object({
+    deliveryMethod: z.enum(['bot_channel', 'webhook', 'both']).optional().default('bot_channel'),
+    webhookUrl: z
+      .string()
+      .trim()
+      .max(300)
+      .optional()
+      .default('')
+      .refine(
+        (v) => !v || DISCORD_WEBHOOK_URL_REGEX.test(v),
+        'Webhook URL must be a valid https://discord.com/api/webhooks/... URL.'
+      ),
+    botUsername: z.string().trim().max(80).optional().default(''),
+    avatarUrl: optionalCustomImageSchema,
     botToken: z
       .string()
       .trim()
@@ -346,12 +390,9 @@ const discordCustomChannelMessageSchema = z
     channelIds: z
       .string()
       .trim()
-      .min(1, 'Select or enter at least one 15–24 digit Discord Channel ID.')
       .max(200, 'Channel ID list must be 200 characters or fewer.')
-      .refine((v) => {
-        const ids = parseSnowflakeIds(v);
-        return ids.length > 0 && ids.length <= 5 && ids.every((id) => /^\d{15,24}$/.test(id));
-      }, 'Enter 1–5 valid 15–24 digit Discord Channel Snowflake IDs separated by commas.'),
+      .optional()
+      .default(''),
     mode: z.enum(['embed_and_text', 'embed', 'plain']).default('embed_and_text'),
     textContent: z
       .string()
@@ -366,7 +407,22 @@ const discordCustomChannelMessageSchema = z
       .refine((v) => !v || /^\d{15,24}$/.test(v), 'Mention Role ID must be a 15–24 digit Snowflake ID.')
       .optional()
       .default(''),
+    authorName: z.string().trim().max(120, 'Embed author name must be 120 characters or fewer.').optional().default(''),
+    authorUrl: z
+      .string()
+      .trim()
+      .max(300, 'Author URL must be 300 characters or fewer.')
+      .optional()
+      .default('')
+      .refine(isValidHttpLinkUrl, 'Embed Author URL must start with https:// or http://.'),
     title: z.string().trim().max(256, 'Embed title must be 256 characters or fewer.').optional().default(''),
+    titleUrl: z
+      .string()
+      .trim()
+      .max(300, 'Title URL must be 300 characters or fewer.')
+      .optional()
+      .default('')
+      .refine(isValidHttpLinkUrl, 'Embed Title URL must start with https:// or http://.'),
     description: z
       .string()
       .trim()
@@ -390,12 +446,23 @@ const discordCustomChannelMessageSchema = z
       .optional()
       .default([]),
     footerText: z.string().trim().max(120, 'Footer text must be 120 characters or fewer.').optional().default(''),
+    includeTimestamp: z.boolean().optional().default(true),
     includeBanner: z.boolean().optional().default(false),
     embedImageUrl: optionalCustomImageSchema,
     embedThumbnailUrl: optionalCustomImageSchema,
     channelName: z.string().trim().min(1).max(100).default('Tamil Ulagam'),
   })
   .superRefine((data, ctx) => {
+    if (data.deliveryMethod === 'bot_channel' || data.deliveryMethod === 'both') {
+      const ids = parseSnowflakeIds(data.channelIds || '');
+      if (ids.length === 0 || ids.length > 5 || !ids.every((id) => /^\d{15,24}$/.test(id))) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Enter 1–5 valid 15–24 digit Discord Channel Snowflake IDs separated by commas.',
+          path: ['channelIds'],
+        });
+      }
+    }
     if (data.mentionType === 'role' && !/^\d{15,24}$/.test(data.mentionRoleId || '')) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -405,7 +472,10 @@ const discordCustomChannelMessageSchema = z
     }
     const hasText = Boolean(data.textContent.trim());
     const hasEmbedBody = Boolean(
-      data.title.trim() || data.description.trim() || (data.fields && data.fields.length > 0)
+      data.authorName.trim() ||
+        data.title.trim() ||
+        data.description.trim() ||
+        (data.fields && data.fields.length > 0)
     );
     if (data.mode === 'plain' && !hasText && !data.title.trim()) {
       ctx.addIssue({
@@ -1046,7 +1116,10 @@ interface VerifiedAdminCaller {
 export function createApiApp(): express.Express {
   const firebaseConfig = loadFirebaseConfig();
 
-  let cachedDiscordRelay: DiscordRelayConfig | null = null;
+  let cachedDiscordRelay: DiscordRelayConfig | null = !process.env.VERCEL
+    ? (loadDiscordRelayCache() as DiscordRelayConfig | null)
+    : null;
+  let lastVerifiedNotifyStatus: VerifiedNotifyDeliveryStatus | null = loadVerifiedNotifyStatus();
   const cachedDiscordMedia: CachedDiscordMedia = {
     avatarUrl: '',
     embedImageUrl: '',
@@ -1108,7 +1181,9 @@ export function createApiApp(): express.Express {
     return { url: '', source: 'unset' };
   }
 
-  const startupEnvBotToken = normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '');
+  const startupEnvBotToken =
+    normalizeDiscordBotToken(process.env.DISCORD_BOT_TOKEN || '') ||
+    normalizeDiscordBotToken(cachedDiscordRelay?.botToken || '');
   if (startupEnvBotToken && !process.env.VERCEL) {
     discordBotPresence.maybeAutoConnect(startupEnvBotToken);
   }
@@ -1335,6 +1410,9 @@ export function createApiApp(): express.Express {
         );
       }
       cachedDiscordRelay = resolved;
+      if (!process.env.VERCEL) {
+        saveDiscordRelayCache(resolved);
+      }
       return resolved;
     } catch {
       return null;
@@ -2165,23 +2243,41 @@ export function createApiApp(): express.Express {
 
   function buildEmbedPayloadWithAttachments(params: {
     title: string;
+    titleUrl?: string;
+    authorName?: string;
+    authorUrl?: string;
     description: string;
     embedColor?: string;
     fields?: Array<{ name: string; value: string; inline?: boolean }>;
     footerText: string;
+    includeTimestamp?: boolean;
     embedImageUrl?: string;
     embedThumbnailUrl?: string;
   }): {
     embed: Record<string, unknown>;
     files: Array<{ fieldName: string; fileName: string; blob: Blob }>;
   } {
+    const cleanTitleUrl = (params.titleUrl || '').trim();
+    const cleanAuthorName = (params.authorName || '').trim();
+    const cleanAuthorUrl = (params.authorUrl || '').trim();
     const embed: Record<string, unknown> = {
       title: params.title.slice(0, 256),
+      ...(cleanTitleUrl && isValidHttpLinkUrl(cleanTitleUrl) ? { url: cleanTitleUrl.slice(0, 300) } : {}),
+      ...(cleanAuthorName
+        ? {
+            author: {
+              name: cleanAuthorName.slice(0, 120),
+              ...(cleanAuthorUrl && isValidHttpLinkUrl(cleanAuthorUrl)
+                ? { url: cleanAuthorUrl.slice(0, 300) }
+                : {}),
+            },
+          }
+        : {}),
       description: params.description.slice(0, 2000),
       color: hexToDiscordColor(params.embedColor),
       fields: (params.fields || []).slice(0, 10),
       footer: { text: params.footerText.slice(0, 200) },
-      timestamp: new Date().toISOString(),
+      ...(params.includeTimestamp !== false ? { timestamp: new Date().toISOString() } : {}),
     };
 
     const files: Array<{ fieldName: string; fileName: string; blob: Blob }> = [];
@@ -2231,13 +2327,21 @@ export function createApiApp(): express.Express {
     avatarUrl?: string;
     embedImageUrl?: string;
     embedThumbnailUrl?: string;
+    fallbackToSavedMedia?: boolean;
     appOrigin?: string;
+    mode?: 'embed_and_text' | 'embed' | 'plain';
+    textContent?: string;
+    mentionType?: 'none' | 'everyone' | 'here' | 'role';
     mentionRoleId?: string;
     embedColor?: string;
+    authorName?: string;
+    authorUrl?: string;
     title: string;
+    titleUrl?: string;
     description: string;
     fields?: Array<{ name: string; value: string; inline?: boolean }>;
     footerText: string;
+    includeTimestamp?: boolean;
   }): Promise<{ ok: boolean; status?: number; error?: string }> {
     const cleanUrl = params.webhookUrl.trim();
     if (!DISCORD_WEBHOOK_URL_REGEX.test(cleanUrl)) {
@@ -2255,26 +2359,84 @@ export function createApiApp(): express.Express {
       }
     }
 
-    const { embed, files } = buildEmbedPayloadWithAttachments({
-      title: params.title,
-      description: params.description,
-      embedColor: params.embedColor,
-      fields: params.fields,
-      footerText: params.footerText,
-      embedImageUrl: params.embedImageUrl,
-      embedThumbnailUrl: params.embedThumbnailUrl,
-    });
+    const mode = params.mode || 'embed_and_text';
+    const shouldSendEmbed = mode !== 'plain';
+    const { embed, files } = shouldSendEmbed
+      ? buildEmbedPayloadWithAttachments({
+          title: params.title,
+          titleUrl: params.titleUrl,
+          authorName: params.authorName,
+          authorUrl: params.authorUrl,
+          description: params.description,
+          embedColor: params.embedColor,
+          fields: params.fields,
+          footerText: params.footerText,
+          includeTimestamp: params.includeTimestamp,
+          embedImageUrl:
+            params.fallbackToSavedMedia === false
+              ? params.embedImageUrl || ''
+              : params.embedImageUrl,
+          embedThumbnailUrl:
+            params.fallbackToSavedMedia === false
+              ? params.embedThumbnailUrl || ''
+              : params.embedThumbnailUrl,
+        })
+      : { embed: null, files: [] };
+
+    if (shouldSendEmbed && embed) {
+      if (!String(embed.title || '').trim()) delete embed.title;
+      if (!String(embed.description || '').trim()) delete embed.description;
+      if (!Array.isArray(embed.fields) || embed.fields.length === 0) delete embed.fields;
+      if (!(embed.footer as { text?: string } | undefined)?.text?.trim()) delete embed.footer;
+    }
+
+    let mentionPrefix = '';
+    const allowedMentions: { parse?: string[]; roles?: string[] } = { parse: [] };
+    if (params.mentionType === 'everyone') {
+      mentionPrefix = '@everyone';
+      allowedMentions.parse = ['everyone'];
+    } else if (params.mentionType === 'here') {
+      mentionPrefix = '@here';
+      allowedMentions.parse = ['everyone'];
+    } else if (
+      (params.mentionType === 'role' || (!params.mentionType && params.mentionRoleId)) &&
+      params.mentionRoleId &&
+      /^\d{15,24}$/.test(params.mentionRoleId)
+    ) {
+      mentionPrefix = `<@&${params.mentionRoleId}>`;
+      allowedMentions.roles = [params.mentionRoleId];
+    }
+
+    const bodyText = (params.textContent || '').trim();
+    const combinedContent =
+      mode === 'plain'
+        ? [
+            mentionPrefix,
+            params.title.trim() ? `**${params.title.trim()}**` : '',
+            bodyText || params.description.trim() || '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : mode === 'embed_and_text'
+          ? [mentionPrefix, bodyText].filter(Boolean).join(' ')
+          : mentionPrefix;
+
+    const finalContent = combinedContent.trim().slice(0, 1990);
+
+    const hasEmbed = shouldSendEmbed && hasRenderableDiscordEmbed(embed);
+    if (!finalContent && !hasEmbed) {
+      return {
+        ok: false,
+        error: 'Cannot send an empty Discord message (no text content or embed fields).',
+      };
+    }
 
     const payload: Record<string, unknown> = {
       username: (params.botUsername || DEFAULT_DISCORD_CONFIG.botUsername).slice(0, 80),
       ...(avatarValid ? { avatar_url: avatarValid } : {}),
-      ...(params.mentionRoleId && /^\d{15,24}$/.test(params.mentionRoleId)
-        ? {
-            content: `<@&${params.mentionRoleId}>`,
-            allowed_mentions: { roles: [params.mentionRoleId] },
-          }
-        : {}),
-      embeds: [embed],
+      ...(finalContent ? { content: finalContent } : {}),
+      ...(finalContent ? { allowed_mentions: allowedMentions } : {}),
+      ...(hasEmbed ? { embeds: [embed] } : {}),
     };
 
     try {
@@ -2494,10 +2656,14 @@ export function createApiApp(): express.Express {
     fallbackToSavedMedia?: boolean;
     embedImageUrl?: string;
     embedThumbnailUrl?: string;
+    authorName?: string;
+    authorUrl?: string;
     title?: string;
+    titleUrl?: string;
     description?: string;
     fields?: Array<{ name: string; value: string; inline?: boolean }>;
     footerText?: string;
+    includeTimestamp?: boolean;
   }): Promise<{ ok: boolean; sentCount: number; failedIds?: string[]; error?: string }> {
     const botToken = getEffectiveBotToken({ inputToken: params.botToken }).token;
     if (!botToken) {
@@ -2557,10 +2723,14 @@ export function createApiApp(): express.Express {
     const { embed, files } = shouldSendEmbed
       ? buildEmbedPayloadWithAttachments({
           title: params.title || '',
+          titleUrl: params.titleUrl,
+          authorName: params.authorName,
+          authorUrl: params.authorUrl,
           description: params.description || '',
           embedColor: params.embedColor,
           fields: params.fields,
           footerText: params.footerText || '',
+          includeTimestamp: params.includeTimestamp,
           embedImageUrl: params.fallbackToSavedMedia
             ? params.embedImageUrl
             : params.embedImageUrl || '',
@@ -2594,12 +2764,21 @@ export function createApiApp(): express.Express {
     const failedIds: string[] = [];
     let lastError = '';
 
+    const hasEmbed = shouldSendEmbed && hasRenderableDiscordEmbed(embed);
+    if (!finalContent && !hasEmbed) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error: 'Cannot send an empty Discord channel message (no text content or embed fields).',
+      };
+    }
+
     for (const channelId of ids) {
       const msgUrl = `https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`;
       const payload: Record<string, unknown> = {
         ...(finalContent ? { content: finalContent } : {}),
-        allowed_mentions: allowedMentions,
-        ...(shouldSendEmbed && embed ? { embeds: [embed] } : {}),
+        ...(finalContent ? { allowed_mentions: allowedMentions } : {}),
+        ...(hasEmbed ? { embeds: [embed] } : {}),
       };
 
       try {
@@ -2667,7 +2846,12 @@ export function createApiApp(): express.Express {
     notifyEmbedColor?: string;
     webhookEnabled?: boolean;
     channelName?: string;
-  }): Promise<{ channelResult?: { ok: boolean; error?: string }; webhookResult?: { ok: boolean; error?: string } }> {
+    appOrigin?: string;
+  }): Promise<{
+    channelResult?: { ok: boolean; error?: string };
+    webhookResult?: { ok: boolean; error?: string };
+    deliveryStatus: VerifiedNotifyDeliveryStatus;
+  }> {
     const isDiscordUser = /^\d{15,24}$/.test(params.discordId || '');
     const editionLabel = params.edition === 'bedrock' ? 'Bedrock' : 'Java';
     const mentionStr = isDiscordUser
@@ -2718,17 +2902,20 @@ export function createApiApp(): express.Express {
     const playerSkinThumb =
       cachedDiscordMedia.embedThumbnailUrl?.trim() ||
       `https://mc-heads.net/avatar/${encodeURIComponent(cleanSkinIgn)}/128`;
+    const mode = params.notifyMode || 'embed_and_text';
+    const plainSummary =
+      renderedText ||
+      `${vars.mention} verified Minecraft (${editionLabel}) IGN **${params.minecraftName}** — ${params.profileUrl}`;
+    const resolvedTextContent = mode === 'plain' ? `${plainSummary}\n${params.profileUrl}` : renderedText;
 
+    let channelAttempted = false;
     let channelResult: { ok: boolean; error?: string } | undefined;
     if (params.channelId && /^\d{15,24}$/.test(params.channelId.trim())) {
-      const mode = params.notifyMode || 'embed_and_text';
-      const plainSummary =
-        renderedText ||
-        `${vars.mention} verified Minecraft (${editionLabel}) IGN **${params.minecraftName}** — ${params.profileUrl}`;
+      channelAttempted = true;
       channelResult = await dispatchDiscordChannelMessageBatch({
         channelIds: params.channelId.trim(),
         mode,
-        textContent: mode === 'plain' ? `${plainSummary}\n${params.profileUrl}` : renderedText,
+        textContent: resolvedTextContent,
         allowedUserIds: isDiscordUser ? [params.discordId] : [],
         embedColor,
         fallbackToSavedMedia: true,
@@ -2740,15 +2927,20 @@ export function createApiApp(): express.Express {
       });
     }
 
+    let webhookAttempted = false;
     let webhookResult: { ok: boolean; error?: string } | undefined;
     if (params.webhookEnabled !== false) {
       const activeRelay = cachedDiscordRelay?.enabled ? cachedDiscordRelay : null;
       const webhookUrl = getEffectiveWebhookUrl({ requireEnabled: true }).url;
       if (webhookUrl) {
+        webhookAttempted = true;
         webhookResult = await dispatchDiscordWebhook({
           webhookUrl,
           botUsername: activeRelay?.botUsername,
           avatarUrl: activeRelay?.avatarUrl,
+          appOrigin: params.appOrigin,
+          mode,
+          textContent: resolvedTextContent,
           embedThumbnailUrl: playerSkinThumb,
           embedColor: embedColor || activeRelay?.embedColor || '#047857',
           title: renderedTitle,
@@ -2759,7 +2951,28 @@ export function createApiApp(): express.Express {
       }
     }
 
-    return { channelResult, webhookResult };
+    const deliveryStatus = buildVerifiedNotifyDeliveryStatus({
+      minecraftName: params.minecraftName,
+      channelAttempted,
+      channelResult,
+      webhookAttempted,
+      webhookResult,
+    });
+    if (channelAttempted || webhookAttempted) {
+      lastVerifiedNotifyStatus = deliveryStatus;
+      saveVerifiedNotifyStatus(deliveryStatus);
+      if (!deliveryStatus.overallOk) {
+        console.warn('[discord-notify] Verified player notification failed:', {
+          player: deliveryStatus.minecraftName,
+          channelOk: deliveryStatus.channelOk,
+          channelError: deliveryStatus.channelError,
+          webhookOk: deliveryStatus.webhookOk,
+          webhookError: deliveryStatus.webhookError,
+        });
+      }
+    }
+
+    return { channelResult, webhookResult, deliveryStatus };
   }
 
   const app = express();
@@ -3608,50 +3821,130 @@ export function createApiApp(): express.Express {
 
     await hydrateEnvConfigFromFirestore(admin.idToken, false);
     const storedConfig = await readDiscordConfigAsAdmin(admin.idToken);
-    const targetBotToken = getEffectiveBotToken({
-      inputToken: parsed.data.botToken,
-      storedConfig,
-    }).token;
 
-    const result = await dispatchDiscordChannelMessageBatch({
-      botToken: targetBotToken,
-      channelIds: parsed.data.channelIds,
-      mode: parsed.data.mode,
-      textContent: parsed.data.textContent,
-      mentionType: parsed.data.mentionType,
-      mentionRoleId: parsed.data.mentionRoleId,
-      embedColor: parsed.data.embedColor || storedConfig?.embedColor || '#15803D',
-      fallbackToSavedMedia: Boolean(parsed.data.includeBanner),
-      embedImageUrl:
-        parsed.data.mode !== 'plain' ? parsed.data.embedImageUrl?.trim() || undefined : '',
-      embedThumbnailUrl:
-        parsed.data.mode !== 'plain' ? parsed.data.embedThumbnailUrl?.trim() || undefined : '',
-      title: parsed.data.title,
-      description: parsed.data.description,
-      fields: parsed.data.fields,
-      footerText:
-        parsed.data.footerText ||
-        (parsed.data.mode !== 'plain' ? `${parsed.data.channelName} · Announcement` : ''),
-    });
+    const deliveryMethod = parsed.data.deliveryMethod || 'bot_channel';
+    const resolvedFooter =
+      parsed.data.footerText ||
+      (parsed.data.mode !== 'plain' ? `${parsed.data.channelName} · Announcement` : '');
+    const resolvedColor = parsed.data.embedColor || storedConfig?.embedColor || '#15803D';
 
-    if (!result.ok) {
-      res.status(result.error?.includes('Bot Token is not configured') ? 400 : 502).json({
+    let channelSentCount = 0;
+    let failedIds: string[] = [];
+    let channelError = '';
+    if (deliveryMethod === 'bot_channel' || deliveryMethod === 'both') {
+      const targetBotToken = getEffectiveBotToken({
+        inputToken: parsed.data.botToken,
+        storedConfig,
+      }).token;
+
+      const result = await dispatchDiscordChannelMessageBatch({
+        botToken: targetBotToken,
+        channelIds: parsed.data.channelIds || '',
+        mode: parsed.data.mode,
+        textContent: parsed.data.textContent,
+        mentionType: parsed.data.mentionType,
+        mentionRoleId: parsed.data.mentionRoleId,
+        embedColor: resolvedColor,
+        fallbackToSavedMedia: Boolean(parsed.data.includeBanner),
+        embedImageUrl:
+          parsed.data.mode !== 'plain' ? parsed.data.embedImageUrl?.trim() || undefined : '',
+        embedThumbnailUrl:
+          parsed.data.mode !== 'plain' ? parsed.data.embedThumbnailUrl?.trim() || undefined : '',
+        authorName: parsed.data.authorName,
+        authorUrl: parsed.data.authorUrl,
+        title: parsed.data.title,
+        titleUrl: parsed.data.titleUrl,
+        description: parsed.data.description,
+        fields: parsed.data.fields,
+        footerText: resolvedFooter,
+        includeTimestamp: parsed.data.includeTimestamp,
+      });
+
+      channelSentCount = result.sentCount;
+      failedIds = result.failedIds || [];
+      if (!result.ok) {
+        channelError = result.error || 'Failed to deliver to Discord channel.';
+      }
+    }
+
+    let webhookSent = false;
+    let webhookError = '';
+    if (deliveryMethod === 'webhook' || deliveryMethod === 'both') {
+      const targetWebhookUrl = getEffectiveWebhookUrl({
+        inputUrl: parsed.data.webhookUrl,
+        storedConfig,
+        requireEnabled: false,
+      }).url;
+      if (!targetWebhookUrl) {
+        webhookError =
+          'No Discord Webhook URL configured. Paste a Webhook URL or save one in Bot & Webhook Setup.';
+      } else {
+        const whResult = await dispatchDiscordWebhook({
+          webhookUrl: targetWebhookUrl,
+          botUsername: parsed.data.botUsername || storedConfig?.botUsername,
+          avatarUrl: parsed.data.avatarUrl || storedConfig?.avatarUrl,
+          appOrigin: resolveAppOrigin(req),
+          mode: parsed.data.mode,
+          textContent: parsed.data.textContent,
+          mentionType: parsed.data.mentionType,
+          mentionRoleId: parsed.data.mentionRoleId,
+          embedColor: resolvedColor,
+          fallbackToSavedMedia: Boolean(parsed.data.includeBanner),
+          embedImageUrl:
+            parsed.data.mode !== 'plain' ? parsed.data.embedImageUrl?.trim() || undefined : '',
+          embedThumbnailUrl:
+            parsed.data.mode !== 'plain' ? parsed.data.embedThumbnailUrl?.trim() || undefined : '',
+          authorName: parsed.data.authorName,
+          authorUrl: parsed.data.authorUrl,
+          title: parsed.data.title,
+          titleUrl: parsed.data.titleUrl,
+          description: parsed.data.description,
+          fields: parsed.data.fields,
+          footerText: resolvedFooter,
+          includeTimestamp: parsed.data.includeTimestamp,
+        });
+        webhookSent = whResult.ok;
+        if (!whResult.ok) {
+          webhookError = whResult.error || 'Webhook delivery failed.';
+        }
+      }
+    }
+
+    const totalDelivered = channelSentCount + (webhookSent ? 1 : 0);
+    if (totalDelivered === 0) {
+      const errMsg = [channelError, webhookError].filter(Boolean).join(' · ') || 'Delivery failed.';
+      const status =
+        errMsg.includes('not configured') || errMsg.includes('No Discord Webhook URL') ? 400 : 502;
+      res.status(status).json({
         ok: false,
-        error: result.error,
-        failedIds: result.failedIds || [],
+        error: errMsg,
+        failedIds,
       });
       return;
     }
 
-    const partialNote =
-      result.failedIds && result.failedIds.length > 0
-        ? ` (${result.failedIds.length} failed: ${result.error || 'missing channel permissions'})`
-        : '';
+    const parts: string[] = [];
+    if (channelSentCount > 0) {
+      parts.push(`posted to ${channelSentCount} Discord channel(s)`);
+    }
+    if (webhookSent) {
+      parts.push('delivered via Discord Webhook');
+    }
+    const notes: string[] = [];
+    if (failedIds.length > 0 && channelError) {
+      notes.push(`${failedIds.length} channel failed: ${channelError}`);
+    }
+    if (webhookError && deliveryMethod === 'both') {
+      notes.push(`webhook warning: ${webhookError}`);
+    }
+
     res.json({
       ok: true,
-      sentCount: result.sentCount,
-      failedIds: result.failedIds || [],
-      message: `Discord channel message posted to ${result.sentCount} channel(s)!${partialNote}`,
+      sentCount: totalDelivered,
+      channelSentCount,
+      webhookSent,
+      failedIds,
+      message: `Embedded message ${parts.join(' & ')}!${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`,
     });
   });
 
@@ -3674,6 +3967,7 @@ export function createApiApp(): express.Express {
     }
 
     await hydrateEnvConfigFromFirestore(admin.idToken, false);
+    await readDiscordConfigAsAdmin(admin.idToken);
     const savedSettings = getVerificationSettings();
     const targetChannelId = (parsed.data.channelId || savedSettings.verifiedNotifyChannelId || '').trim();
     if (!/^\d{15,24}$/.test(targetChannelId)) {
@@ -3708,6 +4002,7 @@ export function createApiApp(): express.Express {
         parsed.data.embedColor || savedSettings.verifiedNotifyEmbedColor || '#047857',
       webhookEnabled: false,
       channelName: parsed.data.channelName,
+      appOrigin: origin,
     });
 
     if (!outcome.channelResult?.ok) {
@@ -4539,11 +4834,34 @@ export function createApiApp(): express.Express {
     hydrateVerifiedPlayers: hydrateVerifiedPlayersFromFirestore,
     saveVerifiedPlayersToCloud: upsertVerifiedPlayersToFirestoreRest,
     deleteVerifiedPlayerFromCloud: deleteVerifiedPlayerFromFirestoreRest,
+    getLastVerifiedNotifyStatus: () => lastVerifiedNotifyStatus,
     onPlayerVerifiedWebhook: async (payload) => {
-      await dispatchVerifiedPlayerNotification({
-        ...payload,
-        channelName: 'Tamil Ulagam SMP',
-      });
+      try {
+        const origin = (() => {
+          try {
+            return new URL(payload.profileUrl).origin;
+          } catch {
+            return undefined;
+          }
+        })();
+        await dispatchVerifiedPlayerNotification({
+          ...payload,
+          channelName: 'Tamil Ulagam SMP',
+          appOrigin: origin,
+        });
+      } catch (err) {
+        const safeMsg = sanitizeDiscordErrorMessage(err) || 'Unexpected Discord notification error.';
+        console.warn('[discord-notify] Uncaught error dispatching verified notification:', safeMsg);
+        const failed = buildVerifiedNotifyDeliveryStatus({
+          minecraftName: payload.minecraftName,
+          channelAttempted: Boolean(payload.channelId),
+          channelResult: payload.channelId ? { ok: false, error: safeMsg } : undefined,
+          webhookAttempted: payload.webhookEnabled !== false,
+          webhookResult: payload.webhookEnabled !== false ? { ok: false, error: safeMsg } : undefined,
+        });
+        lastVerifiedNotifyStatus = failed;
+        saveVerifiedNotifyStatus(failed);
+      }
     },
   });
 
@@ -4586,9 +4904,12 @@ export function createApiApp(): express.Express {
   async function readPublicPollFromFirestore(pollId: string): Promise<{
     exists: boolean;
     status: string;
+    question: string;
+    customSlug: string;
     allowChangeVote: boolean;
     closesAtMs: number | null;
     optionIds: string[];
+    optionLabels: Record<string, string>;
   } | null> {
     if (!firebaseConfig.projectId || !/^[a-zA-Z0-9_-]{1,128}$/.test(pollId)) {
       return null;
@@ -4603,18 +4924,24 @@ export function createApiApp(): express.Express {
         return {
           exists: false,
           status: '',
+          question: '',
+          customSlug: '',
           allowChangeVote: false,
           closesAtMs: null,
           optionIds: [],
+          optionLabels: {},
         };
       }
       if (resp.status === 403) {
         return {
           exists: true,
           status: 'draft',
+          question: '',
+          customSlug: '',
           allowChangeVote: false,
           closesAtMs: null,
           optionIds: [],
+          optionLabels: {},
         };
       }
       if (!resp.ok) return null;
@@ -4625,12 +4952,15 @@ export function createApiApp(): express.Express {
       if (!f) return null;
 
       const status = String(parseFirestoreField(f.status) || '');
+      const question = String(parseFirestoreField(f.question) || '').trim();
+      const customSlug = String(parseFirestoreField(f.customSlug) || '').trim();
       const allowChangeVote = Boolean(parseFirestoreField(f.allowChangeVote) ?? true);
       const closesAtRaw = parseFirestoreField(f.closesAt);
       const closesAtMs =
         typeof closesAtRaw === 'string' && closesAtRaw ? Date.parse(closesAtRaw) : null;
 
       const optionIds: string[] = [];
+      const optionLabels: Record<string, string> = {};
       const rawOptions = (
         f.options?.arrayValue as { values?: Array<Record<string, unknown>> } | undefined
       )?.values;
@@ -4640,8 +4970,11 @@ export function createApiApp(): express.Express {
             item.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined
           )?.fields;
           const idVal = parseFirestoreField(itemFields?.id);
+          const labelVal = parseFirestoreField(itemFields?.label);
           if (typeof idVal === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(idVal)) {
             optionIds.push(idVal);
+            optionLabels[idVal] =
+              typeof labelVal === 'string' && labelVal.trim() ? labelVal.trim() : idVal;
           }
         }
       }
@@ -4654,6 +4987,7 @@ export function createApiApp(): express.Express {
           for (const key of Object.keys(countsMap)) {
             if (/^[a-zA-Z0-9_-]{1,32}$/.test(key)) {
               optionIds.push(key);
+              optionLabels[key] = key;
             }
           }
         }
@@ -4662,9 +4996,12 @@ export function createApiApp(): express.Express {
       return {
         exists: true,
         status,
+        question,
+        customSlug,
         allowChangeVote,
         closesAtMs: closesAtMs !== null && Number.isFinite(closesAtMs) ? closesAtMs : null,
         optionIds,
+        optionLabels,
       };
     } catch {
       return null;
@@ -4725,6 +5062,22 @@ export function createApiApp(): express.Express {
       ok: true,
       tallies: state.tallies,
       myVotes: state.myVotes,
+      recentVotes: state.recentVotes,
+    });
+  });
+
+  app.get('/api/polls/votes', (req, res) => {
+    const rawPollId = typeof req.query.pollId === 'string' ? req.query.pollId.trim() : '';
+    const pollId = rawPollId && /^[a-zA-Z0-9_-]{1,128}$/.test(rawPollId) ? rawPollId : undefined;
+    const rawLimit = Number(req.query.limit ?? 60);
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.floor(rawLimit))) : 60;
+    const votes = getRecentPollVotesSnapshot(pollId, limit);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      pollId: pollId || null,
+      count: votes.length,
+      votes,
     });
   });
 
@@ -4752,6 +5105,7 @@ export function createApiApp(): express.Express {
 
     writeEvent('snapshot', {
       tallies: getAllPollTalliesSnapshot(),
+      recentVotes: getRecentPollVotesSnapshot(undefined, 60),
       updatedAt: new Date().toISOString(),
     });
 
@@ -4820,6 +5174,29 @@ export function createApiApp(): express.Express {
       ? await verifyBearerToken(req)
       : null;
 
+    if (verifiedUser?.uid) {
+      recordLoginUser({
+        provider: 'google',
+        providerUserId: verifiedUser.uid,
+        email: verifiedUser.email,
+        displayName: verifiedUser.email ? verifiedUser.email.split('@')[0] : 'Google User',
+        role: isBootstrappedAdminEmail(verifiedUser.email) ? 'owner' : 'player',
+        lastPath: `/polls/${pollId}`,
+      });
+    }
+
+    const receiptTag = crypto
+      .createHash('sha256')
+      .update(`${pollId}:${verifiedUser?.uid || voterToken || clientIp}`)
+      .digest('hex')
+      .slice(0, 4)
+      .toUpperCase();
+
+    const voterKind = verifiedUser?.uid ? 'google' : 'web';
+    const voterLabel = verifiedUser?.uid
+      ? `Google Member · #${receiptTag}`
+      : `Web Voter · #${receiptTag}`;
+
     const result = castPollVote({
       pollId,
       optionId: parsedBody.data.optionId,
@@ -4827,6 +5204,8 @@ export function createApiApp(): express.Express {
         rawClientIp: clientIp,
         voterToken,
         userUid: verifiedUser?.uid,
+        voterKind,
+        voterLabel,
       },
       validOptionIds: pollMeta.optionIds,
       allowChangeVote: pollMeta.allowChangeVote,
@@ -4837,7 +5216,388 @@ export function createApiApp(): express.Express {
       return;
     }
 
+    const pollAlertCfg = getPollAlertConfig();
+    if (pollAlertCfg.enabled && pollAlertCfg.notifyOnVote) {
+      const origin = resolveAppOrigin(req);
+      const pollSlug = pollMeta.customSlug || pollId;
+      const breakdownLines = pollMeta.optionIds.slice(0, 6).map((optId) => {
+        const label = pollMeta.optionLabels[optId] || optId;
+        const cnt = result.optionCounts[optId] ?? 0;
+        const pct = result.totalVotes > 0 ? Math.round((cnt / result.totalVotes) * 100) : 0;
+        const marker = optId === parsedBody.data.optionId ? '▸ ' : '';
+        return `${marker}**${label}** — ${cnt} ${cnt === 1 ? 'vote' : 'votes'} (${pct}%)`;
+      });
+      void dispatchPollDiscordAlert({
+        eventType: 'vote',
+        pollTitle: pollMeta.question || pollId,
+        pollUrl: `${origin}/polls/${encodeURIComponent(pollSlug)}`,
+        selectedOptionLabel: pollMeta.optionLabels[parsedBody.data.optionId] || parsedBody.data.optionId,
+        totalVotes: result.totalVotes,
+        voterLabel,
+        actionLabel: result.changed ? 'Vote switched' : 'New vote',
+        breakdownLines,
+        appOrigin: origin,
+      }).catch((err) => {
+        console.warn('[poll-alert] Failed dispatching vote alert:', sanitizeDiscordErrorMessage(err));
+      });
+    }
+
     res.json(result);
+  });
+
+  const pollAlertUpdateSchema = z.object({
+    enabled: z.boolean().optional(),
+    deliveryMethod: z.enum(['webhook', 'channel', 'both']).optional(),
+    webhookUrl: z
+      .string()
+      .trim()
+      .max(500)
+      .refine((v) => !v || POLL_DISCORD_WEBHOOK_URL_RE.test(v), {
+        message: 'Enter a valid Discord Webhook URL or leave blank to keep existing.',
+      })
+      .optional(),
+    clearWebhookUrl: z.boolean().optional(),
+    channelId: z
+      .string()
+      .trim()
+      .refine((v) => !v || /^\d{15,24}$/.test(v), {
+        message: 'Poll Discord Channel ID must be a 15–24 digit numeric ID.',
+      })
+      .optional(),
+    botUsername: z.string().trim().min(1).max(80).optional(),
+    avatarUrl: z
+      .string()
+      .trim()
+      .max(500)
+      .refine((v) => !v || /^https:\/\//i.test(v), {
+        message: 'Avatar URL must start with https://',
+      })
+      .optional(),
+    mentionRoleId: z
+      .string()
+      .trim()
+      .refine((v) => !v || /^\d{15,24}$/.test(v), {
+        message: 'Mention Role ID must be a 15–24 digit numeric ID.',
+      })
+      .optional(),
+    embedColor: z
+      .string()
+      .trim()
+      .regex(/^#[0-9a-fA-F]{6}$/, 'Embed color must be a valid hex code like #22C55E.')
+      .optional(),
+    mode: z.enum(['embed_and_text', 'embed', 'plain']).optional(),
+    notifyOnNewPoll: z.boolean().optional(),
+    notifyOnVote: z.boolean().optional(),
+    notifyOnReset: z.boolean().optional(),
+    voteTextTemplate: z.string().trim().max(500).optional(),
+    newPollTextTemplate: z.string().trim().max(500).optional(),
+    embedTitleTemplate: z.string().trim().max(180).optional(),
+  });
+
+  async function dispatchPollDiscordAlert(params: {
+    eventType: PollAlertEventType;
+    pollTitle: string;
+    pollUrl: string;
+    selectedOptionLabel?: string;
+    totalVotes?: number;
+    voterLabel?: string;
+    actionLabel?: string;
+    breakdownLines?: string[];
+    optionsList?: string[];
+    appOrigin?: string;
+    force?: boolean;
+  }): Promise<{
+    ok: boolean;
+    error?: string;
+    channelResult?: { ok: boolean; error?: string };
+    webhookResult?: { ok: boolean; error?: string };
+  }> {
+    const cfg = getPollAlertConfig();
+    if (!params.force && !cfg.enabled) {
+      return { ok: false, error: 'Poll Discord alerts are disabled.' };
+    }
+
+    const wantWebhook = cfg.deliveryMethod === 'webhook' || cfg.deliveryMethod === 'both';
+    const wantChannel = cfg.deliveryMethod === 'channel' || cfg.deliveryMethod === 'both';
+    const hasWebhook = Boolean(cfg.webhookUrl && POLL_DISCORD_WEBHOOK_URL_RE.test(cfg.webhookUrl));
+    const hasChannel = Boolean(cfg.channelId && /^\d{15,24}$/.test(cfg.channelId));
+
+    const mentionText = cfg.mentionRoleId ? `<@&${cfg.mentionRoleId}>` : '';
+    const templateVars = {
+      poll: params.pollTitle || 'Community Poll',
+      option: params.selectedOptionLabel || 'Option',
+      total: params.totalVotes ?? 0,
+      voter: params.voterLabel || 'Community Voter',
+      url: params.pollUrl,
+      action: params.actionLabel || 'New vote',
+      mention: mentionText,
+      options: (params.optionsList || []).join(', '),
+    };
+
+    let contentText = '';
+    let title = '';
+    let description = '';
+    const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
+
+    if (params.eventType === 'new_poll') {
+      contentText = renderPollAlertTemplate(cfg.newPollTextTemplate, templateVars);
+      title = `🆕 New Poll Live — ${templateVars.poll}`.slice(0, 250);
+      description = 'A new community poll has just been published. Cast your vote below!';
+      if (params.optionsList && params.optionsList.length > 0) {
+        fields.push({
+          name: 'Options',
+          value: params.optionsList.slice(0, 6).map((o) => `• ${o}`).join('\n').slice(0, 1020),
+          inline: false,
+        });
+      }
+      fields.push({ name: 'Vote Link', value: params.pollUrl, inline: false });
+    } else if (params.eventType === 'reset') {
+      contentText = `🔄 Votes were reset to 0 for poll **${templateVars.poll}**.`;
+      title = `🔄 Poll Votes Reset — ${templateVars.poll}`.slice(0, 250);
+      description = 'An administrator reset all tallies on this poll back to 0.';
+      fields.push({ name: 'Poll Link', value: params.pollUrl, inline: false });
+    } else if (params.eventType === 'test') {
+      contentText = renderPollAlertTemplate(cfg.voteTextTemplate, templateVars);
+      title = `✅ Poll Alerts Connected — ${templateVars.poll}`.slice(0, 250);
+      description = 'Test notification sent from your separate **Poll Alert Discord Config** in Admin → Polls Studio.';
+      fields.push(
+        { name: 'Selected Option', value: templateVars.option, inline: true },
+        { name: 'Total Votes', value: String(templateVars.total), inline: true },
+        { name: 'Poll Link', value: params.pollUrl, inline: false }
+      );
+    } else {
+      contentText = renderPollAlertTemplate(cfg.voteTextTemplate, templateVars);
+      title = renderPollAlertTemplate(cfg.embedTitleTemplate, templateVars).slice(0, 250) || `📊 Live Poll Vote — ${templateVars.poll}`.slice(0, 250);
+      description =
+        params.breakdownLines && params.breakdownLines.length > 0
+          ? params.breakdownLines.join('\n').slice(0, 3900)
+          : `**${templateVars.option}** received a vote.`;
+      fields.push(
+        { name: 'Action', value: templateVars.action, inline: true },
+        { name: 'Voter', value: templateVars.voter, inline: true },
+        { name: 'Total Votes', value: String(templateVars.total), inline: true },
+        { name: 'Vote Link', value: params.pollUrl, inline: false }
+      );
+    }
+
+    const footerText = `${cfg.botUsername || 'Tamil Ulagam Polls'} · Poll Alerts`;
+    const mentionType: 'none' | 'role' =
+      params.eventType === 'new_poll' && cfg.mentionRoleId ? 'role' : 'none';
+
+    let webhookAttempted = false;
+    let webhookResult: { ok: boolean; error?: string } | undefined;
+    if (wantWebhook) {
+      if (hasWebhook) {
+        webhookAttempted = true;
+        webhookResult = await dispatchDiscordWebhook({
+          webhookUrl: cfg.webhookUrl,
+          botUsername: cfg.botUsername,
+          avatarUrl: cfg.avatarUrl || undefined,
+          appOrigin: params.appOrigin,
+          mode: cfg.mode,
+          textContent: contentText,
+          mentionType,
+          mentionRoleId: mentionType === 'role' ? cfg.mentionRoleId : undefined,
+          embedColor: cfg.embedColor,
+          fallbackToSavedMedia: false,
+          title,
+          description,
+          fields,
+          footerText,
+          includeTimestamp: true,
+        });
+      } else if (params.force) {
+        webhookAttempted = true;
+        webhookResult = {
+          ok: false,
+          error: 'No dedicated Poll Alert Webhook URL is saved yet.',
+        };
+      }
+    }
+
+    let channelAttempted = false;
+    let channelResult: { ok: boolean; error?: string } | undefined;
+    if (wantChannel) {
+      if (hasChannel) {
+        channelAttempted = true;
+        channelResult = await dispatchDiscordChannelMessageBatch({
+          channelIds: cfg.channelId,
+          mode: cfg.mode,
+          textContent: contentText,
+          mentionType,
+          mentionRoleId: mentionType === 'role' ? cfg.mentionRoleId : undefined,
+          embedColor: cfg.embedColor,
+          fallbackToSavedMedia: false,
+          title,
+          description,
+          fields,
+          footerText,
+          includeTimestamp: true,
+        });
+      } else if (params.force) {
+        channelAttempted = true;
+        channelResult = {
+          ok: false,
+          error: 'No dedicated Poll Alert Discord Channel ID is saved yet.',
+        };
+      }
+    }
+
+    if (!webhookAttempted && !channelAttempted) {
+      return {
+        ok: false,
+        error: 'Configure a Poll Alert Webhook URL or Discord Channel ID first.',
+      };
+    }
+
+    const baseStatus = buildVerifiedNotifyDeliveryStatus({
+      minecraftName: '',
+      channelAttempted,
+      channelResult,
+      webhookAttempted,
+      webhookResult,
+    });
+    recordPollAlertStatus({
+      ...baseStatus,
+      eventType: params.eventType,
+      pollTitle: templateVars.poll.slice(0, 120),
+    });
+
+    const errorParts = [
+      channelAttempted && !baseStatus.channelOk ? `Channel: ${baseStatus.channelError || 'failed'}` : '',
+      webhookAttempted && !baseStatus.webhookOk ? `Webhook: ${baseStatus.webhookError || 'failed'}` : '',
+    ].filter(Boolean);
+
+    return {
+      ok: baseStatus.overallOk,
+      ...(errorParts.length > 0 ? { error: errorParts.join(' · ') } : {}),
+      channelResult,
+      webhookResult,
+    };
+  }
+
+  app.get('/api/admin/polls/discord-config', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const botTokenConfigured = Boolean(getEffectiveBotToken().token);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      config: getPollAlertAdminSnapshot(),
+      botTokenConfigured,
+    });
+  });
+
+  app.put('/api/admin/polls/discord-config', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const parsed = pollAlertUpdateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+    updatePollAlertConfig(parsed.data);
+    res.json({
+      ok: true,
+      config: getPollAlertAdminSnapshot(),
+      botTokenConfigured: Boolean(getEffectiveBotToken().token),
+    });
+  });
+
+  app.post('/api/admin/polls/discord-config/test', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    await hydrateEnvConfigFromFirestore(authResult.caller.idToken, false);
+    await readDiscordConfigAsAdmin(authResult.caller.idToken);
+
+    const origin = resolveAppOrigin(req);
+    const outcome = await dispatchPollDiscordAlert({
+      eventType: 'test',
+      pollTitle: 'Sample Community Poll',
+      pollUrl: `${origin}/polls`,
+      selectedOptionLabel: 'Yes, add it!',
+      totalVotes: 42,
+      voterLabel: authResult.caller.email || 'Admin Test',
+      actionLabel: 'Test alert',
+      appOrigin: origin,
+      force: true,
+    });
+    if (!outcome.ok) {
+      res.status(outcome.error?.includes('Configure') || outcome.error?.includes('No dedicated') || outcome.error?.includes('Bot Token') ? 400 : 502).json({
+        ok: false,
+        error: outcome.error || 'Failed to send test poll Discord alert.',
+        config: getPollAlertAdminSnapshot(),
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      message: 'Test poll alert delivered using your separate Poll Alert Discord Config!',
+      config: getPollAlertAdminSnapshot(),
+    });
+  });
+
+  const pollAnnounceSchema = z.object({
+    pollId: z.string().trim().min(1).max(128).optional(),
+    slug: z.string().trim().max(64).optional(),
+    question: z.string().trim().min(1).max(240),
+    options: z.array(z.string().trim().min(1).max(100)).max(6).optional(),
+  });
+
+  app.post('/api/admin/polls/discord-config/announce', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'managePrograms',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const parsed = pollAnnounceSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: getFirstZodError(parsed) });
+      return;
+    }
+    const cfg = getPollAlertConfig();
+    if (!cfg.enabled || !cfg.notifyOnNewPoll) {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+    await hydrateEnvConfigFromFirestore(authResult.caller.idToken, false);
+    await readDiscordConfigAsAdmin(authResult.caller.idToken);
+    const origin = resolveAppOrigin(req);
+    const pathPart = parsed.data.slug || parsed.data.pollId || '';
+    const pollUrl = pathPart ? `${origin}/polls/${encodeURIComponent(pathPart)}` : `${origin}/polls`;
+    const outcome = await dispatchPollDiscordAlert({
+      eventType: 'new_poll',
+      pollTitle: parsed.data.question,
+      pollUrl,
+      optionsList: parsed.data.options,
+      appOrigin: origin,
+    });
+    res.json({ ok: outcome.ok, error: outcome.error, config: getPollAlertAdminSnapshot() });
   });
 
   app.post('/api/polls/:pollId/reset', async (req, res) => {
@@ -4852,6 +5612,23 @@ export function createApiApp(): express.Express {
       return;
     }
     resetPollVotesInStore(pollId);
+
+    const pollAlertCfg = getPollAlertConfig();
+    if (pollAlertCfg.enabled && pollAlertCfg.notifyOnReset) {
+      const origin = resolveAppOrigin(req);
+      void readPublicPollFromFirestore(pollId).then((meta) => {
+        const slug = meta?.customSlug || pollId;
+        return dispatchPollDiscordAlert({
+          eventType: 'reset',
+          pollTitle: meta?.question || pollId,
+          pollUrl: `${origin}/polls/${encodeURIComponent(slug)}`,
+          appOrigin: origin,
+        });
+      }).catch((err) => {
+        console.warn('[poll-alert] Failed dispatching reset alert:', sanitizeDiscordErrorMessage(err));
+      });
+    }
+
     res.json({ ok: true, pollId });
   });
 

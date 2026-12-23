@@ -2,6 +2,19 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+export type PollVoterKind = 'google' | 'discord' | 'web';
+
+export interface PollVoteActivityRecord {
+  id: string;
+  pollId: string;
+  optionId: string;
+  previousOptionId?: string;
+  action: 'cast' | 'switched';
+  voterKind: PollVoterKind;
+  voterLabel: string;
+  votedAt: string;
+}
+
 export interface PollTallyRecord {
   optionCounts: Record<string, number>;
   totalVotes: number;
@@ -14,6 +27,7 @@ export interface PollTallyRecord {
 interface PollVoteStoreData {
   ipHashSecret: string;
   polls: Record<string, PollTallyRecord>;
+  voteHistory: PollVoteActivityRecord[];
 }
 
 export interface VoterIdentityInput {
@@ -21,6 +35,8 @@ export interface VoterIdentityInput {
   voterToken?: string;
   userUid?: string;
   discordUserId?: string;
+  voterKind?: PollVoterKind;
+  voterLabel?: string;
 }
 
 const DATA_DIR = process.env.VERCEL
@@ -30,6 +46,7 @@ const DEFAULT_STORE_FILE = path.join(DATA_DIR, 'poll-votes.json');
 const MAX_POLL_RECORDS = 500;
 const MAX_VOTES_PER_POLL = 50_000;
 const MAX_ALIASES_PER_POLL = 200_000;
+const MAX_VOTE_HISTORY = 2000;
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_OPTION_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 const VALID_HEX64_RE = /^[a-f0-9]{64}$/;
@@ -42,10 +59,12 @@ export interface PollVoteStreamEvent {
   optionCounts: Record<string, number>;
   totalVotes: number;
   updatedAt: string;
+  voteEvent?: PollVoteActivityRecord;
 }
 
 declare global {
   var __tuPollVoteStore: PollVoteStoreData | undefined;
+  var __tuPollVoteStoreMtimeMs: number | undefined;
   var __tuPollVoteListeners: Set<(event: PollVoteStreamEvent) => void> | undefined;
 }
 
@@ -55,6 +74,33 @@ function generateSecret(): string {
 
 function generateVoteId(): string {
   return `v_${crypto.randomBytes(12).toString('hex')}`;
+}
+
+function generateActivityId(): string {
+  return `ve_${crypto.randomBytes(10).toString('hex')}`;
+}
+
+function sanitizeVoterKind(kind: unknown, identity?: VoterIdentityInput): PollVoterKind {
+  if (kind === 'google' || kind === 'discord' || kind === 'web') {
+    return kind;
+  }
+  if (identity?.discordUserId && /^\d{15,24}$/.test(identity.discordUserId.trim())) {
+    return 'discord';
+  }
+  if (identity?.userUid && identity.userUid.trim().length >= 6) {
+    return 'google';
+  }
+  return 'web';
+}
+
+function sanitizeVoterLabel(rawLabel: unknown, voterKind: PollVoterKind): string {
+  if (typeof rawLabel === 'string') {
+    const cleaned = rawLabel.replace(/[\r\n\t<>]/g, ' ').trim().slice(0, 40);
+    if (cleaned) return cleaned;
+  }
+  if (voterKind === 'google') return 'Google Account';
+  if (voterKind === 'discord') return 'Discord Member';
+  return 'Community Voter';
 }
 
 function expandIpv6(address: string): string[] | null {
@@ -149,6 +195,7 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
   const fallback: PollVoteStoreData = {
     ipHashSecret: generateSecret(),
     polls: {},
+    voteHistory: [],
   };
 
   try {
@@ -247,21 +294,58 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
       }
     }
 
-    return { ipHashSecret, polls };
+    const voteHistory: PollVoteActivityRecord[] = [];
+    if (Array.isArray(parsed.voteHistory)) {
+      for (const rawItem of parsed.voteHistory) {
+        if (voteHistory.length >= MAX_VOTE_HISTORY) break;
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const item = rawItem as Partial<PollVoteActivityRecord>;
+        if (
+          typeof item.id !== 'string' ||
+          typeof item.pollId !== 'string' ||
+          typeof item.optionId !== 'string' ||
+          !VALID_ID_RE.test(item.pollId) ||
+          !VALID_OPTION_ID_RE.test(item.optionId) ||
+          !polls[item.pollId]
+        ) {
+          continue;
+        }
+        const voterKind = sanitizeVoterKind(item.voterKind);
+        voteHistory.push({
+          id: item.id.slice(0, 64),
+          pollId: item.pollId,
+          optionId: item.optionId,
+          ...(typeof item.previousOptionId === 'string' && VALID_OPTION_ID_RE.test(item.previousOptionId)
+            ? { previousOptionId: item.previousOptionId }
+            : {}),
+          action: item.action === 'switched' ? 'switched' : 'cast',
+          voterKind,
+          voterLabel: sanitizeVoterLabel(item.voterLabel, voterKind),
+          votedAt:
+            typeof item.votedAt === 'string' && !Number.isNaN(Date.parse(item.votedAt))
+              ? item.votedAt
+              : new Date().toISOString(),
+        });
+      }
+    }
+
+    return { ipHashSecret, polls, voteHistory };
   } catch {
     return fallback;
   }
 }
 
-function persistStoreToFile(storeFile: string, store: PollVoteStoreData): void {
+function persistStoreToFile(storeFile: string, store: PollVoteStoreData): number {
   try {
     const dir = path.dirname(storeFile);
     fs.mkdirSync(dir, { recursive: true });
     const tmpFile = `${storeFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
     fs.renameSync(tmpFile, storeFile);
+    return fs.statSync(storeFile).mtimeMs;
   } catch {
     // Non-fatal in ephemeral environments; in-memory store stays active
+    return 0;
   }
 }
 
@@ -351,6 +435,7 @@ export type CastIpVoteResult =
       myVoteOptionId: string;
       optionCounts: Record<string, number>;
       totalVotes: number;
+      voteEvent: PollVoteActivityRecord;
     }
   | {
       ok: false;
@@ -368,24 +453,55 @@ export function createPollVoteStore(options?: {
   let storeInstance: PollVoteStoreData | null = null;
 
   const getStore = (): PollVoteStoreData => {
+    const getFileMtime = (): number => {
+      if (!shouldPersist) return 0;
+      try {
+        return fs.existsSync(storeFile) ? fs.statSync(storeFile).mtimeMs : 0;
+      } catch {
+        return 0;
+      }
+    };
+
     if (!options?.storeFile && !options?.secretOverride) {
-      if (!globalThis.__tuPollVoteStore) {
+      const diskMtime = getFileMtime();
+      const cachedMtime = globalThis.__tuPollVoteStoreMtimeMs ?? 0;
+      if (!globalThis.__tuPollVoteStore || (diskMtime > 0 && diskMtime !== cachedMtime)) {
         globalThis.__tuPollVoteStore = loadStoreFromFile(storeFile);
+        globalThis.__tuPollVoteStoreMtimeMs = getFileMtime();
+      }
+      if (!Array.isArray(globalThis.__tuPollVoteStore.voteHistory)) {
+        globalThis.__tuPollVoteStore.voteHistory = [];
       }
       return globalThis.__tuPollVoteStore;
     }
     if (!storeInstance) {
       storeInstance = shouldPersist
         ? loadStoreFromFile(storeFile)
-        : { ipHashSecret: generateSecret(), polls: {} };
+        : { ipHashSecret: generateSecret(), polls: {}, voteHistory: [] };
     }
     return storeInstance;
   };
 
   const persist = (store: PollVoteStoreData): void => {
     if (shouldPersist) {
-      persistStoreToFile(storeFile, store);
+      const nextMtime = persistStoreToFile(storeFile, store);
+      if (!options?.storeFile && !options?.secretOverride && nextMtime > 0) {
+        globalThis.__tuPollVoteStoreMtimeMs = nextMtime;
+      }
     }
+  };
+
+  const getRecentPollVotesSnapshot = (
+    pollId?: string,
+    limit = 60
+  ): PollVoteActivityRecord[] => {
+    const store = getStore();
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(limit || 60)));
+    const cleanPollId = pollId && VALID_ID_RE.test(pollId) ? pollId : null;
+    const filtered = cleanPollId
+      ? store.voteHistory.filter((item) => item.pollId === cleanPollId)
+      : store.voteHistory;
+    return filtered.slice(0, safeLimit).map((item) => ({ ...item }));
   };
 
   const getPublicPollStateForVoter = (
@@ -393,6 +509,7 @@ export function createPollVoteStore(options?: {
   ): {
     tallies: Record<string, PublicPollTally>;
     myVotes: Record<string, string>;
+    recentVotes: PollVoteActivityRecord[];
   } => {
     const store = getStore();
     const secret = resolveEffectiveSecret(store, process.env, options?.secretOverride);
@@ -416,7 +533,11 @@ export function createPollVoteStore(options?: {
       }
     }
 
-    return { tallies, myVotes };
+    return {
+      tallies,
+      myVotes,
+      recentVotes: getRecentPollVotesSnapshot(undefined, 60),
+    };
   };
 
   const getAllTalliesSnapshot = (): Record<string, PublicPollTally> => {
@@ -481,6 +602,7 @@ export function createPollVoteStore(options?: {
     }
 
     let changed = false;
+    let previousOptionId: string | undefined;
     let deduplicated = false;
 
     if (matchedVoteIds.length > 0) {
@@ -538,6 +660,7 @@ export function createPollVoteStore(options?: {
         };
       }
 
+      previousOptionId = existingOptionId;
       record.votesById[canonicalVoteId] = optionId;
       changed = true;
     } else {
@@ -555,10 +678,26 @@ export function createPollVoteStore(options?: {
     record.optionCounts = derived.optionCounts;
     record.totalVotes = derived.totalVotes;
     syncLegacyIpMirror(record);
-    record.updatedAt = new Date().toISOString();
+    const updatedAt = new Date().toISOString();
+    record.updatedAt = updatedAt;
+
+    const voterKind = sanitizeVoterKind(identity.voterKind, identity);
+    const voteEvent: PollVoteActivityRecord = {
+      id: generateActivityId(),
+      pollId,
+      optionId,
+      ...(changed && previousOptionId && VALID_OPTION_ID_RE.test(previousOptionId)
+        ? { previousOptionId }
+        : {}),
+      action: changed ? 'switched' : 'cast',
+      voterKind,
+      voterLabel: sanitizeVoterLabel(identity.voterLabel, voterKind),
+      votedAt: updatedAt,
+    };
+
+    store.voteHistory = [voteEvent, ...store.voteHistory].slice(0, MAX_VOTE_HISTORY);
 
     persist(store);
-    const updatedAt = record.updatedAt;
     const result: CastIpVoteResult = {
       ok: true,
       changed,
@@ -566,6 +705,7 @@ export function createPollVoteStore(options?: {
       myVoteOptionId: optionId,
       optionCounts: { ...record.optionCounts },
       totalVotes: record.totalVotes,
+      voteEvent: { ...voteEvent },
     };
 
     if (!options?.storeFile && !options?.secretOverride) {
@@ -575,6 +715,7 @@ export function createPollVoteStore(options?: {
         optionCounts: { ...record.optionCounts },
         totalVotes: record.totalVotes,
         updatedAt,
+        voteEvent: { ...voteEvent },
       });
     }
 
@@ -584,8 +725,12 @@ export function createPollVoteStore(options?: {
   const resetPollVotesInStore = (pollId: string): void => {
     if (!VALID_ID_RE.test(pollId)) return;
     const store = getStore();
-    if (store.polls[pollId]) {
+    const hadHistory = store.voteHistory.some((item) => item.pollId === pollId);
+    if (store.polls[pollId] || hadHistory) {
       delete store.polls[pollId];
+      if (hadHistory) {
+        store.voteHistory = store.voteHistory.filter((item) => item.pollId !== pollId);
+      }
       persist(store);
     }
     if (!options?.storeFile && !options?.secretOverride) {
@@ -602,6 +747,7 @@ export function createPollVoteStore(options?: {
   return {
     getPublicPollStateForVoter,
     getAllTalliesSnapshot,
+    getRecentPollVotesSnapshot,
     castPollVote,
     resetPollVotesInStore,
   };
@@ -638,6 +784,13 @@ const defaultStore = createPollVoteStore();
 
 export function getAllPollTalliesSnapshot(): Record<string, PublicPollTally> {
   return defaultStore.getAllTalliesSnapshot();
+}
+
+export function getRecentPollVotesSnapshot(
+  pollId?: string,
+  limit = 60
+): PollVoteActivityRecord[] {
+  return defaultStore.getRecentPollVotesSnapshot(pollId, limit);
 }
 
 export function getPublicPollStateForVoter(identity: VoterIdentityInput) {

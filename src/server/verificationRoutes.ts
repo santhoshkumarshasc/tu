@@ -565,6 +565,13 @@ const adminUpdateVerificationConfigSchema = z.object({
     .trim()
     .optional()
     .refine((v) => !v || HEX_COLOR_RE.test(v), 'Invalid verified notification embed color.'),
+  leaderboardSyncEnabled: z.boolean().optional(),
+  leaderboardSyncIntervalSeconds: z.number().int().min(15).max(3600).optional(),
+  leaderboardMaxPlayers: z.number().int().min(0).max(5000).optional(),
+  leaderboardBalancePlaceholder: z.string().trim().max(64).optional(),
+  leaderboardBuildsPlaceholder: z.string().trim().max(64).optional(),
+  leaderboardEventsPlaceholder: z.string().trim().max(64).optional(),
+  leaderboardClanPlaceholder: z.string().trim().max(64).optional(),
   pluginSecret: z
     .string()
     .trim()
@@ -688,6 +695,17 @@ export interface VerificationRoutesDeps {
       minecraftPluginSecret?: string;
     }
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  getLastVerifiedNotifyStatus?: () => {
+    attemptedAt: string;
+    minecraftName: string;
+    channelAttempted: boolean;
+    channelOk: boolean | null;
+    channelError?: string;
+    webhookAttempted: boolean;
+    webhookOk: boolean | null;
+    webhookError?: string;
+    overallOk: boolean;
+  } | null;
   onPlayerVerifiedWebhook?: (params: {
     minecraftName: string;
     edition: 'java' | 'bedrock';
@@ -789,6 +807,13 @@ export function registerVerificationAndOAuthRoutes(
       titleMethod: settings.titleMethod,
       customVerifiedMessage: settings.customVerifiedMessage,
       customUnverifiedPrompt: settings.customUnverifiedPrompt,
+      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
+      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
+      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
+      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
+      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
+      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
+      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
     };
   }
 
@@ -827,6 +852,13 @@ export function registerVerificationAndOAuthRoutes(
       verifiedNotifyEmbedTitle:
         settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}',
       verifiedNotifyEmbedColor: settings.verifiedNotifyEmbedColor || '#047857',
+      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
+      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
+      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
+      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
+      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
+      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
+      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
     };
   }
 
@@ -1821,6 +1853,11 @@ export function registerVerificationAndOAuthRoutes(
         notifyEmbedTitle: settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}',
         notifyEmbedColor: settings.verifiedNotifyEmbedColor || '#047857',
         webhookEnabled: settings.verifiedWebhookEnabled,
+      }).catch((err) => {
+        console.warn(
+          '[verification] Verified player Discord notification rejected:',
+          err instanceof Error ? err.message : 'unknown error'
+        );
       });
     }
 
@@ -1904,6 +1941,8 @@ export function registerVerificationAndOAuthRoutes(
     res.json({
       ok: true,
       count: lb.entries.length,
+      uniquePlayers: lb.uniquePlayers,
+      categoryCounts: lb.categoryCounts,
       entries: lb.entries,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
@@ -1948,6 +1987,13 @@ export function registerVerificationAndOAuthRoutes(
       titleMethod: settings.titleMethod,
       customVerifiedMessage: settings.customVerifiedMessage,
       customUnverifiedPrompt: settings.customUnverifiedPrompt,
+      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
+      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
+      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
+      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
+      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
+      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
+      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
       pluginVersion: PLUGIN_VERSION,
       verifyUrl,
     });
@@ -2162,6 +2208,8 @@ export function registerVerificationAndOAuthRoutes(
     res.json({
       ok: true,
       count: lb.entries.length,
+      uniquePlayers: lb.uniquePlayers,
+      categoryCounts: lb.categoryCounts,
       entries: lb.entries,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
@@ -2183,9 +2231,12 @@ export function registerVerificationAndOAuthRoutes(
     res.json({
       ok: true,
       count: saved.entries.length,
+      uniquePlayers: saved.uniquePlayers,
+      categoryCounts: saved.categoryCounts,
       updatedCount: saved.updatedCount,
       categories: saved.categoriesUpdated,
       seasonLabel: saved.seasonLabel,
+      serverName: saved.serverName,
       syncedAt: saved.syncedAt,
     });
   });
@@ -2258,8 +2309,12 @@ export function registerVerificationAndOAuthRoutes(
       pendingCodeCount: pendingCodes.length,
       leaderboardSyncedAt: lb.syncedAt,
       leaderboardSyncedCount: lb.entries.length,
+      leaderboardUniquePlayers: lb.uniquePlayers,
+      leaderboardCategoryCounts: lb.categoryCounts,
+      leaderboardServerName: lb.serverName,
       lastCloudSavedAt: syncMeta.lastCloudSavedAt,
       lastServerResyncAt: syncMeta.lastServerResyncAt,
+      lastVerifiedNotifyStatus: deps.getLastVerifiedNotifyStatus?.() ?? null,
     });
   });
 

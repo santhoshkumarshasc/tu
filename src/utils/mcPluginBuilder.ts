@@ -26,6 +26,13 @@ export interface PluginBundleConfig {
   titleMethod: 'skript' | 'minimessage' | 'vanilla';
   customVerifiedMessage: string;
   customUnverifiedPrompt: string;
+  leaderboardSyncEnabled?: boolean;
+  leaderboardSyncIntervalSeconds?: number;
+  leaderboardMaxPlayers?: number;
+  leaderboardBalancePlaceholder?: string;
+  leaderboardBuildsPlaceholder?: string;
+  leaderboardEventsPlaceholder?: string;
+  leaderboardClanPlaceholder?: string;
 }
 
 export interface BundleFileEntry {
@@ -823,9 +830,9 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     msgPrompt = getConfig().getString("messages.unverified-prompt", "${escapeJavaString(cfg.customUnverifiedPrompt || 'Run /verify or open {URL} to link your Discord account.')}");
     msgChatBlocked = getConfig().getString("messages.chat-blocked", "<red>[VERIFY]</red> <white>Please verify your Discord account before chatting: <yellow>/{CMD}</yellow>");
     msgCommandBlocked = getConfig().getString("messages.command-blocked", "<red>[VERIFY]</red> <white>Please verify your Discord account first using <yellow>/{CMD}</yellow>");
-    leaderboardSyncEnabled = getConfig().getBoolean("leaderboard-sync.enabled", true);
-    leaderboardSyncIntervalSeconds = Math.max(15, Math.min(3600, getConfig().getInt("leaderboard-sync.interval-seconds", 120)));
-    leaderboardMaxPlayers = Math.max(1, Math.min(100, getConfig().getInt("leaderboard-sync.max-players", 25)));
+    leaderboardSyncEnabled = getConfig().getBoolean("leaderboard-sync.enabled", ${cfg.leaderboardSyncEnabled !== false ? 'true' : 'false'});
+    leaderboardSyncIntervalSeconds = Math.max(15, Math.min(3600, getConfig().getInt("leaderboard-sync.interval-seconds", ${Math.max(15, Math.min(3600, Math.round(cfg.leaderboardSyncIntervalSeconds ?? 120)))})));
+    leaderboardMaxPlayers = Math.max(0, Math.min(5000, getConfig().getInt("leaderboard-sync.max-players", ${Math.max(0, Math.min(5000, Math.round(cfg.leaderboardMaxPlayers ?? 0)))})));
   }
 
   private boolean effShowTitleOnJoin() {
@@ -1158,14 +1165,14 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       OfflinePlayer[] offline = Bukkit.getOfflinePlayers();
       Arrays.sort(offline, Comparator.comparingLong(OfflinePlayer::getLastSeen).reversed());
       for (OfflinePlayer op : offline) {
-        if (candidates.size() >= leaderboardMaxPlayers) break;
+        if (leaderboardMaxPlayers > 0 && candidates.size() >= leaderboardMaxPlayers) break;
         if (op.getName() != null && !op.getName().isBlank()) {
           candidates.add(op);
         }
       }
 
       for (OfflinePlayer op : candidates) {
-        if (rows.size() >= leaderboardMaxPlayers) break;
+        if (leaderboardMaxPlayers > 0 && rows.size() >= leaderboardMaxPlayers) break;
         if (op.getUniqueId() == null || !seen.add(op.getUniqueId())) continue;
         String name = op.getName();
         if (name == null || name.isBlank()) continue;
@@ -1681,7 +1688,19 @@ messages:
   verified: "${escapeYamlDoubleQuoted(cfg.customVerifiedMessage || 'Account linked to Discord @{DISCORD}!')}"
   unverified-prompt: "${escapeYamlDoubleQuoted(cfg.customUnverifiedPrompt || 'Run /verify or open {URL} to link your Discord account.')}"
   chat-blocked: "<red>[VERIFY]</red> <white>Please verify your Discord account before chatting: <yellow>/{CMD}</yellow>"
-  command-blocked: "<red>[VERIFY]</red> <white>Please verify your Discord account first using <yellow>/{CMD}</yellow>"`;
+  command-blocked: "<red>[VERIFY]</red> <white>Please verify your Discord account first using <yellow>/{CMD}</yellow>"
+
+# Automatic leaderboard sync (playtime, kills, builds, Vault economy balance, optional PAPI)
+leaderboard-sync:
+  enabled: ${cfg.leaderboardSyncEnabled !== false ? 'true' : 'false'}
+  interval-seconds: ${Math.max(15, Math.min(3600, Math.round(cfg.leaderboardSyncIntervalSeconds ?? 120)))}
+  # 0 = full server roster
+  max-players: ${Math.max(0, Math.min(5000, Math.round(cfg.leaderboardMaxPlayers ?? 0)))}
+  placeholders:
+    balance: "${escapeYamlDoubleQuoted(cfg.leaderboardBalancePlaceholder || '')}"
+    builds: "${escapeYamlDoubleQuoted(cfg.leaderboardBuildsPlaceholder || '')}"
+    events: "${escapeYamlDoubleQuoted(cfg.leaderboardEventsPlaceholder || '')}"
+    clan: "${escapeYamlDoubleQuoted(cfg.leaderboardClanPlaceholder || '')}"`;
 }
 
 export function buildPluginYml(cfg: PluginBundleConfig): string {
@@ -1889,6 +1908,15 @@ export function buildUserConfigJson(
     messages: {
       verified: cfg.customVerifiedMessage,
       unverifiedPrompt: cfg.customUnverifiedPrompt,
+    },
+    leaderboardSync: {
+      enabled: cfg.leaderboardSyncEnabled !== false,
+      intervalSeconds: Math.max(15, Math.min(3600, Math.round(cfg.leaderboardSyncIntervalSeconds ?? 120))),
+      maxPlayers: Math.max(0, Math.min(5000, Math.round(cfg.leaderboardMaxPlayers ?? 0))),
+      balancePlaceholder: cfg.leaderboardBalancePlaceholder || '',
+      buildsPlaceholder: cfg.leaderboardBuildsPlaceholder || '',
+      eventsPlaceholder: cfg.leaderboardEventsPlaceholder || '',
+      clanPlaceholder: cfg.leaderboardClanPlaceholder || '',
     },
   };
   return JSON.stringify(payload, null, 2);

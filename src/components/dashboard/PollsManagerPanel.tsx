@@ -49,6 +49,7 @@ import { normalizePollCustomSlug } from '../../validation/schemas';
 import { EmojiPickerButton } from '../EmojiPickerButton';
 import { ImageUploadField } from '../ImageUploadField';
 import { PollCard } from '../PollCard';
+import { PollDiscordAlertCard, announceNewPollToDiscord } from './PollDiscordAlertCard';
 
 interface PollsManagerPanelProps {
   polls: CommunityPoll[];
@@ -350,6 +351,13 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
         setStatusMessage(`Updated poll "${draft.question.trim()}".`);
       } else {
         await createCommunityPoll(payload);
+        if (payload.status === 'active') {
+          void announceNewPollToDiscord({
+            slug: payload.customSlug || undefined,
+            question: payload.question.trim(),
+            options: payload.options.map((o) => o.label.trim()).filter(Boolean),
+          });
+        }
         setStatusMessage(`Published new poll "${draft.question.trim()}" to the public portal.`);
       }
       setEditorOpen(false);
@@ -491,6 +499,9 @@ export const PollsManagerPanel: React.FC<PollsManagerPanelProps> = ({
           {errorMessage}
         </div>
       )}
+
+      {/* SEPARATE POLL ALERT DISCORD CONFIG */}
+      <PollDiscordAlertCard />
 
       {/* POLL CREATOR / CUSTOM DESIGN EDITOR + LIVE INTERACTIVE PREVIEW */}
       {editorOpen && (

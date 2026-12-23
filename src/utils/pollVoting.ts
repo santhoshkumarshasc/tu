@@ -1,3 +1,16 @@
+export type PollVoterKind = 'google' | 'discord' | 'web';
+
+export interface PollVoteActivityItem {
+  id: string;
+  pollId: string;
+  optionId: string;
+  previousOptionId?: string;
+  action: 'cast' | 'switched';
+  voterKind: PollVoterKind;
+  voterLabel: string;
+  votedAt: string;
+}
+
 export interface PollTallySnapshotEntry {
   optionCounts: Record<string, number>;
   totalVotes: number;
@@ -9,6 +22,7 @@ export interface PollTallyUpdateEvent {
   optionCounts: Record<string, number>;
   totalVotes: number;
   updatedAt?: string;
+  voteEvent?: PollVoteActivityItem;
 }
 
 export function canSelectPollOption(params: {
@@ -100,4 +114,55 @@ export function applyLivePollTallyPatch(
           : 0,
     },
   };
+}
+
+export function mergeLivePollVoteActivity(
+  prev: PollVoteActivityItem[],
+  incoming: PollVoteActivityItem[],
+  limit = 100
+): PollVoteActivityItem[] {
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(limit || 100)));
+  const byId = new Map<string, PollVoteActivityItem>();
+  for (const item of [...incoming, ...prev]) {
+    if (!item || !item.id || !item.pollId || !item.optionId) continue;
+    if (!byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => Date.parse(b.votedAt) - Date.parse(a.votedAt))
+    .slice(0, safeLimit);
+}
+
+export function applyLivePollVoteActivityEvent(
+  prev: PollVoteActivityItem[],
+  event: PollTallyUpdateEvent,
+  limit = 100
+): PollVoteActivityItem[] {
+  if (!event || !event.pollId) return prev;
+  if (event.type === 'reset') {
+    return prev.filter((item) => item.pollId !== event.pollId);
+  }
+  if (!event.voteEvent) return prev;
+  return mergeLivePollVoteActivity(prev, [event.voteEvent], limit);
+}
+
+export function formatOptionVoteSummary(count: number, pct: number): string {
+  const safeCount = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  const safePct = Math.min(100, Math.max(0, Math.round(Number.isFinite(pct) ? pct : 0)));
+  return `${safeCount.toLocaleString()} ${safeCount === 1 ? 'vote' : 'votes'} · ${safePct}%`;
+}
+
+export function formatRelativeVoteTime(iso: string, nowMs = Date.now()): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return 'Just now';
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 10) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
 }

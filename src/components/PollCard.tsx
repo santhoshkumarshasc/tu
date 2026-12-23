@@ -15,6 +15,7 @@ import type { CommunityPoll } from '../types';
 import { isSafePollActionLinkUrl } from '../validation/schemas';
 import {
   canSelectPollOption,
+  formatOptionVoteSummary,
   reconcilePendingOptionAfterSync,
   resolveNextPendingOption,
 } from '../utils/pollVoting';
@@ -586,9 +587,10 @@ export const PollCard: React.FC<PollCardProps> = ({
                     )}
                     {showResults && (
                       <span
-                        className={`font-mono text-xs sm:text-sm font-extrabold tabular-nums ${primaryTextClass}`}
+                        data-testid={`poll-option-count-${opt.id}`}
+                        className={`font-mono text-[11px] sm:text-xs font-extrabold tabular-nums whitespace-nowrap ${primaryTextClass}`}
                       >
-                        {pct}%
+                        {formatOptionVoteSummary(count, pct)}
                       </span>
                     )}
                   </div>

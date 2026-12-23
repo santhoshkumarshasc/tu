@@ -7,13 +7,18 @@ export interface SyncedLeaderboardStoreData {
   serverName: string;
   syncedAt: string | null;
   entries: LeaderboardEntry[];
+  uniquePlayers: number;
+  categoryCounts: Record<LeaderboardCategory, number>;
 }
 
 export interface UpsertLeaderboardResult {
   entries: LeaderboardEntry[];
   updatedCount: number;
+  uniquePlayers: number;
+  categoryCounts: Record<LeaderboardCategory, number>;
   categoriesUpdated: LeaderboardCategory[];
   seasonLabel: string;
+  serverName: string;
   syncedAt: string;
 }
 
@@ -21,8 +26,8 @@ const DATA_DIR = process.env.VERCEL
   ? path.resolve('/tmp', '.data')
   : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'mc-leaderboard.json');
-const MAX_SYNCED_ENTRIES = 600;
-const MAX_ENTRIES_PER_PAYLOAD = 300;
+const MAX_SYNCED_ENTRIES = 5000;
+const MAX_ENTRIES_PER_PAYLOAD = 1000;
 
 declare global {
   var __tuMcLeaderboardStore: SyncedLeaderboardStoreData | undefined;
@@ -37,12 +42,45 @@ const DEFAULT_UNITS: Record<LeaderboardCategory, string> = {
   Events: 'wins',
 };
 
+function summarizeLeaderboardEntries(entries: LeaderboardEntry[]): {
+  uniquePlayers: number;
+  categoryCounts: Record<LeaderboardCategory, number>;
+} {
+  const players = new Set<string>();
+  const categoryCounts: Record<LeaderboardCategory, number> = {
+    Balance: 0,
+    Playtime: 0,
+    Kills: 0,
+    Builds: 0,
+    Events: 0,
+  };
+  for (const entry of entries) {
+    const cleanIgn = entry.ign.trim().toLowerCase();
+    if (cleanIgn) players.add(cleanIgn);
+    if (entry.category in categoryCounts) {
+      categoryCounts[entry.category] += 1;
+    }
+  }
+  return {
+    uniquePlayers: players.size,
+    categoryCounts,
+  };
+}
+
 function createInitialStore(): SyncedLeaderboardStoreData {
   return {
     seasonLabel: '',
     serverName: '',
     syncedAt: null,
     entries: [],
+    uniquePlayers: 0,
+    categoryCounts: {
+      Balance: 0,
+      Playtime: 0,
+      Kills: 0,
+      Builds: 0,
+      Events: 0,
+    },
   };
 }
 
@@ -135,11 +173,14 @@ function loadStoreFromDisk(): SyncedLeaderboardStoreData {
           .slice(0, MAX_SYNCED_ENTRIES)
       : [];
 
+    const summary = summarizeLeaderboardEntries(entries);
     return {
       seasonLabel: sanitizeOptionalText(parsed.seasonLabel, 64) || '',
       serverName: sanitizeOptionalText(parsed.serverName, 64) || '',
       syncedAt: typeof parsed.syncedAt === 'string' && parsed.syncedAt ? parsed.syncedAt : null,
       entries,
+      uniquePlayers: summary.uniquePlayers,
+      categoryCounts: summary.categoryCounts,
     };
   } catch {
     return fallback;
@@ -338,6 +379,8 @@ export interface ParsedLeaderboardPayload {
   entries: LeaderboardEntry[];
   mode: 'replace' | 'merge';
   replaceAll: boolean;
+  batchIndex?: number;
+  batchTotal?: number;
   seasonLabel?: string;
   serverName?: string;
   explicitTopCategory?: LeaderboardCategory | null;
@@ -378,6 +421,14 @@ export function normalizeMinecraftLeaderboardPayload(
   const modeRaw = typeof obj.mode === 'string' ? obj.mode.trim().toLowerCase() : '';
   const mode: 'replace' | 'merge' = modeRaw === 'merge' ? 'merge' : 'replace';
   const replaceAll = obj.replaceAll === true;
+  const rawBatchIndex =
+    typeof obj.batchIndex === 'number' && Number.isFinite(obj.batchIndex)
+      ? Math.max(0, Math.floor(obj.batchIndex))
+      : undefined;
+  const rawBatchTotal =
+    typeof obj.batchTotal === 'number' && Number.isFinite(obj.batchTotal)
+      ? Math.max(1, Math.floor(obj.batchTotal))
+      : undefined;
 
   const collected: LeaderboardEntry[] = [];
 
@@ -447,6 +498,8 @@ export function normalizeMinecraftLeaderboardPayload(
       entries: Array.from(deduped.values()),
       mode,
       replaceAll,
+      ...(rawBatchIndex !== undefined ? { batchIndex: rawBatchIndex } : {}),
+      ...(rawBatchTotal !== undefined ? { batchTotal: rawBatchTotal } : {}),
       seasonLabel,
       serverName,
       explicitTopCategory: topCategory,
@@ -474,10 +527,11 @@ export function upsertSyncedLeaderboard(payload: ParsedLeaderboardPayload): Upse
   }
 
   let nextEntries: LeaderboardEntry[];
+  const isSubsequentBatch = payload.batchIndex !== undefined && payload.batchIndex > 0;
 
-  if (payload.replaceAll) {
+  if (payload.replaceAll && !isSubsequentBatch) {
     nextEntries = [...payload.entries];
-  } else if (payload.mode === 'replace') {
+  } else if (payload.mode === 'replace' && !isSubsequentBatch) {
     const untouched = store.entries.filter((item) => !touchedCategories.has(item.category));
     nextEntries = [...untouched, ...payload.entries];
   } else {
@@ -497,25 +551,34 @@ export function upsertSyncedLeaderboard(payload: ParsedLeaderboardPayload): Upse
   });
 
   store.entries = nextEntries.slice(0, MAX_SYNCED_ENTRIES);
+  const summary = summarizeLeaderboardEntries(store.entries);
+  store.uniquePlayers = summary.uniquePlayers;
+  store.categoryCounts = summary.categoryCounts;
   store.syncedAt = nowIso;
   persistStore(store);
 
   return {
     entries: [...store.entries],
     updatedCount: payload.entries.length,
+    uniquePlayers: summary.uniquePlayers,
+    categoryCounts: summary.categoryCounts,
     categoriesUpdated: Array.from(touchedCategories),
     seasonLabel: store.seasonLabel,
+    serverName: store.serverName,
     syncedAt: nowIso,
   };
 }
 
 export function getSyncedLeaderboard(): SyncedLeaderboardStoreData {
   const store = getStore();
+  const summary = summarizeLeaderboardEntries(store.entries);
   return {
     seasonLabel: store.seasonLabel,
     serverName: store.serverName,
     syncedAt: store.syncedAt,
     entries: [...store.entries],
+    uniquePlayers: summary.uniquePlayers,
+    categoryCounts: summary.categoryCounts,
   };
 }
 

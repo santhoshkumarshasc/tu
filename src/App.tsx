@@ -701,13 +701,15 @@ export function App() {
     };
   }, [publicPolls.length, adminPolls.length, user?.uid]);
 
-  // Live Vote Data Sync via Server-Sent Events + tab visibility/focus resync
+  const hasAnyPolls = publicPolls.length > 0 || adminPolls.length > 0;
+
+  // Live Vote Data Sync via Server-Sent Events + fallback resync + tab visibility/focus resync
   useEffect(() => {
-    if (publicPolls.length === 0 && adminPolls.length === 0) return;
+    if (!hasAnyPolls) return;
 
     const unsubscribeStream = subscribeToLivePollStream({
       onSnapshot: (tallies) => {
-        setPollTallies((prev) => ({ ...prev, ...tallies }));
+        setPollTallies(tallies);
       },
       onUpdate: (patch) => {
         setPollTallies((prev) => applyLivePollTallyPatch(prev, patch));
@@ -739,7 +741,7 @@ export function App() {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [publicPolls.length, adminPolls.length]);
+  }, [hasAnyPolls]);
 
   const navigateTo = (nextView: ViewMode) => {
     setAuthError(null);

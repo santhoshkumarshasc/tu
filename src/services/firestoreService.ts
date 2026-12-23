@@ -3760,23 +3760,71 @@ export function subscribeToLivePollStream(callbacks: {
   onReconnect?: () => void;
 }): () => void {
   if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
-    return () => {};
+    const fallbackTimer =
+      typeof window !== 'undefined' && callbacks.onReconnect
+        ? window.setInterval(() => callbacks.onReconnect?.(), 10_000)
+        : null;
+    return () => {
+      if (fallbackTimer !== null) {
+        window.clearInterval(fallbackTimer);
+      }
+    };
   }
 
   let closed = false;
   let source: EventSource | null = null;
   let reconnectTimer: number | null = null;
+  let fallbackPollTimer: number | null = null;
   let hasConnectedOnce = false;
+  let reconnectAttempts = 0;
+
+  const stopFallbackPoll = () => {
+    if (fallbackPollTimer !== null) {
+      window.clearInterval(fallbackPollTimer);
+      fallbackPollTimer = null;
+    }
+  };
+
+  const startFallbackPoll = () => {
+    if (closed || !callbacks.onReconnect || fallbackPollTimer !== null) return;
+    fallbackPollTimer = window.setInterval(() => {
+      if (!closed) {
+        callbacks.onReconnect?.();
+      }
+    }, 10_000);
+  };
+
+  const scheduleReconnect = () => {
+    if (closed) return;
+    if (source) {
+      source.close();
+      source = null;
+    }
+    startFallbackPoll();
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+    }
+    const delayMs = Math.min(15_000, 2000 * Math.pow(1.5, Math.min(reconnectAttempts, 6)));
+    reconnectAttempts += 1;
+    reconnectTimer = window.setTimeout(connect, delayMs);
+  };
 
   const connect = () => {
     if (closed) return;
+    if (source) {
+      source.close();
+      source = null;
+    }
     try {
       source = new EventSource('/api/polls/stream');
     } catch {
+      scheduleReconnect();
       return;
     }
 
     source.addEventListener('open', () => {
+      reconnectAttempts = 0;
+      stopFallbackPoll();
       if (hasConnectedOnce) {
         callbacks.onReconnect?.();
       }
@@ -3808,14 +3856,8 @@ export function subscribeToLivePollStream(callbacks: {
     });
 
     source.onerror = () => {
-      if (source && source.readyState === EventSource.CLOSED && !closed) {
-        source.close();
-        source = null;
-        if (reconnectTimer !== null) {
-          window.clearTimeout(reconnectTimer);
-        }
-        reconnectTimer = window.setTimeout(connect, 4000);
-      }
+      if (closed) return;
+      scheduleReconnect();
     };
   };
 
@@ -3823,8 +3865,10 @@ export function subscribeToLivePollStream(callbacks: {
 
   return () => {
     closed = true;
+    stopFallbackPoll();
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
     if (source) {
       source.close();

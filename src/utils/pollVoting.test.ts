@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyLivePollTallyPatch,
+  applyLivePollVoteActivityEvent,
   canSelectPollOption,
+  formatOptionVoteSummary,
   reconcilePendingOptionAfterSync,
   resolveNextPendingOption,
 } from './pollVoting';
@@ -137,4 +139,38 @@ test('applyLivePollTallyPatch updates and resets live poll tallies immutably', (
     totalVotes: 0,
   });
   assert.deepEqual(reset.poll_1, { optionCounts: {}, totalVotes: 0 });
+});
+
+test('formatOptionVoteSummary formats live vote counts and percentages cleanly', () => {
+  assert.equal(formatOptionVoteSummary(0, 0), '0 votes · 0%');
+  assert.equal(formatOptionVoteSummary(1, 25), '1 vote · 25%');
+  assert.equal(formatOptionVoteSummary(12, 75), '12 votes · 75%');
+  assert.equal(formatOptionVoteSummary(-3, 140), '0 votes · 100%');
+});
+
+test('applyLivePollVoteActivityEvent appends votes and clears entries on reset', () => {
+  const afterCast = applyLivePollVoteActivityEvent([], {
+    type: 'vote',
+    pollId: 'poll_1',
+    optionCounts: { opt_1: 1 },
+    totalVotes: 1,
+    voteEvent: {
+      id: 've_1',
+      pollId: 'poll_1',
+      optionId: 'opt_1',
+      action: 'cast',
+      voterKind: 'web',
+      voterLabel: 'Web Voter · #AAAA',
+      votedAt: '2026-12-23T01:00:00.000Z',
+    },
+  });
+  assert.equal(afterCast.length, 1);
+
+  const afterReset = applyLivePollVoteActivityEvent(afterCast, {
+    type: 'reset',
+    pollId: 'poll_1',
+    optionCounts: {},
+    totalVotes: 0,
+  });
+  assert.equal(afterReset.length, 0);
 });
