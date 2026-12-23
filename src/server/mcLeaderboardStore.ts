@@ -2,23 +2,17 @@ import fs from 'fs';
 import path from 'path';
 import type { LeaderboardCategory, LeaderboardEntry } from '../types.js';
 
-export type LeaderboardCategoryCounts = Record<LeaderboardCategory, number>;
-
 export interface SyncedLeaderboardStoreData {
   seasonLabel: string;
   serverName: string;
   syncedAt: string | null;
   entries: LeaderboardEntry[];
-  uniquePlayers?: number;
-  categoryCounts?: LeaderboardCategoryCounts;
 }
 
 export interface UpsertLeaderboardResult {
   entries: LeaderboardEntry[];
   updatedCount: number;
   categoriesUpdated: LeaderboardCategory[];
-  uniquePlayers: number;
-  categoryCounts: LeaderboardCategoryCounts;
   seasonLabel: string;
   syncedAt: string;
 }
@@ -27,8 +21,8 @@ const DATA_DIR = process.env.VERCEL
   ? path.resolve('/tmp', '.data')
   : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'mc-leaderboard.json');
-const MAX_SYNCED_ENTRIES = 10000;
-const MAX_ENTRIES_PER_PAYLOAD = 2500;
+const MAX_SYNCED_ENTRIES = 600;
+const MAX_ENTRIES_PER_PAYLOAD = 300;
 
 declare global {
   var __tuMcLeaderboardStore: SyncedLeaderboardStoreData | undefined;
@@ -340,37 +334,10 @@ function extractEntriesFromRow(
   return out;
 }
 
-export function computeLeaderboardMeta(entries: LeaderboardEntry[]): {
-  uniquePlayers: number;
-  categoryCounts: LeaderboardCategoryCounts;
-} {
-  const players = new Set<string>();
-  const categoryCounts: LeaderboardCategoryCounts = {
-    Balance: 0,
-    Playtime: 0,
-    Kills: 0,
-    Builds: 0,
-    Events: 0,
-  };
-  for (const entry of entries) {
-    const ignKey = (entry.ign || '').trim().toLowerCase();
-    if (ignKey) players.add(ignKey);
-    if (entry.category in categoryCounts) {
-      categoryCounts[entry.category] += 1;
-    }
-  }
-  return {
-    uniquePlayers: players.size,
-    categoryCounts,
-  };
-}
-
 export interface ParsedLeaderboardPayload {
   entries: LeaderboardEntry[];
   mode: 'replace' | 'merge';
   replaceAll: boolean;
-  batchIndex?: number;
-  batchTotal?: number;
   seasonLabel?: string;
   serverName?: string;
   explicitTopCategory?: LeaderboardCategory | null;
@@ -409,19 +376,8 @@ export function normalizeMinecraftLeaderboardPayload(
   const seasonLabel = sanitizeOptionalText(obj.seasonLabel ?? obj.season, 64);
   const serverName = sanitizeOptionalText(obj.serverName ?? obj.server, 64);
   const modeRaw = typeof obj.mode === 'string' ? obj.mode.trim().toLowerCase() : '';
-  const batchIndexRaw = toFiniteNonNegative(obj.batchIndex ?? obj.chunkIndex);
-  const batchTotalRaw = toFiniteNonNegative(obj.batchTotal ?? obj.totalChunks);
-  const batchIndex = batchIndexRaw !== null ? Math.floor(batchIndexRaw) : undefined;
-  const batchTotal = batchTotalRaw !== null && batchTotalRaw >= 1 ? Math.floor(batchTotalRaw) : undefined;
-
-  // If chunk > 0 in a multi-batch full-server sync, automatically merge into the snapshot started by batch 0
-  const isContinuationBatch = typeof batchIndex === 'number' && batchIndex > 0;
-  const mode: 'replace' | 'merge' = isContinuationBatch
-    ? 'merge'
-    : modeRaw === 'merge'
-    ? 'merge'
-    : 'replace';
-  const replaceAll = !isContinuationBatch && obj.replaceAll === true;
+  const mode: 'replace' | 'merge' = modeRaw === 'merge' ? 'merge' : 'replace';
+  const replaceAll = obj.replaceAll === true;
 
   const collected: LeaderboardEntry[] = [];
 
@@ -491,8 +447,6 @@ export function normalizeMinecraftLeaderboardPayload(
       entries: Array.from(deduped.values()),
       mode,
       replaceAll,
-      ...(batchIndex !== undefined ? { batchIndex } : {}),
-      ...(batchTotal !== undefined ? { batchTotal } : {}),
       seasonLabel,
       serverName,
       explicitTopCategory: topCategory,
@@ -546,42 +500,36 @@ export function upsertSyncedLeaderboard(payload: ParsedLeaderboardPayload): Upse
   store.syncedAt = nowIso;
   persistStore(store);
 
-  const meta = computeLeaderboardMeta(store.entries);
-
   return {
     entries: [...store.entries],
     updatedCount: payload.entries.length,
     categoriesUpdated: Array.from(touchedCategories),
-    uniquePlayers: meta.uniquePlayers,
-    categoryCounts: meta.categoryCounts,
     seasonLabel: store.seasonLabel,
     syncedAt: nowIso,
   };
 }
 
-export function getSyncedLeaderboard(): SyncedLeaderboardStoreData & {
-  uniquePlayers: number;
-  categoryCounts: LeaderboardCategoryCounts;
-} {
+export function getSyncedLeaderboard(): SyncedLeaderboardStoreData {
   const store = getStore();
-  const meta = computeLeaderboardMeta(store.entries);
   return {
     seasonLabel: store.seasonLabel,
     serverName: store.serverName,
     syncedAt: store.syncedAt,
     entries: [...store.entries],
-    uniquePlayers: meta.uniquePlayers,
-    categoryCounts: meta.categoryCounts,
   };
 }
 
-export function clearSyncedLeaderboard(): SyncedLeaderboardStoreData {
+export function clearSyncedLeaderboard(): { clearedCount: number } {
+  const existing = getStore();
+  const clearedCount = existing.entries.length;
   const fresh = createInitialStore();
   globalThis.__tuMcLeaderboardStore = fresh;
   persistStore(fresh);
-  return fresh;
+  return { clearedCount };
 }
 
 export function clearSyncedLeaderboardForTests(): void {
-  clearSyncedLeaderboard();
+  const fresh = createInitialStore();
+  globalThis.__tuMcLeaderboardStore = fresh;
+  persistStore(fresh);
 }

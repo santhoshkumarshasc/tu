@@ -175,3 +175,26 @@ test('collapses duplicate legacy voteIds belonging to same voter and migrates vo
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('getAllTalliesSnapshot exposes tallies cleanly per poll store instance', () => {
+  const store = createPollVoteStore({ persist: false, secretOverride: 'test-poll-stream-secret-123' });
+  const empty = store.getAllTalliesSnapshot();
+  assert.deepEqual(empty, {});
+
+  const castRes = store.castPollVote({
+    pollId: 'poll_live_1',
+    optionId: 'opt_a',
+    identity: { rawClientIp: '203.0.113.44', voterToken: 'live_stream_token_123456' },
+    validOptionIds: OPTIONS,
+    allowChangeVote: true,
+  });
+  assert.equal(castRes.ok, true);
+
+  const snap = store.getAllTalliesSnapshot();
+  assert.equal(snap.poll_live_1?.totalVotes, 1);
+  assert.equal(snap.poll_live_1?.optionCounts.opt_a, 1);
+
+  store.resetPollVotesInStore('poll_live_1');
+  const afterReset = store.getAllTalliesSnapshot();
+  assert.equal(afterReset.poll_live_1, undefined);
+});

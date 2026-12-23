@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 import {
+  clearSyncedLeaderboard,
   clearSyncedLeaderboardForTests,
   getSyncedLeaderboard,
   normalizeLeaderboardCategory,
@@ -128,6 +129,10 @@ test('upsertSyncedLeaderboard merges, replaces touched categories, and sorts des
   const balanceRows = snapshot.entries.filter((e) => e.category === 'Balance');
   assert.equal(balanceRows.length, 2);
   assert.equal(balanceRows[0]?.ign, 'PlayerB');
+
+  const cleared = clearSyncedLeaderboard();
+  assert.equal(cleared.clearedCount, 4);
+  assert.equal(getSyncedLeaderboard().entries.length, 0);
 });
 
 test('resolveVerifyCodeSigningKey keeps tokens verifiable using persisted pluginSecretFallback', () => {

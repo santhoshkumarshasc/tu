@@ -26,13 +26,6 @@ export interface PluginBundleConfig {
   titleMethod: 'skript' | 'minimessage' | 'vanilla';
   customVerifiedMessage: string;
   customUnverifiedPrompt: string;
-  leaderboardSyncEnabled?: boolean;
-  leaderboardSyncIntervalSeconds?: number;
-  leaderboardMaxPlayers?: number;
-  leaderboardBalancePlaceholder?: string;
-  leaderboardBuildsPlaceholder?: string;
-  leaderboardEventsPlaceholder?: string;
-  leaderboardClanPlaceholder?: string;
 }
 
 export interface BundleFileEntry {
@@ -52,7 +45,7 @@ export type PluginArtifactId =
   | 'github_workflow'
   | 'readme_md';
 
-export const PLUGIN_VERSION = '3.3.0';
+export const PLUGIN_VERSION = '3.2.0';
 
 export function sanitizeCommandName(raw: string): string {
   return (
@@ -246,6 +239,36 @@ function tuBoolSetting(key: text, fallback: boolean) :: boolean:
       return {tu::cfg::%{_key}%}
   return {_fallback}
 
+function tuSyncLeaderboard(notifyTarget: text):
+  clear {_entries::*}
+  set {_count} to 0
+  loop all players:
+    if {_count} >= 25:
+      stop loop
+    set {_u} to "%uuid of loop-player%"
+    set {_kills} to {tu::kills::%{_u}%} ? 0
+    set {_builds} to {tu::builds::%{_u}%} ? 0
+    set {_mins} to {tu::playmins::%{_u}%} ? 0
+    set {_hrs} to round(({_mins} / 60) * 10) / 10
+    set {_safeName} to tuEscapeJson("%name of loop-player%")
+    if {_hrs} + {_kills} + {_builds} > 0:
+      add 1 to {_count}
+      set {_entries::%{_count}%} to "{""ign"":""%{_safeName}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}"
+  if {_count} is 0:
+    stop
+  set {_joined} to join {_entries::*} with ","
+  set {_body} to "{""mode"":""merge"",""entries"":[%{_joined}%]}"
+  send a "POST" request to "{@api_base}/api/minecraft/leaderboard" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
+  set {_res} to last http response
+  if status code of {_res} is 200:
+    if {_notifyTarget} is not "":
+      if {_notifyTarget} is "console":
+        send "&a[VERIFY] Synced %{_count}% player leaderboard stats to website." to console
+      else:
+        set {_p} to {_notifyTarget} parsed as player
+        if {_p} is online:
+          send "&a[VERIFY] Synced %{_count}% player leaderboard stats to website." to {_p}
+
 function tuAnnounceVerified(p: player, discordUser: text, syncedNick: text):
   delete {tu::unverified::%uuid of {_p}%}
   set {tu::verified::%uuid of {_p}%} to true
@@ -375,8 +398,21 @@ on command:
             cancel event
             send "&c[VERIFY] &fPlease verify your account first with &e/${cleanCmd}&f." to player
 
+on death of player:
+  if attacker is a player:
+    add 1 to {tu::kills::%uuid of attacker%}
+
+on place:
+  if player is a player:
+    add 1 to {tu::builds::%uuid of player%}
+
+every 60 seconds:
+  loop all players:
+    add 1 to {tu::playmins::%uuid of loop-player%}
+
 every 120 seconds:
   tuResyncVerifiedUsers("")
+  tuSyncLeaderboard("")
 
 every ${pollSeconds} seconds:
   loop all players:
@@ -398,7 +434,8 @@ command /${cleanCmd} [<text>]:${aliasesLine}
         send " &e/${cleanCmd} relink &7- Generate a fresh code to re-link Discord" to player
       if player has permission "{@perm_admin}":
         send " &e/${cleanCmd} info &7- Show active verification plugin config" to player
-        send " &e/${cleanCmd} sync &7- Sync config & verified users with Website" to player
+        send " &e/${cleanCmd} leaderboard &7- Push online leaderboard stats now" to player
+        send " &e/${cleanCmd} sync &7- Sync config, leaderboard & verified users with Website" to player
       stop
     if arg-1 is "info":
       if player does not have permission "{@perm_admin}":
@@ -410,13 +447,20 @@ command /${cleanCmd} [<text>]:${aliasesLine}
       send "&7Join Title: &f%tuBoolSetting("showTitleOnJoin", {@auto_title_on_join})% &7| Sounds: &f%tuBoolSetting("enableSounds", {@enable_sounds})%" to player
       send "&7Chat Lock: &f%tuBoolSetting("requireVerifyForChat", {@require_verify_for_chat})% &7| Cmd Lock: &f%tuBoolSetting("blockCommandsWhileUnverified", {@block_commands_while_unverified})%" to player
       stop
+    if arg-1 is "leaderboard" or "lb":
+      if player does not have permission "{@perm_admin}":
+        send "&cYou do not have permission to push leaderboard stats." to player
+        stop
+      tuSyncLeaderboard("%name of player%")
+      stop
     if arg-1 is "sync" or "reload":
       if player does not have permission "{@perm_admin}":
         send "&cYou do not have permission to sync verification config." to player
         stop
       tuSyncRemoteConfig()
       tuResyncVerifiedUsers("%name of player%")
-      send "&a[VERIFY] Synced remote verification settings & user roster from {@api_base}." to player
+      tuSyncLeaderboard("%name of player%")
+      send "&a[VERIFY] Synced remote verification settings, leaderboard stats & roster with {@api_base}." to player
       stop
     if arg-1 is "check" or "status":
       send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of player%&uuid=%uuid of player%" with headers "Authorization: Bearer {@api_secret}"
@@ -461,7 +505,6 @@ import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
-import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.Sound;
 import org.bukkit.Statistic;
@@ -469,6 +512,7 @@ import org.bukkit.command.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -478,7 +522,6 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -511,11 +554,15 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private final Set<String> rewardedUuids = ConcurrentHashMap.newKeySet();
   private final Set<String> cachedVerifiedNames = ConcurrentHashMap.newKeySet();
   private final Set<String> cachedVerifiedUuids = ConcurrentHashMap.newKeySet();
+  private final Map<String, Long> buildsByUuid = new ConcurrentHashMap<>();
+  private final AtomicBoolean leaderboardStatsDirty = new AtomicBoolean(false);
 
   private File rewardsFile;
   private YamlConfiguration rewardsYaml;
   private File verifiedCacheFile;
   private YamlConfiguration verifiedCacheYaml;
+  private File leaderboardStatsFile;
+  private YamlConfiguration leaderboardStatsYaml;
 
   // Local config.yml defaults
   private String apiBase;
@@ -541,18 +588,6 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private boolean leaderboardSyncEnabled;
   private int leaderboardSyncIntervalSeconds;
   private int leaderboardMaxPlayers;
-  private int leaderboardBatchSize;
-  private boolean collectBuildsFromBlocks;
-  private String leaderboardServerName;
-  private String lbBalancePlaceholder;
-  private String lbBuildsPlaceholder;
-  private String lbEventsPlaceholder;
-  private String lbClanPlaceholder;
-
-  // Optional reflection hooks (Vault Economy + PlaceholderAPI, zero compile dependencies)
-  private volatile Object vaultEconomy = null;
-  private volatile Method vaultGetBalanceOfflineMethod = null;
-  private volatile Method papiSetPlaceholdersMethod = null;
 
   // Live remote overrides synced from /api/minecraft/config
   private volatile Boolean remoteShowTitleOnJoin = null;
@@ -566,41 +601,19 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private volatile String remoteUnverifiedPrompt = null;
   private volatile String remoteNicknamePrefix = null;
   private volatile String remoteVerifyUrl = null;
-  private volatile Boolean remoteLeaderboardEnabled = null;
-  private volatile Integer remoteLeaderboardInterval = null;
-  private volatile Integer remoteLeaderboardMaxPlayers = null;
-  private volatile String remoteLbBalancePlaceholder = null;
-  private volatile String remoteLbBuildsPlaceholder = null;
-  private volatile String remoteLbEventsPlaceholder = null;
-  private volatile String remoteLbClanPlaceholder = null;
-  private volatile int lastSyncedLeaderboardPlayers = 0;
   private volatile boolean leaderboard404Suppressed = false;
-  private final AtomicBoolean leaderboardSyncInFlight = new AtomicBoolean(false);
   private BukkitTask pollTask;
   private BukkitTask fastBurstTask;
   private BukkitTask resyncTask;
   private BukkitTask leaderboardTask;
-
-  private static final Material[] BUILD_STAT_MATERIALS = new Material[] {
-      Material.COBBLESTONE,
-      Material.STONE,
-      Material.OAK_PLANKS,
-      Material.SPRUCE_PLANKS,
-      Material.STONE_BRICKS,
-      Material.DEEPSLATE_BRICKS,
-      Material.BRICKS,
-      Material.GLASS,
-      Material.QUARTZ_BLOCK,
-      Material.WHITE_CONCRETE
-  };
 
   @Override
   public void onEnable() {
     saveDefaultConfig();
     loadRewardsData();
     loadVerifiedCache();
+    loadLeaderboardStats();
     loadLocalConfig();
-    setupOptionalIntegrations();
 
     getServer().getPluginManager().registerEvents(this, this);
     PluginCommand cmd = getCommand(commandName);
@@ -616,7 +629,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     startFastBurstTask();
     startResyncTask();
     startLeaderboardTask();
-    getLogger().info("TamilUlagamVerify v${PLUGIN_VERSION} enabled (full leaderboard + fast poll) -> " + apiBase);
+    getLogger().info("TamilUlagamVerify v${PLUGIN_VERSION} enabled (fast poll + leaderboard sync) -> " + apiBase);
   }
 
   @Override
@@ -628,6 +641,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     httpPool.shutdownNow();
     saveRewardsData();
     saveVerifiedCache();
+    saveLeaderboardStats();
     pendingPlayers.clear();
     verifiedPlayers.clear();
     fastBurstUntil.clear();
@@ -697,6 +711,67 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     }
   }
 
+  private void loadLeaderboardStats() {
+    leaderboardStatsFile = new File(getDataFolder(), "leaderboard-stats.yml");
+    if (!leaderboardStatsFile.exists()) {
+      getDataFolder().mkdirs();
+      try {
+        leaderboardStatsFile.createNewFile();
+      } catch (IOException ex) {
+        getLogger().warning("Could not create leaderboard-stats.yml: " + ex.getMessage());
+      }
+    }
+    leaderboardStatsYaml = YamlConfiguration.loadConfiguration(leaderboardStatsFile);
+    buildsByUuid.clear();
+    org.bukkit.configuration.ConfigurationSection sec = leaderboardStatsYaml.getConfigurationSection("builds");
+    if (sec != null) {
+      for (String key : sec.getKeys(false)) {
+        long val = sec.getLong(key, 0L);
+        if (val > 0L) {
+          buildsByUuid.put(key.toLowerCase(Locale.ROOT), val);
+        }
+      }
+    }
+    leaderboardStatsDirty.set(false);
+  }
+
+  private synchronized void saveLeaderboardStats() {
+    if (leaderboardStatsYaml == null || leaderboardStatsFile == null) return;
+    for (Map.Entry<String, Long> entry : buildsByUuid.entrySet()) {
+      leaderboardStatsYaml.set("builds." + entry.getKey(), entry.getValue());
+    }
+    try {
+      leaderboardStatsYaml.save(leaderboardStatsFile);
+      leaderboardStatsDirty.set(false);
+    } catch (IOException ex) {
+      getLogger().warning("Could not save leaderboard-stats.yml: " + ex.getMessage());
+    }
+  }
+
+  private Double tryReadVaultBalance(OfflinePlayer op) {
+    try {
+      Class<?> econClass = Class.forName("net.milkbowl.vault.economy.Economy");
+      RegisteredServiceProvider<?> rsp = getServer().getServicesManager().getRegistration(econClass);
+      if (rsp == null) return null;
+      Object econ = rsp.getProvider();
+      if (econ == null) return null;
+      java.lang.reflect.Method hasAccount = econClass.getMethod("hasAccount", OfflinePlayer.class);
+      Object hasRes = hasAccount.invoke(econ, op);
+      if (!(hasRes instanceof Boolean) || !((Boolean) hasRes)) return null;
+      java.lang.reflect.Method getBalance = econClass.getMethod("getBalance", OfflinePlayer.class);
+      Object balRes = getBalance.invoke(econ, op);
+      if (balRes instanceof Number n) {
+        double d = n.doubleValue();
+        if (Double.isFinite(d) && d >= 0) {
+          return Math.round(d * 10.0) / 10.0;
+        }
+      }
+    } catch (ClassNotFoundException ignored) {
+      // Vault plugin not installed; skip balance category gracefully
+    } catch (Throwable ignored) {}
+    return null;
+  }
+
   private void markPlayerCachedVerified(String playerName, UUID uuid) {
     boolean changed = false;
     if (playerName != null && !playerName.isBlank()) {
@@ -748,106 +823,9 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     msgPrompt = getConfig().getString("messages.unverified-prompt", "${escapeJavaString(cfg.customUnverifiedPrompt || 'Run /verify or open {URL} to link your Discord account.')}");
     msgChatBlocked = getConfig().getString("messages.chat-blocked", "<red>[VERIFY]</red> <white>Please verify your Discord account before chatting: <yellow>/{CMD}</yellow>");
     msgCommandBlocked = getConfig().getString("messages.command-blocked", "<red>[VERIFY]</red> <white>Please verify your Discord account first using <yellow>/{CMD}</yellow>");
-    leaderboardSyncEnabled = getConfig().getBoolean("leaderboard-sync.enabled", ${cfg.leaderboardSyncEnabled !== false ? 'true' : 'false'});
-    leaderboardSyncIntervalSeconds = Math.max(15, Math.min(3600, getConfig().getInt("leaderboard-sync.interval-seconds", ${Math.max(15, Math.min(3600, cfg.leaderboardSyncIntervalSeconds ?? 120))})));
-    leaderboardMaxPlayers = Math.max(0, Math.min(5000, getConfig().getInt("leaderboard-sync.max-players", ${Math.max(0, Math.min(5000, cfg.leaderboardMaxPlayers ?? 0))})));
-    leaderboardBatchSize = Math.max(25, Math.min(500, getConfig().getInt("leaderboard-sync.batch-size", 150)));
-    collectBuildsFromBlocks = getConfig().getBoolean("leaderboard-sync.collect-builds-from-blocks", true);
-    leaderboardServerName = getConfig().getString("leaderboard-sync.server-name", "").trim();
-    lbBalancePlaceholder = getConfig().getString("leaderboard-sync.placeholders.balance", "${escapeJavaString(cfg.leaderboardBalancePlaceholder || '')}").trim();
-    lbBuildsPlaceholder = getConfig().getString("leaderboard-sync.placeholders.builds", "${escapeJavaString(cfg.leaderboardBuildsPlaceholder || '')}").trim();
-    lbEventsPlaceholder = getConfig().getString("leaderboard-sync.placeholders.events", "${escapeJavaString(cfg.leaderboardEventsPlaceholder || '')}").trim();
-    lbClanPlaceholder = getConfig().getString("leaderboard-sync.placeholders.clan", "${escapeJavaString(cfg.leaderboardClanPlaceholder || '')}").trim();
-  }
-
-  private void setupOptionalIntegrations() {
-    vaultEconomy = null;
-    vaultGetBalanceOfflineMethod = null;
-    papiSetPlaceholdersMethod = null;
-    try {
-      if (getServer().getPluginManager().isPluginEnabled("Vault")) {
-        Class<?> ecoClass = Class.forName("net.milkbowl.vault.economy.Economy");
-        RegisteredServiceProvider<?> rsp = getServer().getServicesManager().getRegistration(ecoClass);
-        if (rsp != null && rsp.getProvider() != null) {
-          vaultEconomy = rsp.getProvider();
-          vaultGetBalanceOfflineMethod = ecoClass.getMethod("getBalance", OfflinePlayer.class);
-          getLogger().info("Hooked Vault Economy for Balance leaderboard sync.");
-        }
-      }
-    } catch (Throwable ignored) {}
-    try {
-      if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-        Class<?> papiClass = Class.forName("me.clip.placeholderapi.PlaceholderAPI");
-        papiSetPlaceholdersMethod = papiClass.getMethod("setPlaceholders", OfflinePlayer.class, String.class);
-        getLogger().info("Hooked PlaceholderAPI for custom Balance/Builds/Events/Clan stats.");
-      }
-    } catch (Throwable ignored) {}
-  }
-
-  private boolean effLeaderboardEnabled() {
-    return (respectRemoteConfig && remoteLeaderboardEnabled != null) ? remoteLeaderboardEnabled : leaderboardSyncEnabled;
-  }
-
-  private int effLeaderboardIntervalSeconds() {
-    return (respectRemoteConfig && remoteLeaderboardInterval != null) ? remoteLeaderboardInterval : leaderboardSyncIntervalSeconds;
-  }
-
-  private int effLeaderboardMaxPlayers() {
-    return (respectRemoteConfig && remoteLeaderboardMaxPlayers != null) ? remoteLeaderboardMaxPlayers : leaderboardMaxPlayers;
-  }
-
-  private String effLbPlaceholder(String remoteVal, String localVal) {
-    if (respectRemoteConfig && remoteVal != null && !remoteVal.isBlank()) return remoteVal;
-    return localVal == null ? "" : localVal;
-  }
-
-  private double resolveVaultBalance(OfflinePlayer op) {
-    if (vaultEconomy == null || vaultGetBalanceOfflineMethod == null) return -1.0;
-    try {
-      Object val = vaultGetBalanceOfflineMethod.invoke(vaultEconomy, op);
-      if (val instanceof Number n) {
-        double d = n.doubleValue();
-        return Double.isFinite(d) && d >= 0 ? Math.round(d * 10.0) / 10.0 : -1.0;
-      }
-    } catch (Throwable ignored) {}
-    return -1.0;
-  }
-
-  private double resolvePapiNumber(OfflinePlayer op, String placeholder) {
-    if (papiSetPlaceholdersMethod == null || placeholder == null || placeholder.isBlank()) return -1.0;
-    try {
-      Object rawObj = papiSetPlaceholdersMethod.invoke(null, op, placeholder);
-      if (rawObj == null) return -1.0;
-      String raw = String.valueOf(rawObj).trim();
-      if (raw.isEmpty() || raw.equalsIgnoreCase(placeholder) || (raw.startsWith("%") && raw.endsWith("%"))) return -1.0;
-      raw = raw.replaceAll("\\u00A7[0-9a-fA-Fk-oK-OrRxX]", "").replaceAll("<[^>]+>", "").trim();
-      String lower = raw.toLowerCase(Locale.ROOT);
-      double multiplier = 1.0;
-      if (lower.endsWith("k")) { multiplier = 1_000.0; lower = lower.substring(0, lower.length() - 1); }
-      else if (lower.endsWith("m")) { multiplier = 1_000_000.0; lower = lower.substring(0, lower.length() - 1); }
-      else if (lower.endsWith("b")) { multiplier = 1_000_000_000.0; lower = lower.substring(0, lower.length() - 1); }
-      String numeric = lower.replaceAll("[^0-9.]", "");
-      if (numeric.isEmpty()) return -1.0;
-      double parsed = Double.parseDouble(numeric) * multiplier;
-      return Double.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 10.0) / 10.0 : -1.0;
-    } catch (Throwable ignored) {
-      return -1.0;
-    }
-  }
-
-  private String resolvePapiText(OfflinePlayer op, String placeholder) {
-    if (papiSetPlaceholdersMethod == null || placeholder == null || placeholder.isBlank()) return "";
-    try {
-      Object rawObj = papiSetPlaceholdersMethod.invoke(null, op, placeholder);
-      if (rawObj == null) return "";
-      String raw = String.valueOf(rawObj).trim();
-      if (raw.isEmpty() || raw.equalsIgnoreCase(placeholder) || (raw.startsWith("%") && raw.endsWith("%"))) return "";
-      raw = raw.replaceAll("\\u00A7[0-9a-fA-Fk-oK-OrRxX]", "").replaceAll("<[^>]+>", "").trim();
-      if (raw.equalsIgnoreCase("none") || raw.equalsIgnoreCase("null") || raw.equals("-")) return "";
-      return raw.length() > 40 ? raw.substring(0, 40) : raw;
-    } catch (Throwable ignored) {
-      return "";
-    }
+    leaderboardSyncEnabled = getConfig().getBoolean("leaderboard-sync.enabled", true);
+    leaderboardSyncIntervalSeconds = Math.max(15, Math.min(3600, getConfig().getInt("leaderboard-sync.interval-seconds", 120)));
+    leaderboardMaxPlayers = Math.max(1, Math.min(100, getConfig().getInt("leaderboard-sync.max-players", 25)));
   }
 
   private boolean effShowTitleOnJoin() {
@@ -1155,9 +1133,8 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       leaderboardTask.cancel();
       leaderboardTask = null;
     }
-    int intervalSec = effLeaderboardIntervalSeconds();
-    if (!effLeaderboardEnabled() || intervalSec <= 0) return;
-    long ticks = intervalSec * 20L;
+    if (!leaderboardSyncEnabled || leaderboardSyncIntervalSeconds <= 0) return;
+    long ticks = leaderboardSyncIntervalSeconds * 20L;
     leaderboardTask = getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
       syncLeaderboardAsync(null, false);
     }, 100L, ticks);
@@ -1167,170 +1144,100 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     if (forceReset) {
       leaderboard404Suppressed = false;
     }
-    if ((!forceReset && !effLeaderboardEnabled()) || leaderboard404Suppressed) {
-      if (notifyTarget != null) {
-        notifyTarget.sendMessage(mm.deserialize("<yellow>[VERIFY] Leaderboard sync is disabled in config."));
-      }
-      return;
-    }
-    if (!leaderboardSyncInFlight.compareAndSet(false, true)) {
-      if (notifyTarget != null) {
-        notifyTarget.sendMessage(mm.deserialize("<yellow>[VERIFY] A full leaderboard sync is already running..."));
-      }
-      return;
-    }
+    if (!leaderboardSyncEnabled || leaderboard404Suppressed) return;
 
-    // Snapshot full server player stats safely on the main thread before batching HTTP uploads
+    // Snapshot player stats on the main server thread safely before posting over HTTP
     getServer().getScheduler().runTask(this, () -> {
-      try {
-        int maxPlayers = effLeaderboardMaxPlayers(); // 0 = Full server roster
-        String balPh = effLbPlaceholder(remoteLbBalancePlaceholder, lbBalancePlaceholder);
-        String bldPh = effLbPlaceholder(remoteLbBuildsPlaceholder, lbBuildsPlaceholder);
-        String evtPh = effLbPlaceholder(remoteLbEventsPlaceholder, lbEventsPlaceholder);
-        String clnPh = effLbPlaceholder(remoteLbClanPlaceholder, lbClanPlaceholder);
+      if (leaderboardStatsDirty.get()) {
+        saveLeaderboardStats();
+      }
+      JsonArray rows = new JsonArray();
+      Set<UUID> seen = new HashSet<>();
 
-        List<OfflinePlayer> candidates = new ArrayList<>(Bukkit.getOnlinePlayers());
-        OfflinePlayer[] offline = Bukkit.getOfflinePlayers();
-        Arrays.sort(offline, Comparator.comparingLong(OfflinePlayer::getLastSeen).reversed());
-        Collections.addAll(candidates, offline);
-
-        List<JsonObject> collected = new ArrayList<>();
-        Set<UUID> seen = new HashSet<>();
-
-        for (OfflinePlayer op : candidates) {
-          if (maxPlayers > 0 && collected.size() >= maxPlayers) break;
-          if (op.getUniqueId() == null || !seen.add(op.getUniqueId())) continue;
-          String name = op.getName();
-          if (name == null || name.isBlank()) continue;
-
-          int playTicks = 0;
-          int kills = 0;
-          try {
-            playTicks = Math.max(0, op.getStatistic(Statistic.PLAY_ONE_MINUTE));
-          } catch (Exception ignored) {}
-          try {
-            kills = Math.max(0, op.getStatistic(Statistic.PLAYER_KILLS));
-          } catch (Exception ignored) {}
-
-          double playtimeHours = Math.round((playTicks / 72000.0) * 10.0) / 10.0;
-
-          double balance = resolvePapiNumber(op, balPh);
-          if (balance < 0) balance = resolveVaultBalance(op);
-
-          double builds = resolvePapiNumber(op, bldPh);
-          if (builds < 0 && collectBuildsFromBlocks) {
-            long placedSum = 0L;
-            for (Material mat : BUILD_STAT_MATERIALS) {
-              try {
-                placedSum += Math.max(0, op.getStatistic(Statistic.USE_ITEM, mat));
-              } catch (Exception ignored) {}
-            }
-            if (placedSum > 0) builds = (double) placedSum;
-          }
-
-          double events = resolvePapiNumber(op, evtPh);
-          String clan = resolvePapiText(op, clnPh);
-
-          boolean hasAnyStat = playtimeHours > 0 || kills > 0 || balance > 0 || builds > 0 || events > 0;
-          if (!hasAnyStat) continue;
-
-          JsonObject row = new JsonObject();
-          row.addProperty("ign", name);
-          row.addProperty("playtimeHours", playtimeHours);
-          row.addProperty("kills", kills);
-          if (balance >= 0) row.addProperty("balance", balance);
-          if (builds >= 0) row.addProperty("builds", builds);
-          if (events >= 0) row.addProperty("events", events);
-          if (!clan.isEmpty()) row.addProperty("clan", clan);
-          collected.add(row);
+      List<OfflinePlayer> candidates = new ArrayList<>(Bukkit.getOnlinePlayers());
+      OfflinePlayer[] offline = Bukkit.getOfflinePlayers();
+      Arrays.sort(offline, Comparator.comparingLong(OfflinePlayer::getLastSeen).reversed());
+      for (OfflinePlayer op : offline) {
+        if (candidates.size() >= leaderboardMaxPlayers) break;
+        if (op.getName() != null && !op.getName().isBlank()) {
+          candidates.add(op);
         }
+      }
 
-        if (collected.isEmpty()) {
-          leaderboardSyncInFlight.set(false);
-          if (notifyTarget != null) {
-            notifyTarget.sendMessage(mm.deserialize("<yellow>[VERIFY] No player stats available to sync yet."));
-          }
-          return;
+      for (OfflinePlayer op : candidates) {
+        if (rows.size() >= leaderboardMaxPlayers) break;
+        if (op.getUniqueId() == null || !seen.add(op.getUniqueId())) continue;
+        String name = op.getName();
+        if (name == null || name.isBlank()) continue;
+
+        int playTicks = 0;
+        int kills = 0;
+        try {
+          playTicks = Math.max(0, op.getStatistic(Statistic.PLAY_ONE_MINUTE));
+        } catch (Exception ignored) {}
+        try {
+          kills = Math.max(0, op.getStatistic(Statistic.PLAYER_KILLS));
+        } catch (Exception ignored) {}
+
+        long builds = buildsByUuid.getOrDefault(op.getUniqueId().toString().toLowerCase(Locale.ROOT), 0L);
+        Double balance = tryReadVaultBalance(op);
+        double playtimeHours = Math.round((playTicks / 72000.0) * 10.0) / 10.0;
+        if (playtimeHours <= 0 && kills <= 0 && builds <= 0 && (balance == null || balance <= 0)) continue;
+
+        JsonObject row = new JsonObject();
+        row.addProperty("ign", name);
+        row.addProperty("playtimeTicks", playTicks);
+        row.addProperty("playtimeHours", playtimeHours);
+        row.addProperty("kills", kills);
+        row.addProperty("builds", builds);
+        if (balance != null) {
+          row.addProperty("balance", balance);
         }
+        rows.add(row);
+      }
 
-        String serverTitle = leaderboardServerName != null && !leaderboardServerName.isBlank()
-            ? leaderboardServerName
-            : getServer().getName();
-        int batchSize = Math.max(25, leaderboardBatchSize);
-        int totalBatches = Math.max(1, (int) Math.ceil(collected.size() / (double) batchSize));
-        int totalPlayersCount = collected.size();
+      if (rows.isEmpty()) {
+        if (notifyTarget != null) {
+          notifyTarget.sendMessage(mm.deserialize("<yellow>[VERIFY] No player stats (playtime/kills/builds/balance) available to sync yet."));
+        }
+        return;
+      }
 
-        getServer().getScheduler().runTaskAsynchronously(this, () -> {
-          try {
-            int syncedEntriesTotal = 0;
-            for (int b = 0; b < totalBatches; b++) {
-              int from = b * batchSize;
-              int to = Math.min(totalPlayersCount, from + batchSize);
-              JsonArray chunk = new JsonArray();
-              for (int i = from; i < to; i++) {
-                chunk.add(collected.get(i));
-              }
+      JsonObject payload = new JsonObject();
+      payload.addProperty("mode", "merge");
+      payload.add("entries", rows);
+      String jsonBody = payload.toString();
 
-              JsonObject payload = new JsonObject();
-              payload.addProperty("mode", b == 0 ? "replace" : "merge");
-              payload.addProperty("replaceAll", b == 0);
-              payload.addProperty("batchIndex", b);
-              payload.addProperty("batchTotal", totalBatches);
-              if (serverTitle != null && !serverTitle.isBlank()) {
-                payload.addProperty("serverName", serverTitle);
-              }
-              payload.add("entries", chunk);
-
-              HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/leaderboard"))
-                  .timeout(Duration.ofSeconds(Math.max(8, requestTimeoutSeconds)))
-                  .header("Content-Type", "application/json")
-                  .header("Authorization", "Bearer " + apiSecret)
-                  .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
-                  .build();
-              HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-              if (resp.statusCode() == 404) {
-                leaderboard404Suppressed = true;
-                getLogger().warning("POST /api/minecraft/leaderboard -> HTTP 404 (suppressing until /" + commandName + " sync).");
-                if (notifyTarget != null) {
-                  getServer().getScheduler().runTask(this, () ->
-                      notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Leaderboard API returned HTTP 404. Update the website and run /" + commandName + " leaderboard.")));
-                }
-                return;
-              }
-              if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-                getLogger().warning("Leaderboard batch " + (b + 1) + "/" + totalBatches + " returned HTTP " + resp.statusCode());
-                if (notifyTarget != null) {
-                  int status = resp.statusCode();
-                  getServer().getScheduler().runTask(this, () ->
-                      notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Leaderboard sync failed on batch (HTTP " + status + ").")));
-                }
-                return;
-              }
-              try {
-                JsonObject resJson = JsonParser.parseString(resp.body()).getAsJsonObject();
-                if (resJson.has("count")) syncedEntriesTotal = resJson.get("count").getAsInt();
-              } catch (Exception ignored) {}
-              if (b + 1 < totalBatches) {
-                Thread.sleep(50L);
-              }
-            }
-
-            lastSyncedLeaderboardPlayers = totalPlayersCount;
-            final int finalEntries = syncedEntriesTotal;
+      getServer().getScheduler().runTaskAsynchronously(this, () -> {
+        try {
+          HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/leaderboard"))
+              .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+              .header("Content-Type", "application/json")
+              .header("Authorization", "Bearer " + apiSecret)
+              .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+              .build();
+          HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+          if (resp.statusCode() == 404) {
+            leaderboard404Suppressed = true;
+            getLogger().warning("POST /api/minecraft/leaderboard -> HTTP 404 (endpoint not on website yet; suppressing further 404 logs until /verify sync).");
             if (notifyTarget != null) {
               getServer().getScheduler().runTask(this, () ->
-                  notifyTarget.sendMessage(mm.deserialize("<green>[VERIFY] Full leaderboard synced: <yellow>" + totalPlayersCount + "</yellow> players (<aqua>" + finalEntries + "</aqua> stat entries across " + totalBatches + " batch" + (totalBatches == 1 ? "" : "es") + ").")));
+                  notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Leaderboard sync returned HTTP 404. Update the website and run /" + commandName + " sync.")));
             }
-          } catch (Exception ex) {
-            getLogger().warning("Leaderboard sync error: " + ex.getMessage());
-          } finally {
-            leaderboardSyncInFlight.set(false);
+            return;
           }
-        });
-      } catch (Throwable ex) {
-        leaderboardSyncInFlight.set(false);
-        getLogger().warning("Leaderboard snapshot error: " + ex.getMessage());
-      }
+          if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+            getLogger().warning("Leaderboard sync returned HTTP " + resp.statusCode());
+            return;
+          }
+          if (notifyTarget != null) {
+            getServer().getScheduler().runTask(this, () ->
+                notifyTarget.sendMessage(mm.deserialize("<green>[VERIFY] Synced " + rows.size() + " player leaderboard stats to website.")));
+          }
+        } catch (Exception ex) {
+          getLogger().warning("Leaderboard sync error: " + ex.getMessage());
+        }
+      });
     });
   }
 
@@ -1361,22 +1268,6 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
           if (obj.has("customUnverifiedPrompt")) remoteUnverifiedPrompt = obj.get("customUnverifiedPrompt").getAsString();
           if (obj.has("discordNicknamePrefix")) remoteNicknamePrefix = obj.get("discordNicknamePrefix").getAsString();
           if (obj.has("verifyUrl")) remoteVerifyUrl = obj.get("verifyUrl").getAsString();
-          if (obj.has("leaderboardSyncEnabled")) remoteLeaderboardEnabled = obj.get("leaderboardSyncEnabled").getAsBoolean();
-          if (obj.has("leaderboardSyncIntervalSeconds") && obj.get("leaderboardSyncIntervalSeconds").isJsonPrimitive()) {
-            int remInt = Math.max(15, Math.min(3600, obj.get("leaderboardSyncIntervalSeconds").getAsInt()));
-            boolean changed = remoteLeaderboardInterval == null || remoteLeaderboardInterval != remInt;
-            remoteLeaderboardInterval = remInt;
-            if (respectRemoteConfig && changed) {
-              getServer().getScheduler().runTask(this, this::startLeaderboardTask);
-            }
-          }
-          if (obj.has("leaderboardMaxPlayers") && obj.get("leaderboardMaxPlayers").isJsonPrimitive()) {
-            remoteLeaderboardMaxPlayers = Math.max(0, Math.min(5000, obj.get("leaderboardMaxPlayers").getAsInt()));
-          }
-          if (obj.has("leaderboardBalancePlaceholder")) remoteLbBalancePlaceholder = obj.get("leaderboardBalancePlaceholder").getAsString();
-          if (obj.has("leaderboardBuildsPlaceholder")) remoteLbBuildsPlaceholder = obj.get("leaderboardBuildsPlaceholder").getAsString();
-          if (obj.has("leaderboardEventsPlaceholder")) remoteLbEventsPlaceholder = obj.get("leaderboardEventsPlaceholder").getAsString();
-          if (obj.has("leaderboardClanPlaceholder")) remoteLbClanPlaceholder = obj.get("leaderboardClanPlaceholder").getAsString();
           if (obj.has("allowedCommandsWhileUnverified") && obj.get("allowedCommandsWhileUnverified").isJsonArray()) {
             Set<String> set = new HashSet<>();
             for (JsonElement el : obj.getAsJsonArray("allowedCommandsWhileUnverified")) {
@@ -1437,6 +1328,14 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     verifiedPlayers.remove(e.getPlayer().getUniqueId());
   }
 
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void onBlockPlace(BlockPlaceEvent e) {
+    if (!leaderboardSyncEnabled) return;
+    String key = e.getPlayer().getUniqueId().toString().toLowerCase(Locale.ROOT);
+    buildsByUuid.merge(key, 1L, Long::sum);
+    leaderboardStatsDirty.set(true);
+  }
+
   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
   public void onAsyncChat(AsyncChatEvent e) {
     if (!effRequireChat()) return;
@@ -1479,7 +1378,6 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
         return true;
       }
       loadLocalConfig();
-      setupOptionalIntegrations();
       startPollingTask();
       startResyncTask();
       startLeaderboardTask();
@@ -1494,7 +1392,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
         sender.sendMessage(mm.deserialize("<red>You do not have permission to push leaderboard stats."));
         return true;
       }
-      sender.sendMessage(mm.deserialize("<gray>[VERIFY] <white>Gathering full server leaderboard & pushing to portal..."));
+      sender.sendMessage(mm.deserialize("<gray>[VERIFY] <white>Gathering playtime, kills, builds & balance stats..."));
       syncLeaderboardAsync(sender, true);
       return true;
     }
@@ -1508,8 +1406,6 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       sender.sendMessage(mm.deserialize("<gray>API Base: <white>" + mm.escapeTags(apiBase)));
       sender.sendMessage(mm.deserialize("<gray>Join Title: <white>" + effShowTitleOnJoin() + " <gray>| Sounds: <white>" + effEnableSounds()));
       sender.sendMessage(mm.deserialize("<gray>Chat Lock: <white>" + effRequireChat() + " <gray>| Cmd Lock: <white>" + effBlockCommands()));
-      sender.sendMessage(mm.deserialize("<gray>Vault Eco: <white>" + (vaultEconomy != null) + " <gray>| PlaceholderAPI: <white>" + (papiSetPlaceholdersMethod != null)));
-      sender.sendMessage(mm.deserialize("<gray>Leaderboard Sync: <white>" + effLeaderboardEnabled() + " <gray>(Max: <white>" + (effLeaderboardMaxPlayers() == 0 ? "ALL" : effLeaderboardMaxPlayers()) + "<gray>, Last: <white>" + lastSyncedLeaderboardPlayers + "<gray>)"));
       sender.sendMessage(mm.deserialize("<gray>Prefix: <white>" + mm.escapeTags(remoteNicknamePrefix != null ? remoteNicknamePrefix : "n/a") + " <gray>| Rewards: <white>" + effRewardCommands().size()));
       return true;
     }
@@ -1520,7 +1416,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     }
 
     if (sub.equals("help") || sub.equals("?")) {
-      p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Usage: <yellow>/" + commandName + " <gray>[check|relink|help]"));
+      p.sendMessage(mm.deserialize("<green><bold>[VERIFY]</bold> <white>Usage: <yellow>/" + commandName + " <gray>[check|relink|leaderboard|help]"));
       return true;
     }
 
@@ -1761,21 +1657,11 @@ bedrock-prefix: "${escapeYamlDoubleQuoted(cfg.bedrockPrefix || '.')}"
 # HTTP client timeout in seconds
 request-timeout-seconds: 5
 
-# Periodic full server leaderboard sync (POST /api/minecraft/leaderboard)
-# Set max-players: 0 to sync EVERY player who has ever joined the server
+# Periodic live leaderboard sync (POST /api/minecraft/leaderboard)
 leaderboard-sync:
-  enabled: ${cfg.leaderboardSyncEnabled !== false ? 'true' : 'false'}
-  interval-seconds: ${Math.max(15, Math.min(3600, cfg.leaderboardSyncIntervalSeconds ?? 120))}
-  max-players: ${Math.max(0, Math.min(5000, cfg.leaderboardMaxPlayers ?? 0))}
-  batch-size: 150
-  collect-builds-from-blocks: true
-  server-name: ""
-  placeholders:
-    # Auto-detects Vault Economy if balance is blank; set any PlaceholderAPI placeholder below if desired
-    balance: "${escapeYamlDoubleQuoted(cfg.leaderboardBalancePlaceholder || '')}"
-    builds: "${escapeYamlDoubleQuoted(cfg.leaderboardBuildsPlaceholder || '')}"
-    events: "${escapeYamlDoubleQuoted(cfg.leaderboardEventsPlaceholder || '')}"
-    clan: "${escapeYamlDoubleQuoted(cfg.leaderboardClanPlaceholder || '')}"
+  enabled: true
+  interval-seconds: 120
+  max-players: 25
 
 # Optional restrictions for players who have NOT verified yet
 # Bypass permission: tamilulagam.verify.bypass
@@ -1814,14 +1700,14 @@ version: ${PLUGIN_VERSION}
 main: in.tamilulagam.verify.TamilUlagamVerify
 api-version: '1.21'
 author: TamilUlagam
-softdepend: [Vault, PlaceholderAPI]
-description: Links Minecraft Java & Bedrock accounts with Discord via Tamil Ulagam SMP portal and syncs full server leaderboards.
+description: Links Minecraft Java & Bedrock accounts with Discord via Tamil Ulagam SMP portal and syncs leaderboard stats.
 website: ${siteUrl}/verify
+softdepend: [Vault, PlaceholderAPI]
 
 commands:
   ${cleanCmd}:
-    description: Verify your Minecraft account with Discord or sync full server leaderboards.
-    usage: /${cleanCmd} [check|relink|leaderboard|reload|sync|info|help]${aliasesYaml}
+    description: Verify your Minecraft account with Discord, check status, or sync leaderboard stats.
+    usage: /${cleanCmd} [check|relink|leaderboard|sync|reload|info|help]${aliasesYaml}
     permission: tamilulagam.verify.use
 
 permissions:
@@ -1829,7 +1715,7 @@ permissions:
     description: Allows players to use /${cleanCmd}
     default: true
   tamilulagam.verify.admin:
-    description: Allows reloading config.yml, pushing /${cleanCmd} leaderboard, viewing /${cleanCmd} info, and syncing remote settings
+    description: Allows reloading config.yml, viewing /${cleanCmd} info, and syncing remote settings
     default: op
   tamilulagam.verify.bypass:
     description: Bypasses unverified chat and command restrictions
@@ -2000,17 +1886,6 @@ export function buildUserConfigJson(
       allowedCommandsWhileUnverified: sanitizeAllowedCommands(cfg.allowedCommandsWhileUnverified),
       verifiedRewardCommands: sanitizeRewardCommands(cfg.verifiedRewardCommands),
     },
-    leaderboardSync: {
-      enabled: cfg.leaderboardSyncEnabled !== false,
-      intervalSeconds: Math.max(15, Math.min(3600, cfg.leaderboardSyncIntervalSeconds ?? 120)),
-      maxPlayers: Math.max(0, Math.min(5000, cfg.leaderboardMaxPlayers ?? 0)),
-      placeholders: {
-        balance: cfg.leaderboardBalancePlaceholder || '',
-        builds: cfg.leaderboardBuildsPlaceholder || '',
-        events: cfg.leaderboardEventsPlaceholder || '',
-        clan: cfg.leaderboardClanPlaceholder || '',
-      },
-    },
     messages: {
       verified: cfg.customVerifiedMessage,
       unverifiedPrompt: cfg.customUnverifiedPrompt,
@@ -2062,9 +1937,8 @@ Edit \`plugins/TamilUlagamVerify/config.yml\` anytime, then run \`/${cleanCmd} r
 - \`/${cleanCmd}\` (\`tamilulagam.verify.use\`, default: true) — Get verification code & link
 - \`/${cleanCmd} check\` — Check verification status immediately
 - \`/${cleanCmd} relink\` — Issue a new code to switch Discord accounts (when enabled)
-- \`/${cleanCmd} leaderboard\` (\`tamilulagam.verify.admin\`, default: op) — Gather full server stats (Playtime, Kills, Vault Balance, Builds, Events) & push immediately to \`/leaderboard\`
-- \`/${cleanCmd} info\` (\`tamilulagam.verify.admin\`, default: op) — Show live config summary & Vault/PlaceholderAPI status
-- \`/${cleanCmd} reload\` / \`/${cleanCmd} sync\` (\`tamilulagam.verify.admin\`, default: op) — Reload \`config.yml\`, pull Admin Panel settings & resync \`verified-players.yml\` + full leaderboard
+- \`/${cleanCmd} info\` (\`tamilulagam.verify.admin\`, default: op) — Show live config summary
+- \`/${cleanCmd} reload\` / \`/${cleanCmd} sync\` (\`tamilulagam.verify.admin\`, default: op) — Reload \`config.yml\`, pull Admin Panel settings & resync \`verified-players.yml\`
 - \`tamilulagam.verify.bypass\` (default: op) — Bypass optional chat/command verification locks
 `;
 }
@@ -2076,7 +1950,7 @@ export function buildPluginCurlCommands(
   const includeSecret = options?.includeSecret !== false;
   const siteUrl = normalizeBaseUrl(cfg.siteUrl);
   const apiSecret = getEffectiveSecret(cfg, includeSecret);
-  return `# 1. Fetch live server & user config (title, TTL, prefix, sounds, locks, rewards, leaderboard sync)
+  return `# 1. Fetch live server & user config (title, TTL, prefix, sounds, locks, rewards)
 curl -H "Authorization: Bearer ${apiSecret}" \\
   "${siteUrl}/api/minecraft/config"
 
@@ -2094,11 +1968,11 @@ curl -H "Authorization: Bearer ${apiSecret}" \\
 curl -H "Authorization: Bearer ${apiSecret}" \\
   "${siteUrl}/api/minecraft/profiles"
 
-# 5. Push full Minecraft leaderboard snapshot (all 5 categories + chunked batch support)
+# 5. Push live Minecraft leaderboard stats to /leaderboard
 curl -X POST "${siteUrl}/api/minecraft/leaderboard" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${apiSecret}" \\
-  -d '{"mode":"replace","replaceAll":true,"batchIndex":0,"batchTotal":1,"serverName":"Tamil Ulagam SMP","entries":[{"ign":"KarthikMC","balance":25000,"playtimeHours":42.5,"kills":18,"builds":1450,"events":3,"clan":"Madurai"}]}'
+  -d '{"mode":"merge","entries":[{"ign":"KarthikMC","balance":25000,"playtimeHours":42,"kills":18}]}'
 
 # 6. Bidirectional resync verified player roster & UUIDs with the server (POST /api/minecraft/resync)
 curl -X POST "${siteUrl}/api/minecraft/resync" \\

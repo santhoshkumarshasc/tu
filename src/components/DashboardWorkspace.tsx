@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sun,
+  Users,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -54,11 +55,13 @@ import { ActivityAndTeamPanel } from './dashboard/ActivityAndTeamPanel';
 import { AdvancedConfigPanel } from './dashboard/AdvancedConfigPanel';
 import { QrAndVerifyPanel } from './dashboard/QrAndVerifyPanel';
 import { PollsManagerPanel } from './dashboard/PollsManagerPanel';
+import { LoginUsersPanel } from './dashboard/LoginUsersPanel';
 
 export type AdminTab =
   | 'customizer'
   | 'polls'
   | 'qr_verify'
+  | 'login_users'
   | 'advanced'
   | 'discord'
   | 'activity';
@@ -110,6 +113,12 @@ const TAB_META: Record<
     title: 'QR GENERATOR & PLAYER VERIFY',
     subtitle:
       'Generate downloadable QR codes for social links or portal pages, toggle /verify navigation visibility, and manage Minecraft-Discord player links.',
+  },
+  login_users: {
+    eyebrow: 'Google, Discord OAuth & Guild Accounts',
+    title: 'LOGIN USER LIST',
+    subtitle:
+      'Inspect every Google and Discord user who logged into the website, review linked Minecraft IGNs, and export login records.',
   },
   advanced: {
     eyebrow: 'Schemas, Programs, Bulk Data & Backups',
@@ -269,6 +278,15 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         permissions.customizeSite ||
         permissions.manageDiscord ||
         permissions.manageTeam,
+    },
+    {
+      id: 'login_users',
+      label: 'Login Users',
+      icon: <Users className="w-4 h-4 shrink-0" />,
+      allowed:
+        permissions.manageTeam ||
+        permissions.customizeSite ||
+        permissions.manageDiscord,
     },
     {
       id: 'advanced',
@@ -819,6 +837,9 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               )}
               {activeTab === 'qr_verify' && (
                 <QrAndVerifyPanel config={config} />
+              )}
+              {activeTab === 'login_users' && (
+                <LoginUsersPanel canClearAll={permissions.manageTeam} />
               )}
               {activeTab === 'advanced' && (
                 <AdvancedConfigPanel

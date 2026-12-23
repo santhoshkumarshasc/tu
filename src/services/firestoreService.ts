@@ -3746,6 +3746,93 @@ export async function fetchPublicPollState(): Promise<{
   }
 }
 
+export interface LivePollVoteUpdatePayload {
+  type: 'vote' | 'reset';
+  pollId: string;
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+  updatedAt?: string;
+}
+
+export function subscribeToLivePollStream(callbacks: {
+  onSnapshot: (tallies: Record<string, PollServerTally>) => void;
+  onUpdate: (update: LivePollVoteUpdatePayload) => void;
+  onReconnect?: () => void;
+}): () => void {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return () => {};
+  }
+
+  let closed = false;
+  let source: EventSource | null = null;
+  let reconnectTimer: number | null = null;
+  let hasConnectedOnce = false;
+
+  const connect = () => {
+    if (closed) return;
+    try {
+      source = new EventSource('/api/polls/stream');
+    } catch {
+      return;
+    }
+
+    source.addEventListener('open', () => {
+      if (hasConnectedOnce) {
+        callbacks.onReconnect?.();
+      }
+      hasConnectedOnce = true;
+    });
+
+    source.addEventListener('snapshot', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as {
+          tallies?: Record<string, PollServerTally>;
+        };
+        if (parsed?.tallies && typeof parsed.tallies === 'object') {
+          callbacks.onSnapshot(parsed.tallies);
+        }
+      } catch {
+        // Ignore malformed snapshot frame
+      }
+    });
+
+    source.addEventListener('update', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as LivePollVoteUpdatePayload;
+        if (parsed?.pollId) {
+          callbacks.onUpdate(parsed);
+        }
+      } catch {
+        // Ignore malformed update frame
+      }
+    });
+
+    source.onerror = () => {
+      if (source && source.readyState === EventSource.CLOSED && !closed) {
+        source.close();
+        source = null;
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+        }
+        reconnectTimer = window.setTimeout(connect, 4000);
+      }
+    };
+  };
+
+  connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+    }
+    if (source) {
+      source.close();
+      source = null;
+    }
+  };
+}
+
 export async function castIpCommunityPollVote(
   pollId: string,
   optionId: string
@@ -3799,6 +3886,131 @@ export async function castIpCommunityPollVote(
         ? data.totalVotes
         : 0,
   };
+}
+
+export interface AdminLoginUserEntry {
+  id: string;
+  provider: 'google' | 'discord_oauth' | 'discord_lookup';
+  providerUserId: string;
+  displayName: string;
+  username: string;
+  email: string;
+  avatarUrl: string;
+  role: 'owner' | 'admin' | 'player';
+  loginCount: number;
+  firstLoginAt: string;
+  lastLoginAt: string;
+  lastPath: string;
+  linkedMinecraftName?: string | null;
+  linkedEdition?: 'java' | 'bedrock' | null;
+  verifiedAt?: string | null;
+}
+
+export interface AdminLoginUsersResponse {
+  ok: boolean;
+  users: AdminLoginUserEntry[];
+  counts: {
+    total: number;
+    google: number;
+    discordOAuth: number;
+    discordLookup: number;
+    admins: number;
+    linkedMinecraft: number;
+  };
+}
+
+const recordedGoogleSessionUids = new Set<string>();
+
+export async function recordCurrentGoogleLogin(lastPath = '/'): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.uid) return;
+  if (recordedGoogleSessionUids.has(currentUser.uid)) return;
+  recordedGoogleSessionUids.add(currentUser.uid);
+
+  try {
+    const idToken = await currentUser.getIdToken();
+    const resp = await fetch('/api/auth/record-login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ lastPath: (lastPath || '/').slice(0, 120) }),
+    });
+    if (!resp.ok) {
+      recordedGoogleSessionUids.delete(currentUser.uid);
+    }
+  } catch {
+    recordedGoogleSessionUids.delete(currentUser.uid);
+  }
+}
+
+export async function fetchAdminLoginUsers(): Promise<AdminLoginUsersResponse> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Sign in as an administrator to view logged-in users.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const resp = await fetch('/api/admin/login-users', {
+    cache: 'no-store',
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  const data = (await resp.json().catch(() => ({}))) as Partial<AdminLoginUsersResponse> & {
+    error?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Could not load login user records.');
+  }
+  return {
+    ok: true,
+    users: Array.isArray(data.users) ? data.users : [],
+    counts: data.counts || {
+      total: 0,
+      google: 0,
+      discordOAuth: 0,
+      discordLookup: 0,
+      admins: 0,
+      linkedMinecraft: 0,
+    },
+  };
+}
+
+export async function deleteAdminLoginUser(id: string): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Administrator authentication required.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const resp = await fetch(`/api/admin/login-users/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to delete login user record.');
+  }
+}
+
+export async function clearAdminLoginUsers(): Promise<number> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Administrator authentication required.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const resp = await fetch('/api/admin/login-users', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    clearedCount?: number;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to clear login user list.');
+  }
+  return typeof data.clearedCount === 'number' ? data.clearedCount : 0;
 }
 
 export async function fetchVerifiedPlayersFromFirestore(): Promise<PlayerProfile[]> {

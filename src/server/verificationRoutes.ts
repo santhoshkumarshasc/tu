@@ -40,7 +40,6 @@ import {
 import {
   clearSyncedLeaderboard,
   getSyncedLeaderboard,
-  normalizeLeaderboardCategory,
   normalizeMinecraftLeaderboardPayload,
   upsertSyncedLeaderboard,
 } from './mcLeaderboardStore.js';
@@ -63,6 +62,13 @@ import {
   verifyVerificationCodeToken,
 } from './oauthSessionCrypto.js';
 import { hasAdminRuntimeOverride, isHostEnvSet } from './runtimeEnvConfig.js';
+import {
+  clearLoginUsers,
+  deleteLoginUser,
+  listLoginUsers,
+  recordLoginUser,
+  type LoginUserRole,
+} from './loginUserStore.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -559,13 +565,6 @@ const adminUpdateVerificationConfigSchema = z.object({
     .trim()
     .optional()
     .refine((v) => !v || HEX_COLOR_RE.test(v), 'Invalid verified notification embed color.'),
-  leaderboardSyncEnabled: z.boolean().optional(),
-  leaderboardSyncIntervalSeconds: z.number().int().min(15).max(3600).optional(),
-  leaderboardMaxPlayers: z.number().int().min(0).max(5000).optional(),
-  leaderboardBalancePlaceholder: z.string().trim().max(64).optional(),
-  leaderboardBuildsPlaceholder: z.string().trim().max(64).optional(),
-  leaderboardEventsPlaceholder: z.string().trim().max(64).optional(),
-  leaderboardClanPlaceholder: z.string().trim().max(64).optional(),
   pluginSecret: z
     .string()
     .trim()
@@ -659,6 +658,11 @@ export interface VerificationRoutesDeps {
     displayName: string;
     photoUrl: string;
   } | null>;
+  resolveGoogleUserRole?: (caller: {
+    uid: string;
+    email: string;
+    idToken: string;
+  }) => Promise<LoginUserRole>;
   hydrateAdminConfig?: (adminIdToken: string) => Promise<void>;
   hydrateVerifiedPlayers?: (
     adminIdToken?: string,
@@ -785,13 +789,6 @@ export function registerVerificationAndOAuthRoutes(
       titleMethod: settings.titleMethod,
       customVerifiedMessage: settings.customVerifiedMessage,
       customUnverifiedPrompt: settings.customUnverifiedPrompt,
-      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
-      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
-      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
-      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
-      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
-      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
-      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
     };
   }
 
@@ -830,13 +827,6 @@ export function registerVerificationAndOAuthRoutes(
       verifiedNotifyEmbedTitle:
         settings.verifiedNotifyEmbedTitle || '✅ Player Verified — {PLAYER}',
       verifiedNotifyEmbedColor: settings.verifiedNotifyEmbedColor || '#047857',
-      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
-      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
-      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
-      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
-      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
-      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
-      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
     };
   }
 
@@ -1293,6 +1283,16 @@ export function registerVerificationAndOAuthRoutes(
         maxAge: OAUTH_SESSION_TTL_MS,
       });
 
+      recordLoginUser({
+        provider: 'discord_oauth',
+        providerUserId: discordId,
+        displayName: discordUser.globalName,
+        username: discordUser.username,
+        avatarUrl: discordUser.avatarUrl,
+        role: 'player',
+        lastPath: '/verify',
+      });
+
       res.status(200).send(renderOAuthCallbackHtml({ ok: true }));
     } catch {
       res.status(200).send(
@@ -1358,6 +1358,50 @@ export function registerVerificationAndOAuthRoutes(
       path: '/',
     });
     res.json({ ok: true });
+  });
+
+  // 4a. Record Verified Google Sign-In Login (requires valid Firebase ID Token)
+  app.post('/api/auth/record-login', async (req, res) => {
+    if (!isAllowedMutationOrigin(req)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request blocked.' });
+      return;
+    }
+    const authHeader = req.headers.authorization;
+    const idToken =
+      authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!idToken || !deps.verifyGoogleIdToken) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const verified = await deps.verifyGoogleIdToken(idToken);
+    if (!verified || !verified.uid) {
+      res.status(401).json({ ok: false, error: 'Invalid or expired authentication token.' });
+      return;
+    }
+    let role: LoginUserRole = 'player';
+    if (deps.resolveGoogleUserRole) {
+      role = await deps.resolveGoogleUserRole({
+        uid: verified.uid,
+        email: verified.email,
+        idToken,
+      });
+    }
+    const rawPath =
+      typeof (req.body as { lastPath?: unknown } | undefined)?.lastPath === 'string'
+        ? String((req.body as { lastPath?: unknown }).lastPath)
+        : '/';
+
+    const entry = recordLoginUser({
+      provider: 'google',
+      providerUserId: verified.uid,
+      displayName: verified.displayName,
+      username: verified.email ? verified.email.split('@')[0] : '',
+      email: verified.email,
+      avatarUrl: verified.photoUrl,
+      role,
+      lastPath: rawPath,
+    });
+    res.json({ ok: true, id: entry?.id || null });
   });
 
   // 4b. Lookup a Discord Member by Username or Numeric ID (MUST be inside our Discord Server)
@@ -1509,6 +1553,16 @@ export function registerVerificationAndOAuthRoutes(
     );
     const existingProfile = findProfileByDiscordId(id);
 
+    recordLoginUser({
+      provider: 'discord_lookup',
+      providerUserId: id,
+      displayName: globalName,
+      username,
+      avatarUrl,
+      role: 'player',
+      lastPath: '/verify',
+    });
+
     res.json({
       ok: true,
       inGuild: true,
@@ -1611,6 +1665,16 @@ export function registerVerificationAndOAuthRoutes(
       authMethod = 'google';
       discordServerVerified = false;
       googleUid = googleUser.uid;
+      recordLoginUser({
+        provider: 'google',
+        providerUserId: googleUser.uid,
+        displayName: googleUser.displayName,
+        username: googleUser.email ? googleUser.email.split('@')[0] : '',
+        email: googleUser.email,
+        avatarUrl: googleUser.photoUrl,
+        role: 'player',
+        lastPath: '/verify',
+      });
     }
 
     if (!resolvedUser) {
@@ -1835,40 +1899,12 @@ export function registerVerificationAndOAuthRoutes(
   });
 
   // 7b. Public Live Synced Minecraft Leaderboard Endpoint
-  app.get('/api/leaderboard', (req, res) => {
+  app.get('/api/leaderboard', (_req, res) => {
     const lb = getSyncedLeaderboard();
-    const categoryParam = normalizeLeaderboardCategory(req.query.category);
-    const searchParam =
-      typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
-    const offsetParam = Number.parseInt(String(req.query.offset ?? '0'), 10);
-    const limitParam = Number.parseInt(String(req.query.limit ?? '0'), 10);
-
-    let filtered = lb.entries;
-    if (categoryParam) {
-      filtered = filtered.filter((e) => e.category === categoryParam);
-    }
-    if (searchParam) {
-      filtered = filtered.filter(
-        (e) =>
-          e.ign.toLowerCase().includes(searchParam) ||
-          (e.clan || '').toLowerCase().includes(searchParam) ||
-          (e.badge || '').toLowerCase().includes(searchParam)
-      );
-    }
-    const totalMatched = filtered.length;
-    if (Number.isFinite(limitParam) && limitParam > 0) {
-      const start = Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0;
-      filtered = filtered.slice(start, start + Math.min(5000, limitParam));
-    }
-
-    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
-      count: totalMatched,
-      totalEntries: lb.entries.length,
-      uniquePlayers: lb.uniquePlayers,
-      categoryCounts: lb.categoryCounts,
-      entries: filtered,
+      count: lb.entries.length,
+      entries: lb.entries,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
       syncedAt: lb.syncedAt,
@@ -1912,13 +1948,6 @@ export function registerVerificationAndOAuthRoutes(
       titleMethod: settings.titleMethod,
       customVerifiedMessage: settings.customVerifiedMessage,
       customUnverifiedPrompt: settings.customUnverifiedPrompt,
-      leaderboardSyncEnabled: settings.leaderboardSyncEnabled !== false,
-      leaderboardSyncIntervalSeconds: settings.leaderboardSyncIntervalSeconds ?? 120,
-      leaderboardMaxPlayers: settings.leaderboardMaxPlayers ?? 0,
-      leaderboardBalancePlaceholder: settings.leaderboardBalancePlaceholder || '',
-      leaderboardBuildsPlaceholder: settings.leaderboardBuildsPlaceholder || '',
-      leaderboardEventsPlaceholder: settings.leaderboardEventsPlaceholder || '',
-      leaderboardClanPlaceholder: settings.leaderboardClanPlaceholder || '',
       pluginVersion: PLUGIN_VERSION,
       verifyUrl,
     });
@@ -2130,12 +2159,9 @@ export function registerVerificationAndOAuthRoutes(
       return;
     }
     const lb = getSyncedLeaderboard();
-    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       count: lb.entries.length,
-      uniquePlayers: lb.uniquePlayers,
-      categoryCounts: lb.categoryCounts,
       entries: lb.entries,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
@@ -2158,24 +2184,27 @@ export function registerVerificationAndOAuthRoutes(
       ok: true,
       count: saved.entries.length,
       updatedCount: saved.updatedCount,
-      uniquePlayers: saved.uniquePlayers,
-      categoryCounts: saved.categoryCounts,
       categories: saved.categoriesUpdated,
-      ...(normalized.data.batchIndex !== undefined ? { batchIndex: normalized.data.batchIndex } : {}),
-      ...(normalized.data.batchTotal !== undefined ? { batchTotal: normalized.data.batchTotal } : {}),
       seasonLabel: saved.seasonLabel,
       syncedAt: saved.syncedAt,
     });
   });
 
   app.delete('/api/admin/leaderboard', async (req, res) => {
-    const authResult = await deps.verifyAdminWithPermission(req, ['customizeSite']);
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageDiscord',
+      'manageTeam',
+    ]);
     if (!authResult.ok) {
       res.status(authResult.status).json({ error: authResult.error });
       return;
     }
-    clearSyncedLeaderboard();
-    res.json({ ok: true, cleared: true });
+    const result = clearSyncedLeaderboard();
+    res.json({
+      ok: true,
+      clearedCount: result.clearedCount,
+    });
   });
 
   // 9. Admin Verification, Bot Guilds, Prefix & Minecraft Sync Management
@@ -2229,9 +2258,6 @@ export function registerVerificationAndOAuthRoutes(
       pendingCodeCount: pendingCodes.length,
       leaderboardSyncedAt: lb.syncedAt,
       leaderboardSyncedCount: lb.entries.length,
-      leaderboardUniquePlayers: lb.uniquePlayers,
-      leaderboardCategoryCounts: lb.categoryCounts,
-      leaderboardServerName: lb.serverName,
       lastCloudSavedAt: syncMeta.lastCloudSavedAt,
       lastServerResyncAt: syncMeta.lastServerResyncAt,
     });
@@ -2922,5 +2948,77 @@ export function registerVerificationAndOAuthRoutes(
     }
 
     res.json({ ok: true, profile: removed, discordCleanup });
+  });
+
+  // 10. Admin Login Users List (Google & Discord authenticated portal users)
+  app.get('/api/admin/login-users', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, [
+      'manageTeam',
+      'customizeSite',
+      'manageDiscord',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    await ensureVerifiedPlayersHydratedFast();
+    const { users, counts } = listLoginUsers();
+    const profiles = getAllVerifiedProfiles();
+    const byDiscordId = new Map<string, PlayerProfile>();
+    for (const p of profiles) {
+      if (p.discordId) {
+        byDiscordId.set(p.discordId, p);
+      }
+    }
+
+    let linkedMinecraft = 0;
+    const enriched = users.map((u) => {
+      const matchKey =
+        u.provider === 'google' ? `google:${u.providerUserId}` : u.providerUserId;
+      const linked = byDiscordId.get(matchKey) || null;
+      if (linked) linkedMinecraft += 1;
+      return {
+        ...u,
+        linkedMinecraftName: linked?.minecraftName || null,
+        linkedEdition: linked?.edition || null,
+        verifiedAt: linked?.verifiedAt || null,
+      };
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      users: enriched,
+      counts: {
+        ...counts,
+        linkedMinecraft,
+      },
+    });
+  });
+
+  app.delete('/api/admin/login-users/:id', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, ['manageTeam', 'customizeSite']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const id = decodeURIComponent(String(req.params.id || '')).trim();
+    const removed = deleteLoginUser(id);
+    if (!removed) {
+      res.status(404).json({ ok: false, error: 'Login user record not found.' });
+      return;
+    }
+    res.json({ ok: true, id });
+  });
+
+  app.delete('/api/admin/login-users', async (req, res) => {
+    const authResult = await deps.verifyAdminWithPermission(req, ['manageTeam']);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const clearedCount = clearLoginUsers();
+    res.json({ ok: true, clearedCount });
   });
 }

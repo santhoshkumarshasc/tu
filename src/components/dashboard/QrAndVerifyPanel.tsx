@@ -2772,6 +2772,20 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
                 </strong>
               </span>
             )}
+            {typeof summary?.leaderboardSyncedCount === 'number' && (
+              <span>
+                Plugin Leaderboard Feed:{' '}
+                <strong className="text-zinc-900 dark:text-zinc-200">
+                  {summary.leaderboardSyncedCount} entries
+                </strong>
+                {summary.leaderboardSyncedAt
+                  ? ` (${new Date(summary.leaderboardSyncedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })})`
+                  : ' (awaiting first sync)'}
+              </span>
+            )}
           </div>
 
           {/* Summary KPI Strip */}

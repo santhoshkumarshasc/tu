@@ -32,6 +32,8 @@ function resetVerificationStoreMemoryAndDisk(previousContent: string | null, had
 test('mergeVerifiedProfilesFromRemote adds, updates newer profiles, and respects removedIdentifiers', (t) => {
   const hadExisting = fs.existsSync(STORE_FILE);
   const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
+  if (fs.existsSync(STORE_FILE)) fs.unlinkSync(STORE_FILE);
+  globalThis.__tuVerificationStoreMtimeMs = 0;
   globalThis.__tuVerificationStore = {
     settings: {
       pluginSecret: 'test-secret-123456',
@@ -125,7 +127,8 @@ test('mergeVerifiedProfilesFromRemote adds, updates newer profiles, and respects
 test('syncVerifiedRosterWithMinecraftServer enriches UUIDs, detects revoked online players, and records unverified', (t) => {
   const hadExisting = fs.existsSync(STORE_FILE);
   const previousContent = hadExisting ? fs.readFileSync(STORE_FILE, 'utf-8') : null;
-  globalThis.__tuVerificationStore = undefined;
+  if (fs.existsSync(STORE_FILE)) fs.unlinkSync(STORE_FILE);
+  globalThis.__tuVerificationStoreMtimeMs = 0;
   globalThis.__tuVerificationStore = {
     settings: {
       pluginSecret: 'test-secret-123456',

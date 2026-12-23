@@ -27,9 +27,12 @@ import {
 } from '../src/server/runtimeEnvConfig.js';
 import {
   castPollVote,
+  getAllPollTalliesSnapshot,
   getPublicPollStateForVoter,
   resetPollVotesInStore,
+  subscribeToPollVoteUpdates,
 } from '../src/server/pollVoteStore.js';
+import { recordLoginUser } from '../src/server/loginUserStore.js';
 import {
   getAllVerifiedProfiles,
   getVerificationSettings,
@@ -4407,6 +4410,42 @@ export function createApiApp(): express.Express {
         return null;
       }
     },
+    resolveGoogleUserRole: async (caller) => {
+      if (isBootstrappedAdminEmail(caller.email)) {
+        return 'owner';
+      }
+      try {
+        const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+        const adminUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          firebaseConfig.projectId
+        )}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(caller.uid)}`;
+        const resp = await fetch(adminUrl, {
+          headers: { Authorization: `Bearer ${caller.idToken}` },
+        });
+        if (resp.ok) return 'admin';
+        const normalizedEmail = caller.email.trim().toLowerCase();
+        if (normalizedEmail) {
+          const customUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            firebaseConfig.projectId
+          )}/databases/${encodeURIComponent(dbId)}/documents/custom_admins/${encodeURIComponent(
+            normalizedEmail
+          )}`;
+          const customResp = await fetch(customUrl, {
+            headers: { Authorization: `Bearer ${caller.idToken}` },
+          });
+          if (customResp.ok) {
+            const customJson = (await customResp.json()) as {
+              fields?: Record<string, Record<string, unknown>>;
+            };
+            const status = String(parseFirestoreField(customJson.fields?.status) || '');
+            if (status === 'active') return 'admin';
+          }
+        }
+      } catch {
+        // default player role on lookup error
+      }
+      return 'player';
+    },
     hydrateAdminConfig: async (adminIdToken: string) => {
       await hydrateEnvConfigFromFirestore(adminIdToken, false);
     },
@@ -4666,6 +4705,16 @@ export function createApiApp(): express.Express {
     const verifiedUser = req.headers.authorization?.startsWith('Bearer ')
       ? await verifyBearerToken(req)
       : null;
+    if (verifiedUser?.uid) {
+      recordLoginUser({
+        provider: 'google',
+        providerUserId: verifiedUser.uid,
+        email: verifiedUser.email,
+        displayName: verifiedUser.email ? verifiedUser.email.split('@')[0] : 'Google User',
+        role: isBootstrappedAdminEmail(verifiedUser.email) ? 'owner' : 'player',
+        lastPath: '/',
+      });
+    }
     const state = getPublicPollStateForVoter({
       rawClientIp: clientIp,
       voterToken,
@@ -4677,6 +4726,56 @@ export function createApiApp(): express.Express {
       tallies: state.tallies,
       myVotes: state.myVotes,
     });
+  });
+
+  let activePollStreamClients = 0;
+  const MAX_POLL_STREAM_CLIENTS = 250;
+
+  app.get('/api/polls/stream', (req, res) => {
+    if (activePollStreamClients >= MAX_POLL_STREAM_CLIENTS) {
+      res.status(503).json({ error: 'Too many live poll connections open right now.' });
+      return;
+    }
+
+    activePollStreamClients += 1;
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (eventName: string, payload: unknown) => {
+      if (res.writableEnded) return;
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    writeEvent('snapshot', {
+      tallies: getAllPollTalliesSnapshot(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const unsubscribe = subscribeToPollVoteUpdates((update) => {
+      writeEvent('update', update);
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': ping\n\n');
+      }
+    }, 25_000);
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      activePollStreamClients = Math.max(0, activePollStreamClients - 1);
+      clearInterval(heartbeat);
+      unsubscribe();
+    };
+
+    req.on('close', cleanup);
+    res.on('close', cleanup);
   });
 
   app.post('/api/polls/:pollId/vote', pollVoteLimiter, async (req, res) => {

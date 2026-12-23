@@ -36,8 +36,17 @@ const VALID_HEX64_RE = /^[a-f0-9]{64}$/;
 const VALID_IDENTITY_KEY_RE = /^(ip|ck|uid|dc):[a-f0-9]{64}$/;
 const VALID_VOTE_ID_RE = /^v_[a-zA-Z0-9_-]{6,64}$/;
 
+export interface PollVoteStreamEvent {
+  type: 'vote' | 'reset';
+  pollId: string;
+  optionCounts: Record<string, number>;
+  totalVotes: number;
+  updatedAt: string;
+}
+
 declare global {
   var __tuPollVoteStore: PollVoteStoreData | undefined;
+  var __tuPollVoteListeners: Set<(event: PollVoteStreamEvent) => void> | undefined;
 }
 
 function generateSecret(): string {
@@ -410,6 +419,19 @@ export function createPollVoteStore(options?: {
     return { tallies, myVotes };
   };
 
+  const getAllTalliesSnapshot = (): Record<string, PublicPollTally> => {
+    const store = getStore();
+    const tallies: Record<string, PublicPollTally> = {};
+    for (const [pollId, rec] of Object.entries(store.polls)) {
+      const derived = recomputeCounts(rec.votesById);
+      tallies[pollId] = {
+        optionCounts: derived.optionCounts,
+        totalVotes: derived.totalVotes,
+      };
+    }
+    return tallies;
+  };
+
   const castPollVote = (params: {
     pollId: string;
     optionId: string;
@@ -536,8 +558,8 @@ export function createPollVoteStore(options?: {
     record.updatedAt = new Date().toISOString();
 
     persist(store);
-
-    return {
+    const updatedAt = record.updatedAt;
+    const result: CastIpVoteResult = {
       ok: true,
       changed,
       pollId,
@@ -545,6 +567,18 @@ export function createPollVoteStore(options?: {
       optionCounts: { ...record.optionCounts },
       totalVotes: record.totalVotes,
     };
+
+    if (!options?.storeFile && !options?.secretOverride) {
+      emitPollVoteStreamEvent({
+        type: 'vote',
+        pollId,
+        optionCounts: { ...record.optionCounts },
+        totalVotes: record.totalVotes,
+        updatedAt,
+      });
+    }
+
+    return result;
   };
 
   const resetPollVotesInStore = (pollId: string): void => {
@@ -554,16 +588,57 @@ export function createPollVoteStore(options?: {
       delete store.polls[pollId];
       persist(store);
     }
+    if (!options?.storeFile && !options?.secretOverride) {
+      emitPollVoteStreamEvent({
+        type: 'reset',
+        pollId,
+        optionCounts: {},
+        totalVotes: 0,
+        updatedAt: new Date().toISOString(),
+      });
+    }
   };
 
   return {
     getPublicPollStateForVoter,
+    getAllTalliesSnapshot,
     castPollVote,
     resetPollVotesInStore,
   };
 }
 
+function getPollVoteListeners(): Set<(event: PollVoteStreamEvent) => void> {
+  if (!globalThis.__tuPollVoteListeners) {
+    globalThis.__tuPollVoteListeners = new Set();
+  }
+  return globalThis.__tuPollVoteListeners;
+}
+
+function emitPollVoteStreamEvent(event: PollVoteStreamEvent): void {
+  for (const listener of getPollVoteListeners()) {
+    try {
+      listener(event);
+    } catch {
+      // Ignore failing subscriber callbacks
+    }
+  }
+}
+
+export function subscribeToPollVoteUpdates(
+  listener: (event: PollVoteStreamEvent) => void
+): () => void {
+  const listeners = getPollVoteListeners();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 const defaultStore = createPollVoteStore();
+
+export function getAllPollTalliesSnapshot(): Record<string, PublicPollTally> {
+  return defaultStore.getAllTalliesSnapshot();
+}
 
 export function getPublicPollStateForVoter(identity: VoterIdentityInput) {
   return defaultStore.getPublicPollStateForVoter(identity);

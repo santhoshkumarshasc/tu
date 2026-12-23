@@ -40,10 +40,13 @@ import {
   mapPollDoc,
   mapRecruitmentConfigDoc,
   mergePollWithTallies,
+  recordCurrentGoogleLogin,
   saveCachedRecruitmentConfig,
+  subscribeToLivePollStream,
   warmDiscordServerRelay,
   type PollServerTally,
 } from './services/firestoreService';
+import { applyLivePollTallyPatch } from './utils/pollVoting';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SiteLayout, type PublicPage } from './components/SiteLayout';
 import { HomePage } from './components/pages/HomePage';
@@ -673,6 +676,12 @@ export function App() {
     return () => unsub();
   }, []);
 
+  // Record website Google logins once per authenticated user session
+  useEffect(() => {
+    if (!authReady || !user?.uid) return;
+    void recordCurrentGoogleLogin(window.location.pathname || '/');
+  }, [authReady, user?.uid]);
+
   const refreshPollVoteState = async () => {
     const state = await fetchPublicPollState();
     setPollTallies(state.tallies);
@@ -690,7 +699,47 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [publicPolls.length, user?.uid]);
+  }, [publicPolls.length, adminPolls.length, user?.uid]);
+
+  // Live Vote Data Sync via Server-Sent Events + tab visibility/focus resync
+  useEffect(() => {
+    if (publicPolls.length === 0 && adminPolls.length === 0) return;
+
+    const unsubscribeStream = subscribeToLivePollStream({
+      onSnapshot: (tallies) => {
+        setPollTallies((prev) => ({ ...prev, ...tallies }));
+      },
+      onUpdate: (patch) => {
+        setPollTallies((prev) => applyLivePollTallyPatch(prev, patch));
+        if (patch.type === 'reset') {
+          setUserPollVotes((prev) => {
+            if (!(patch.pollId in prev)) return prev;
+            const next = { ...prev };
+            delete next[patch.pollId];
+            return next;
+          });
+        }
+      },
+      onReconnect: () => {
+        void refreshPollVoteState();
+      },
+    });
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshPollVoteState();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      unsubscribeStream();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [publicPolls.length, adminPolls.length]);
 
   const navigateTo = (nextView: ViewMode) => {
     setAuthError(null);

@@ -65,8 +65,8 @@ test('sanitizers strip slashes, duplicates, and invalid tokens', () => {
   assert.equal(escapeYamlDoubleQuoted('a"b\\c\nd'), 'a\\"b\\\\c d');
 });
 
-test('bundle generates all v3.3 plugin, skript, build, workflow, and user config files with full leaderboard & resync support', () => {
-  assert.equal(PLUGIN_VERSION, '3.3.0');
+test('bundle generates all v3.2 plugin, skript, build, workflow, and user config files with resync support', () => {
+  assert.equal(PLUGIN_VERSION, '3.2.0');
   const files = buildPluginBundleFiles(SAMPLE_CONFIG, { includeSecret: true });
   const paths = files.map((f) => f.path);
 
@@ -88,43 +88,39 @@ test('bundle generates all v3.3 plugin, skript, build, workflow, and user config
 
   const javaFile = files.find((f) => f.path.endsWith('TamilUlagamVerify.java'))!;
   assert.ok(javaFile.content.includes('verified-players.yml'));
+  assert.ok(javaFile.content.includes('leaderboard-stats.yml'));
+  assert.ok(javaFile.content.includes('BlockPlaceEvent'));
+  assert.ok(javaFile.content.includes('tryReadVaultBalance'));
   assert.ok(javaFile.content.includes('/api/minecraft/resync'));
   assert.ok(javaFile.content.includes('/api/minecraft/poll'));
   assert.ok(javaFile.content.includes('/api/minecraft/leaderboard'));
-  assert.ok(javaFile.content.includes('resolveVaultBalance'));
-  assert.ok(javaFile.content.includes('resolvePapiNumber'));
-  assert.ok(javaFile.content.includes('batchIndex'));
   assert.ok(javaFile.content.includes('fastBurstUntil'));
   assert.ok(javaFile.content.includes('HttpClient.Version.HTTP_1_1'));
   assert.ok(javaFile.content.includes('resyncVerifiedPlayersAsync'));
 
-  const configYml = files.find((f) => f.path.endsWith('config.yml'))!;
-  assert.ok(configYml.content.includes('max-players: 0'));
-  assert.ok(configYml.content.includes('batch-size: 150'));
-
   const pluginYml = files.find((f) => f.path.endsWith('plugin.yml'))!;
   assert.ok(pluginYml.content.includes('softdepend: [Vault, PlaceholderAPI]'));
+  assert.ok(pluginYml.content.includes('leaderboard'));
 
   const skriptFile = files.find((f) => f.path.endsWith('tamilulagam-verify.sk'))!;
   assert.ok(skriptFile.content.includes('tuResyncVerifiedUsers'));
+  assert.ok(skriptFile.content.includes('tuSyncLeaderboard'));
+  assert.ok(skriptFile.content.includes('on place:'));
   assert.ok(skriptFile.content.includes('/api/minecraft/resync'));
+  assert.ok(skriptFile.content.includes('/api/minecraft/leaderboard'));
 
   const curlSnippet = buildPluginCurlCommands(SAMPLE_CONFIG, { includeSecret: true });
   assert.ok(curlSnippet.includes('/api/minecraft/resync'));
   assert.ok(curlSnippet.includes('/api/minecraft/poll'));
-  assert.ok(curlSnippet.includes('/api/minecraft/leaderboard'));
 
   const userCfg = JSON.parse(buildUserConfigJson(SAMPLE_CONFIG, { includeSecret: true })) as {
     schemaVersion: string;
     portal: { apiSecret: string };
     behavior: { requireVerifyForChat: boolean };
-    leaderboardSync: { enabled: boolean; maxPlayers: number };
   };
   assert.equal(userCfg.schemaVersion, PLUGIN_VERSION);
   assert.equal(userCfg.portal.apiSecret, SAMPLE_CONFIG.apiSecret);
   assert.equal(userCfg.behavior.requireVerifyForChat, true);
-  assert.equal(userCfg.leaderboardSync.enabled, true);
-  assert.equal(userCfg.leaderboardSync.maxPlayers, 0);
 });
 
 test('includeSecret: false redacts apiSecret from every generated file', () => {

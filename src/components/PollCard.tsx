@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Check,
@@ -9,9 +9,15 @@ import {
   Lock,
   Pin,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { CommunityPoll } from '../types';
 import { isSafePollActionLinkUrl } from '../validation/schemas';
+import {
+  canSelectPollOption,
+  reconcilePendingOptionAfterSync,
+  resolveNextPendingOption,
+} from '../utils/pollVoting';
 
 interface PollCardProps {
   poll: CommunityPoll;
@@ -62,6 +68,7 @@ export const PollCard: React.FC<PollCardProps> = ({
   onVote,
 }) => {
   const [previewVoteId, setPreviewVoteId] = useState<string | null>(null);
+  const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
   const [submittingOptionId, setSubmittingOptionId] = useState<string | null>(null);
   const inFlightRef = useRef(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -118,30 +125,68 @@ export const PollCard: React.FC<PollCardProps> = ({
     poll.resultsVisibility === 'always' ||
     Boolean(activeVoteId);
 
+  const optionIdsKey = poll.options.map((o) => o.id).join(',');
+
+  useEffect(() => {
+    setPendingOptionId((prev) =>
+      reconcilePendingOptionAfterSync(prev, {
+        isClosed,
+        allowChangeVote: poll.allowChangeVote,
+        activeVoteId,
+        optionIds: poll.options.map((o) => o.id),
+      })
+    );
+  }, [isClosed, poll.allowChangeVote, activeVoteId, optionIdsKey]);
+
   const canClickOption = (optId: string): boolean => {
-    if (previewMode) {
-      if (!poll.allowChangeVote && previewVoteId && previewVoteId !== optId) return false;
-      return poll.status === 'active';
-    }
-    if (isClosed) return false;
-    if (submittingOptionId !== null) return false;
-    if (activeVoteId === optId) return false;
-    if (activeVoteId && !poll.allowChangeVote) return false;
-    return true;
+    return canSelectPollOption({
+      status: poll.status,
+      closesAtMs: poll.closesAt ? poll.closesAt.getTime() : null,
+      allowChangeVote: poll.allowChangeVote,
+      activeVoteId,
+      optionId: optId,
+      submittingOptionId,
+      previewMode,
+    });
   };
 
-  const handleOptionClick = async (optId: string) => {
+  const handleOptionClick = (optId: string) => {
     setLocalError(null);
-    if (previewMode) {
-      if (!canClickOption(optId)) return;
-      setPreviewVoteId((prev) => (prev === optId ? null : optId));
+    if (!canClickOption(optId)) return;
+    if (previewMode && previewVoteId === optId && pendingOptionId === null) {
+      setPreviewVoteId(null);
       return;
     }
-    if (!canClickOption(optId) || !onVote || inFlightRef.current) return;
+    setPendingOptionId((prev) =>
+      resolveNextPendingOption(prev, optId, activeVoteId, previewMode)
+    );
+  };
+
+  const handleCancelPending = () => {
+    if (submittingOptionId !== null) return;
+    setPendingOptionId(null);
+    setLocalError(null);
+  };
+
+  const handleConfirmVote = async () => {
+    if (!pendingOptionId) return;
+    setLocalError(null);
+    if (!canClickOption(pendingOptionId)) {
+      setPendingOptionId(null);
+      return;
+    }
+    const targetOptionId = pendingOptionId;
+    if (previewMode) {
+      setPreviewVoteId(targetOptionId);
+      setPendingOptionId(null);
+      return;
+    }
+    if (!onVote || inFlightRef.current) return;
     inFlightRef.current = true;
-    setSubmittingOptionId(optId);
+    setSubmittingOptionId(targetOptionId);
     try {
-      await onVote(poll.id, optId);
+      await onVote(poll.id, targetOptionId);
+      setPendingOptionId(null);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Unable to record vote.');
     } finally {
@@ -149,6 +194,10 @@ export const PollCard: React.FC<PollCardProps> = ({
       setSubmittingOptionId(null);
     }
   };
+
+  const pendingOption = pendingOptionId
+    ? poll.options.find((opt) => opt.id === pendingOptionId) || null
+    : null;
 
   const optionRadiusClass =
     design.optionRadius === 'pill'
@@ -359,6 +408,7 @@ export const PollCard: React.FC<PollCardProps> = ({
             const pct =
               effectiveTotal > 0 ? Math.round((count / effectiveTotal) * 100) : 0;
             const isSelected = activeVoteId === opt.id;
+            const isPending = pendingOptionId === opt.id;
             const isLoading = submittingOptionId === opt.id;
             const clickable = canClickOption(opt.id);
             const isGlow = design.buttonAnimation === 'pulse_glow';
@@ -372,7 +422,8 @@ export const PollCard: React.FC<PollCardProps> = ({
                 key={opt.id}
                 type="button"
                 disabled={!clickable}
-                onClick={() => void handleOptionClick(opt.id)}
+                aria-pressed={isSelected || isPending}
+                onClick={() => handleOptionClick(opt.id)}
                 whileHover={
                   clickable
                     ? isBounce
@@ -397,16 +448,23 @@ export const PollCard: React.FC<PollCardProps> = ({
                   damping: anim.springDamping,
                 }}
                 style={{
-                  borderColor: isSelected
-                    ? opt.color
-                    : shouldUseDarkText
-                    ? 'rgba(5, 46, 22, 0.2)'
-                    : 'rgba(255, 255, 255, 0.22)',
+                  borderColor:
+                    isPending || isSelected
+                      ? opt.color
+                      : shouldUseDarkText
+                      ? 'rgba(5, 46, 22, 0.2)'
+                      : 'rgba(255, 255, 255, 0.22)',
                   backgroundColor: shouldUseDarkText
-                    ? 'rgba(255, 255, 255, 0.85)'
+                    ? isPending
+                      ? 'rgba(255, 255, 255, 0.98)'
+                      : 'rgba(255, 255, 255, 0.85)'
+                    : isPending
+                    ? 'rgba(255, 255, 255, 0.19)'
                     : 'rgba(255, 255, 255, 0.1)',
                   boxShadow: isLift3d
-                    ? `0 4px 0 ${isSelected ? opt.color : 'rgba(0,0,0,0.38)'}`
+                    ? `0 4px 0 ${isSelected || isPending ? opt.color : 'rgba(0,0,0,0.38)'}`
+                    : isPending
+                    ? `0 0 0 2px ${opt.color}55`
                     : undefined,
                 }}
                 className={`group relative w-full overflow-hidden ${optionRadiusClass} border-2 px-4 py-3 text-left transition-colors ${
@@ -509,6 +567,14 @@ export const PollCard: React.FC<PollCardProps> = ({
                     {isLoading && (
                       <Loader2 className={`w-4 h-4 animate-spin ${primaryTextClass}`} />
                     )}
+                    {isPending && !isSelected && !isLoading && (
+                      <span
+                        className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full text-white"
+                        style={{ backgroundColor: opt.color }}
+                      >
+                        Selected
+                      </span>
+                    )}
                     {isSelected && !isLoading && (
                       <span
                         className="inline-flex items-center justify-center w-5 h-5 rounded-full text-white"
@@ -531,6 +597,70 @@ export const PollCard: React.FC<PollCardProps> = ({
             );
           })}
         </div>
+
+        {/* Vote Confirmation Bar */}
+        {pendingOption && !isClosed && (
+          <div
+            data-testid="poll-confirm-bar"
+            className={`rounded-2xl border-2 px-4 py-3 flex flex-wrap items-center justify-between gap-3 transition-all ${
+              shouldUseDarkText
+                ? 'bg-white/95 border-emerald-900/20 text-zinc-900'
+                : 'bg-black/35 border-white/25 text-white backdrop-blur-sm'
+            }`}
+          >
+            <div className="min-w-0 flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="w-3 h-3 rounded-full shrink-0 border border-white/40"
+                style={{ backgroundColor: pendingOption.color }}
+              />
+              <p className="text-xs sm:text-sm font-extrabold truncate">
+                {activeVoteId ? 'Switch vote to: ' : 'Ready to confirm: '}
+                <span className="underline decoration-2 underline-offset-2">
+                  {pendingOption.emoji ? `${pendingOption.emoji} ` : ''}
+                  {pendingOption.label}
+                </span>
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={submittingOptionId !== null}
+                onClick={handleCancelPending}
+                className={`cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-opacity hover:opacity-85 ${
+                  shouldUseDarkText
+                    ? 'border-zinc-900/20 text-zinc-700 bg-zinc-100'
+                    : 'border-white/25 text-white/90 bg-white/10'
+                }`}
+              >
+                <X className="w-3.5 h-3.5" />
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingOptionId !== null}
+                onClick={() => void handleConfirmVote()}
+                style={{
+                  backgroundColor: pendingOption.color,
+                  color: getRelativeLuminance(pendingOption.color) > 0.45 ? '#052E16' : '#FFFFFF',
+                }}
+                className="cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-extrabold uppercase tracking-wider shadow-md hover:brightness-105 transition-all"
+              >
+                {submittingOptionId !== null ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Confirming...
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    Confirm Vote
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Optional Custom Poll Action Link */}
         {safeActionUrl && (
@@ -568,6 +698,11 @@ export const PollCard: React.FC<PollCardProps> = ({
                   <Lock className="w-3 h-3" />
                   Voting closed
                 </span>
+              ) : pendingOption ? (
+                <span className="inline-flex items-center gap-1">
+                  <Check className="w-3 h-3" />
+                  Click Confirm Vote above to lock in your choice
+                </span>
               ) : previewMode ? (
                 <span className="inline-flex items-center gap-1">
                   <Sparkles className="w-3 h-3" />
@@ -575,18 +710,18 @@ export const PollCard: React.FC<PollCardProps> = ({
                     ? poll.allowChangeVote
                       ? 'Preview voted · Click another option to test switch'
                       : 'Preview locked · Vote change disabled'
-                    : 'Click an option above to test button animation'}
+                    : 'Click an option above, then Confirm Vote to test'}
                 </span>
               ) : activeVoteId ? (
                 <span>
                   {poll.allowChangeVote
-                    ? '1 vote per person/IP · Click any option to switch'
+                    ? '1 vote per person/IP · Select another option to switch'
                     : '1 vote per person/IP · Vote locked in'}
                 </span>
               ) : poll.resultsVisibility === 'after_vote' ? (
                 <span>1 vote per person/IP · Vote to unlock live results</span>
               ) : (
-                <span>1 vote per person/IP · Tap an option to vote</span>
+                <span>1 vote per person/IP · Select an option &amp; confirm</span>
               )}
             </div>
 
