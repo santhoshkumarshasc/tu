@@ -14,6 +14,7 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -21,6 +22,7 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   type Firestore,
+  type FirestoreSettings,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -28,11 +30,20 @@ const app = initializeApp(firebaseConfig);
 
 function initResilientFirestore(): Firestore {
   const databaseId = firebaseConfig.firestoreDatabaseId || undefined;
+  const transportSettings: Partial<FirestoreSettings> =
+    typeof window !== 'undefined'
+      ? {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 15 },
+        }
+      : {};
+
+  let instance: Firestore;
   try {
-    return initializeFirestore(
+    instance = initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        ...transportSettings,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -41,18 +52,28 @@ function initResilientFirestore(): Firestore {
     );
   } catch {
     try {
-      return initializeFirestore(
+      instance = initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          ...transportSettings,
           localCache: memoryLocalCache(),
         },
         databaseId
       );
     } catch {
-      return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+      instance = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
     }
   }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      void enableNetwork(instance).catch(() => {
+        // Ignore transient reconnect errors; Firestore will retry automatically
+      });
+    });
+  }
+
+  return instance;
 }
 
 export const db = initResilientFirestore();
