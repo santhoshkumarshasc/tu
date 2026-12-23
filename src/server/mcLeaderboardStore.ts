@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { LeaderboardCategory, LeaderboardEntry } from '../types.js';
+import { readResilientJson, writeResilientJson } from './resilientStore.js';
 
 export interface SyncedLeaderboardStoreData {
   seasonLabel: string;
@@ -139,11 +140,11 @@ function makeSyncedEntryId(ign: string, category: LeaderboardCategory): string {
 function loadStoreFromDisk(): SyncedLeaderboardStoreData {
   const fallback = createInitialStore();
   try {
-    if (!fs.existsSync(STORE_FILE)) {
+    const readRes = readResilientJson<Partial<SyncedLeaderboardStoreData>>(STORE_FILE);
+    if (!readRes.ok || !readRes.data) {
       return fallback;
     }
-    const raw = fs.readFileSync(STORE_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<SyncedLeaderboardStoreData>;
+    const parsed = readRes.data;
     const entries: LeaderboardEntry[] = Array.isArray(parsed.entries)
       ? parsed.entries
           .filter((item): item is LeaderboardEntry => {
@@ -215,14 +216,9 @@ function getStore(): SyncedLeaderboardStoreData {
 }
 
 function persistStore(store: SyncedLeaderboardStoreData): void {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmpFile = `${STORE_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, STORE_FILE);
-    globalThis.__tuMcLeaderboardStoreMtimeMs = fs.statSync(STORE_FILE).mtimeMs;
-  } catch {
-    // non-fatal in ephemeral environments
+  const nextMtime = writeResilientJson(STORE_FILE, store);
+  if (nextMtime > 0) {
+    globalThis.__tuMcLeaderboardStoreMtimeMs = nextMtime;
   }
 }
 

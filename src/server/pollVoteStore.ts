@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { readResilientJson, writeResilientJson } from './resilientStore.js';
 
 export type PollVoterKind = 'google' | 'discord' | 'web';
 
@@ -199,14 +200,12 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
   };
 
   try {
-    const dir = path.dirname(storeFile);
-    if (!fs.existsSync(storeFile)) {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(storeFile, JSON.stringify(fallback, null, 2), 'utf-8');
+    const readRes = readResilientJson<Partial<PollVoteStoreData>>(storeFile);
+    if (!readRes.ok || !readRes.data) {
+      writeResilientJson(storeFile, fallback);
       return fallback;
     }
-    const raw = fs.readFileSync(storeFile, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<PollVoteStoreData>;
+    const parsed = readRes.data;
     const ipHashSecret =
       typeof parsed.ipHashSecret === 'string' && parsed.ipHashSecret.trim().length >= 32
         ? parsed.ipHashSecret.trim()
@@ -336,17 +335,7 @@ function loadStoreFromFile(storeFile: string): PollVoteStoreData {
 }
 
 function persistStoreToFile(storeFile: string, store: PollVoteStoreData): number {
-  try {
-    const dir = path.dirname(storeFile);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpFile = `${storeFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, storeFile);
-    return fs.statSync(storeFile).mtimeMs;
-  } catch {
-    // Non-fatal in ephemeral environments; in-memory store stays active
-    return 0;
-  }
+  return writeResilientJson(storeFile, store);
 }
 
 function resolveEffectiveSecret(

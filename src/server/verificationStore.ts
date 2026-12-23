@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { PlayerAuthMethod, PlayerProfile, UnregisteredPlayerRecord } from '../types.js';
+import { readResilientJson, writeResilientJson } from './resilientStore.js';
 
 export interface PendingVerificationCode {
   code: string;
@@ -148,13 +149,12 @@ function loadStoreFromDisk(): VerificationStoreData {
   };
 
   try {
-    if (!fs.existsSync(STORE_FILE)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(STORE_FILE, JSON.stringify(fallback, null, 2), 'utf-8');
+    const readRes = readResilientJson<Partial<VerificationStoreData>>(STORE_FILE);
+    if (!readRes.ok || !readRes.data) {
+      writeResilientJson(STORE_FILE, fallback);
       return fallback;
     }
-    const raw = fs.readFileSync(STORE_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<VerificationStoreData>;
+    const parsed = readRes.data;
     const defaults = createInitialSettings();
     const rawPrefix =
       typeof parsed.settings?.discordNicknamePrefix === 'string'
@@ -417,14 +417,9 @@ function getStore(): VerificationStoreData {
 }
 
 function persistStore(store: VerificationStoreData): void {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmpFile = `${STORE_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, STORE_FILE);
-    globalThis.__tuVerificationStoreMtimeMs = fs.statSync(STORE_FILE).mtimeMs;
-  } catch {
-    // Non-fatal in read-only or ephemeral filesystem environments; in-memory store stays active
+  const nextMtime = writeResilientJson(STORE_FILE, store);
+  if (nextMtime > 0) {
+    globalThis.__tuVerificationStoreMtimeMs = nextMtime;
   }
 }
 

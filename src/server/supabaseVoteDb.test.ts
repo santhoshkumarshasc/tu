@@ -171,3 +171,30 @@ test('readSupabaseEnvFile loads only Supabase keys from separate env file and le
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('pushPortalStoreSnapshotToSupabase sends SHA-256 checksummed store snapshot to portal_store_snapshots', async () => {
+  const { pushPortalStoreSnapshotToSupabase } = await import('./supabaseVoteDb');
+  const calls: Array<{ url: string; body: string }> = [];
+  const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(input), body: String(init?.body || '') });
+    return new Response('', { status: 201 });
+  }) as typeof fetch;
+
+  const res = await pushPortalStoreSnapshotToSupabase(
+    'mc-leaderboard',
+    { uniquePlayers: 12 },
+    mockFetch,
+    {
+      SUPABASE_URL: 'https://mjzwjpdijyovogpaucyn.supabase.co',
+      SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_testKeyValue123456',
+    }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/rest\/v1\/portal_store_snapshots\?on_conflict=store_key$/);
+  const parsedBody = JSON.parse(calls[0].body) as Array<{ store_key: string; sha256: string; payload: { uniquePlayers: number } }>;
+  assert.equal(parsedBody[0].store_key, 'mc-leaderboard');
+  assert.match(parsedBody[0].sha256, /^[a-f0-9]{64}$/);
+  assert.equal(parsedBody[0].payload.uniquePlayers, 12);
+});
+

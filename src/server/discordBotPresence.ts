@@ -1,6 +1,6 @@
-import fs from 'fs';
 import path from 'path';
 import type WebSocket from 'ws';
+import { readResilientJson, writeResilientJson } from './resilientStore.js';
 
 const WS_CONNECTING = 0;
 const WS_OPEN = 1;
@@ -192,7 +192,8 @@ function loadPresenceConfigFromDisk(): {
   loadedFromFile: boolean;
 } {
   try {
-    if (!fs.existsSync(PRESENCE_FILE)) {
+    const readRes = readResilientJson<Partial<StoredPresenceDiskPayload>>(PRESENCE_FILE);
+    if (!readRes.ok || !readRes.data) {
       return {
         presence: { ...DEFAULT_PRESENCE_CONFIG },
         updatedAt: null,
@@ -201,8 +202,7 @@ function loadPresenceConfigFromDisk(): {
         loadedFromFile: false,
       };
     }
-    const raw = fs.readFileSync(PRESENCE_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoredPresenceDiskPayload>;
+    const parsed = readRes.data;
     const presence = sanitizePresenceConfig(parsed);
     const updatedAt =
       typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
@@ -243,8 +243,6 @@ function savePresenceConfigToDisk(
     if (!resolvedTarget.startsWith(DATA_DIR + path.sep)) {
       return;
     }
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmpPath = `${resolvedTarget}.tmp.${process.pid}.${Date.now()}`;
     // Store ONLY non-secret presence settings — never write botToken to disk.
     const safePayload: StoredPresenceDiskPayload = {
       autoConnect: config.autoConnect,
@@ -256,8 +254,7 @@ function savePresenceConfigToDisk(
       previousStatus: previousStatus ? { ...previousStatus } : null,
       previousStatuses: previousStatuses.slice(0, MAX_PREVIOUS_STATUSES),
     };
-    fs.writeFileSync(tmpPath, JSON.stringify(safePayload, null, 2), 'utf8');
-    fs.renameSync(tmpPath, resolvedTarget);
+    writeResilientJson(resolvedTarget, safePayload);
   } catch {
     // Non-fatal if filesystem is read-only
   }

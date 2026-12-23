@@ -643,3 +643,77 @@ export async function deleteSupabasePollVoteIds(
     };
   }
 }
+
+export async function checkPortalStoreSnapshotsReady(
+  fetchImpl: typeof fetch = fetch,
+  env?: NodeJS.ProcessEnv
+): Promise<{ configured: boolean; ready: boolean; error?: string }> {
+  const cfg = resolveSupabaseVoteDbConfig(env);
+  if (!cfg) {
+    return { configured: false, ready: false, error: 'Supabase not configured.' };
+  }
+  try {
+    const resp = await fetchImpl(
+      `${cfg.url}/rest/v1/portal_store_snapshots?select=store_key&limit=1`,
+      {
+        method: 'GET',
+        headers: buildHeaders(cfg),
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (!resp.ok) {
+      return { configured: true, ready: false };
+    }
+    return { configured: true, ready: true };
+  } catch (err) {
+    return {
+      configured: true,
+      ready: false,
+      error: err instanceof Error ? err.message : 'Unable to reach Supabase.',
+    };
+  }
+}
+
+export async function pushPortalStoreSnapshotToSupabase(
+  storeKey: string,
+  payload: unknown,
+  fetchImpl: typeof fetch = fetch,
+  env?: NodeJS.ProcessEnv
+): Promise<{ ok: boolean; error?: string }> {
+  const cfg = resolveSupabaseVoteDbConfig(env);
+  if (!cfg) return { ok: false, error: 'Supabase not configured.' };
+  if (!/^[a-z0-9_-]{2,64}$/.test(storeKey)) {
+    return { ok: false, error: 'Invalid store key.' };
+  }
+  try {
+    const { computePayloadDigest } = await import('./resilientStore.js');
+    const serialized = JSON.stringify(payload ?? {});
+    const sha256 = computePayloadDigest(serialized);
+    const resp = await fetchImpl(
+      `${cfg.url}/rest/v1/portal_store_snapshots?on_conflict=store_key`,
+      {
+        method: 'POST',
+        headers: buildHeaders(cfg, { Prefer: 'resolution=merge-duplicates,return=minimal' }),
+        body: JSON.stringify([
+          {
+            store_key: storeKey,
+            sha256,
+            payload: payload ?? {},
+            updated_at: new Date().toISOString(),
+          },
+        ]),
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      return { ok: false, error: sanitizeSupabaseError(resp.status, text) };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to mirror snapshot to Supabase.',
+    };
+  }
+}

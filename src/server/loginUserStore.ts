@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { readResilientJson, writeResilientJson } from './resilientStore.js';
 
 export type LoginUserProvider = 'google' | 'discord_oauth' | 'discord_lookup';
 export type LoginUserRole = 'owner' | 'admin' | 'player';
@@ -99,12 +100,12 @@ function sortAndCapUsers(users: LoginUserRecord[]): LoginUserRecord[] {
 
 function loadStoreFromFile(storeFile: string): { data: LoginUserStoreData; mtimeMs: number } {
   try {
-    if (!fs.existsSync(storeFile)) {
+    const readRes = readResilientJson<Partial<LoginUserStoreData>>(storeFile);
+    if (!readRes.ok || !readRes.data) {
       return { data: { users: [] }, mtimeMs: 0 };
     }
-    const stat = fs.statSync(storeFile);
-    const raw = fs.readFileSync(storeFile, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<LoginUserStoreData>;
+    const stat = { mtimeMs: readRes.mtimeMs };
+    const parsed = readRes.data;
     const users: LoginUserRecord[] = Array.isArray(parsed.users)
       ? parsed.users
           .filter((item): item is LoginUserRecord => {
@@ -150,15 +151,7 @@ function loadStoreFromFile(storeFile: string): { data: LoginUserStoreData; mtime
 }
 
 function persistStoreToFile(storeFile: string, data: LoginUserStoreData): number {
-  try {
-    fs.mkdirSync(path.dirname(storeFile), { recursive: true });
-    const tmpFile = `${storeFile}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, storeFile);
-    return fs.statSync(storeFile).mtimeMs;
-  } catch {
-    return 0;
-  }
+  return writeResilientJson(storeFile, data);
 }
 
 export function createLoginUserStore(options?: {

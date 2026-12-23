@@ -1,5 +1,5 @@
-import fs from 'fs';
 import path from 'path';
+import { readResilientJson, writeResilientJson } from './resilientStore.js';
 
 export interface PersistedDiscordRelaySnapshot {
   enabled: boolean;
@@ -106,10 +106,9 @@ export function loadDiscordRelayCache(
   filePath: string = DEFAULT_RELAY_CACHE_FILE
 ): PersistedDiscordRelaySnapshot | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const raw = fs.readFileSync(filePath, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<PersistedDiscordRelaySnapshot>;
-    if (!parsed || typeof parsed !== 'object') return null;
+    const readRes = readResilientJson<Partial<PersistedDiscordRelaySnapshot>>(filePath);
+    if (!readRes.ok || !readRes.data || typeof readRes.data !== 'object') return null;
+    const parsed = readRes.data;
     return {
       enabled: Boolean(parsed.enabled),
       webhookUrl: typeof parsed.webhookUrl === 'string' ? parsed.webhookUrl.trim() : '',
@@ -136,17 +135,7 @@ export function saveDiscordRelayCache(
   filePath: string = DEFAULT_RELAY_CACHE_FILE
 ): void {
   try {
-    const dir = path.dirname(filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpFile = `${filePath}.${process.pid}.tmp`;
-    const payload = JSON.stringify({ ...snapshot, updatedAt: new Date().toISOString() }, null, 2);
-    fs.writeFileSync(tmpFile, payload, { encoding: 'utf-8', mode: 0o600 });
-    fs.renameSync(tmpFile, filePath);
-    try {
-      fs.chmodSync(filePath, 0o600);
-    } catch {
-      // Ignore chmod issues on unsupported filesystems
-    }
+    writeResilientJson(filePath, { ...snapshot, updatedAt: new Date().toISOString() });
   } catch {
     // Non-fatal in read-only runtimes
   }
@@ -156,12 +145,13 @@ export function loadVerifiedNotifyStatus(
   filePath: string = DEFAULT_NOTIFY_STATUS_FILE
 ): VerifiedNotifyDeliveryStatus | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const raw = fs.readFileSync(filePath, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<VerifiedNotifyDeliveryStatus>;
-    if (!parsed || typeof parsed.attemptedAt !== 'string') return null;
+    const readRes = readResilientJson<Partial<VerifiedNotifyDeliveryStatus>>(filePath);
+    if (!readRes.ok || !readRes.data || typeof readRes.data.attemptedAt !== 'string') return null;
+    const parsed = readRes.data;
+    const attemptedAt = parsed.attemptedAt;
+    if (typeof attemptedAt !== 'string' || !attemptedAt) return null;
     return {
-      attemptedAt: parsed.attemptedAt,
+      attemptedAt,
       minecraftName: typeof parsed.minecraftName === 'string' ? parsed.minecraftName : '',
       channelAttempted: Boolean(parsed.channelAttempted),
       channelOk: typeof parsed.channelOk === 'boolean' ? parsed.channelOk : null,
@@ -185,11 +175,7 @@ export function saveVerifiedNotifyStatus(
   filePath: string = DEFAULT_NOTIFY_STATUS_FILE
 ): void {
   try {
-    const dir = path.dirname(filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpFile = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(status, null, 2), { encoding: 'utf-8', mode: 0o600 });
-    fs.renameSync(tmpFile, filePath);
+    writeResilientJson(filePath, status);
   } catch {
     // Non-fatal in read-only runtimes
   }

@@ -37,15 +37,23 @@ import {
   subscribeToPollVoteUpdates,
 } from '../src/server/pollVoteStore.js';
 import {
+  checkPortalStoreSnapshotsReady,
   checkSupabaseVoteDbHealth,
   deleteSupabasePollVoteIds,
   fetchAllSupabaseVoteSnapshot,
   pushBulkVotesToSupabase,
+  pushPortalStoreSnapshotToSupabase,
   resetSupabasePollVotes,
   resolveSupabaseVoteDbConfig,
   upsertSupabasePollVote,
 } from '../src/server/supabaseVoteDb.js';
-import { recordLoginUser } from '../src/server/loginUserStore.js';
+import {
+  computePayloadDigest,
+  inspectServerDataStores,
+  verifyAndUpgradeServerStores,
+} from '../src/server/resilientStore.js';
+import { listLoginUsers, recordLoginUser } from '../src/server/loginUserStore.js';
+import { getSyncedLeaderboard } from '../src/server/mcLeaderboardStore.js';
 import {
   getAllVerifiedProfiles,
   getVerificationSettings,
@@ -5849,6 +5857,159 @@ export function createApiApp(): express.Express {
       appliedDelta: result.appliedDelta,
       optionCounts: result.optionCounts,
       totalVotes: result.totalVotes,
+    });
+  });
+
+  function buildRedactedServerSnapshot() {
+    const loginSnapshot = listLoginUsers();
+    const loginUsers = loginSnapshot.users;
+    const mcLeaderboard = getSyncedLeaderboard();
+    const verifiedProfiles = getAllVerifiedProfiles();
+    const pollTallies = getAllPollTalliesSnapshot();
+    const recentVotes = getRecentPollVotesSnapshot(undefined, 40);
+    const pollAlerts = getPollAlertAdminSnapshot();
+
+    const stores = {
+      'poll-votes': {
+        pollTallies,
+        recentVotes,
+      },
+      'login-users': {
+        totalUsers: loginSnapshot.counts.total,
+        byProvider: {
+          google: loginSnapshot.counts.google,
+          discord_oauth: loginSnapshot.counts.discordOAuth,
+          discord_lookup: loginSnapshot.counts.discordLookup,
+        },
+        users: loginUsers.map((u) => ({
+          id: u.id,
+          provider: u.provider,
+          displayName: u.displayName,
+          username: u.username,
+          role: u.role,
+          loginCount: u.loginCount,
+          firstLoginAt: u.firstLoginAt,
+          lastLoginAt: u.lastLoginAt,
+          lastPath: u.lastPath,
+        })),
+      },
+      'mc-leaderboard': {
+        seasonLabel: mcLeaderboard.seasonLabel,
+        serverName: mcLeaderboard.serverName,
+        syncedAt: mcLeaderboard.syncedAt,
+        uniquePlayers: mcLeaderboard.uniquePlayers,
+        categoryCounts: mcLeaderboard.categoryCounts,
+        entries: mcLeaderboard.entries,
+      },
+      'verification-roster': {
+        verifiedCount: verifiedProfiles.length,
+        profiles: verifiedProfiles.map((p) => ({
+          id: p.id,
+          minecraftName: p.minecraftName,
+          minecraftUuid: p.minecraftUuid,
+          discordUsername: p.discordUsername,
+          verifiedAt: p.verifiedAt,
+          clan: p.clan,
+          favoriteMode: p.favoriteMode,
+        })),
+      },
+      'poll-alerts': pollAlerts,
+    };
+
+    return {
+      exportedAt: new Date().toISOString(),
+      sha256: computePayloadDigest(JSON.stringify(stores)),
+      stores,
+    };
+  }
+
+  app.get('/api/admin/datastore/health', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageTeam',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    const health = inspectServerDataStores();
+    const sbStatus = await checkPortalStoreSnapshotsReady();
+    res.json({
+      ok: true,
+      ...health,
+      supabaseConfigured: sbStatus.configured,
+      supabaseCloudReady: sbStatus.ready,
+    });
+  });
+
+  app.post('/api/admin/datastore/verify-and-backup', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageTeam',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    const result = verifyAndUpgradeServerStores();
+    const sbStatus = await checkPortalStoreSnapshotsReady();
+    const supabaseMirroredKeys: string[] = [];
+
+    if (sbStatus.ready) {
+      const snapshot = buildRedactedServerSnapshot();
+      const cloudEntries: Array<[string, unknown]> = [
+        ['poll-votes', snapshot.stores['poll-votes']],
+        [
+          'login-users',
+          {
+            totalUsers: snapshot.stores['login-users'].totalUsers,
+            byProvider: snapshot.stores['login-users'].byProvider,
+          },
+        ],
+        ['mc-leaderboard', snapshot.stores['mc-leaderboard']],
+        ['poll-alerts', snapshot.stores['poll-alerts']],
+      ];
+      for (const [key, payload] of cloudEntries) {
+        const pushRes = await pushPortalStoreSnapshotToSupabase(key, payload);
+        if (pushRes.ok) {
+          supabaseMirroredKeys.push(key);
+        }
+      }
+    }
+
+    res.json({
+      ok: true,
+      upgradedCount: result.upgradedCount,
+      recoveredCount: result.recoveredCount,
+      supabaseConfigured: sbStatus.configured,
+      supabaseCloudReady: sbStatus.ready,
+      supabaseMirroredKeys,
+      ...result.health,
+    });
+  });
+
+  app.get('/api/admin/datastore/export', async (req, res) => {
+    const authResult = await verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageTeam',
+      'managePrograms',
+    ]);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    const snapshot = buildRedactedServerSnapshot();
+    res.json({
+      ok: true,
+      ...snapshot,
     });
   });
 

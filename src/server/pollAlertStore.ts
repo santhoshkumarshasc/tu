@@ -4,6 +4,7 @@ import {
   sanitizeDiscordErrorMessage,
   type VerifiedNotifyDeliveryStatus,
 } from './discordNotifyHelper.js';
+import { readResilientJson, writeResilientJson } from './resilientStore.js';
 
 export type PollAlertDeliveryMethod = 'webhook' | 'channel' | 'both';
 export type PollAlertFormatMode = 'embed_and_text' | 'embed' | 'plain';
@@ -234,43 +235,22 @@ function sanitizeLastStatus(raw: unknown): PollAlertDeliveryStatus | null {
 }
 
 function loadStore(storeFile: string): PollAlertStoreData {
-  try {
-    if (!fs.existsSync(storeFile)) {
-      return {
-        config: { ...DEFAULT_POLL_ALERT_CONFIG },
-        lastAlertStatus: null,
-      };
-    }
-    const raw = fs.readFileSync(storeFile, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<PollAlertStoreData>;
-    return {
-      config: sanitizeConfig(parsed?.config, DEFAULT_POLL_ALERT_CONFIG),
-      lastAlertStatus: sanitizeLastStatus(parsed?.lastAlertStatus),
-    };
-  } catch {
+  const readRes = readResilientJson<Partial<PollAlertStoreData>>(storeFile);
+  if (!readRes.ok || !readRes.data) {
     return {
       config: { ...DEFAULT_POLL_ALERT_CONFIG },
       lastAlertStatus: null,
     };
   }
+  const parsed = readRes.data;
+  return {
+    config: sanitizeConfig(parsed?.config, DEFAULT_POLL_ALERT_CONFIG),
+    lastAlertStatus: sanitizeLastStatus(parsed?.lastAlertStatus),
+  };
 }
 
 function persistStore(storeFile: string, data: PollAlertStoreData): number {
-  try {
-    const dir = path.dirname(storeFile);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpFile = `${storeFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
-    fs.renameSync(tmpFile, storeFile);
-    try {
-      fs.chmodSync(storeFile, 0o600);
-    } catch {
-      // Ignore chmod issues on unsupported filesystems
-    }
-    return fs.statSync(storeFile).mtimeMs;
-  } catch {
-    return 0;
-  }
+  return writeResilientJson(storeFile, data);
 }
 
 declare global {

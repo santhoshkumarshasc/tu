@@ -91,6 +91,7 @@ import {
   type BackupSummary,
 } from '../../utils/adminDataTools';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { ServerDataStoreCard } from './ServerDataStoreCard';
 
 interface AdvancedConfigPanelProps {
   config: RecruitmentConfig;
@@ -2544,6 +2545,8 @@ export const AdvancedConfigPanel: React.FC<AdvancedConfigPanelProps> = ({
               ))}
             </div>
           </div>
+
+          <ServerDataStoreCard />
 
           {/* Full Backup & Selective Restore */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
