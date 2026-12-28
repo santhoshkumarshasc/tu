@@ -166,7 +166,7 @@ export const VotePage: React.FC<VotePageProps> = ({
     setAuthError(null);
     setConnectingDiscord(true);
     try {
-      const resp = await fetch('/api/auth/url', { credentials: 'include' });
+      const resp = await fetch('/api/auth/url?returnTo=/vote', { credentials: 'include' });
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         url?: string;

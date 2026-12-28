@@ -34,20 +34,9 @@ interface DiscordSessionUser {
   avatarUrl: string;
 }
 
-interface VerifiedGuildMember {
-  id: string;
-  username: string;
-  globalName: string;
-  avatarUrl: string;
-  nick: string;
-  joinedAt: string | null;
-  roleCount: number;
-}
-
 interface AuthStatusResponse {
   connected: boolean;
   configured: boolean;
-  guildLookupConfigured?: boolean;
   googleLoginEnabled?: boolean;
   missingEnv: string[];
   serverCommandHint?: string;
@@ -315,15 +304,8 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
   const [loggingOut, setLoggingOut] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Step 1 verification method tabs: Discord OAuth | Discord Username/ID (in server) | Google ID
-  const [verifyMethod, setVerifyMethod] = useState<'discord_lookup' | 'discord_oauth' | 'google'>(
-    'discord_lookup'
-  );
-  const [discordLookupInput, setDiscordLookupInput] = useState('');
-  const [lookingUpMember, setLookingUpMember] = useState(false);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-  const [verifiedMember, setVerifiedMember] = useState<VerifiedGuildMember | null>(null);
-  const [memberProofToken, setMemberProofToken] = useState('');
+  // Step 1 verification method tabs: Discord OAuth | Google ID
+  const [verifyMethod, setVerifyMethod] = useState<'discord_oauth' | 'google'>('discord_oauth');
 
   const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
   const [signingInGoogle, setSigningInGoogle] = useState(false);
@@ -513,7 +495,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
     setConnectingDiscord(true);
 
     try {
-      const resp = await fetch('/api/auth/url', { credentials: 'include' });
+      const resp = await fetch('/api/auth/url?returnTo=/verify', { credentials: 'include' });
       const data = (await resp.json()) as {
         ok?: boolean;
         url?: string;
@@ -581,60 +563,8 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
     }
   };
 
-  const handleLookupDiscordMember = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const cleanQuery = discordLookupInput.trim();
-    if (!cleanQuery) {
-      setLookupError('Enter your Discord username (e.g. karthik) or numeric Discord ID.');
-      return;
-    }
-    setLookingUpMember(true);
-    setLookupError(null);
-    setAuthError(null);
-    setVerifyFeedback(null);
-    try {
-      const resp = await fetch('/api/verify/discord-member-lookup', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: cleanQuery }),
-      });
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        inGuild?: boolean;
-        member?: VerifiedGuildMember;
-        memberProofToken?: string;
-        existingProfile?: PlayerProfile | null;
-        error?: string;
-      };
-      if (!resp.ok || !data.ok || !data.member || !data.memberProofToken) {
-        setVerifiedMember(null);
-        setMemberProofToken('');
-        setLookupError(
-          data.error ||
-            "You're not found in our Discord server. Please join our Discord server first, or sign in with Google."
-        );
-        return;
-      }
-      setVerifiedMember(data.member);
-      setMemberProofToken(data.memberProofToken);
-      if (data.existingProfile) {
-        setSelectedProfile(data.existingProfile);
-        setBioInput(data.existingProfile.bio || '');
-        setFavoriteModeInput(data.existingProfile.favoriteMode || 'Survival SMP');
-        setClanInput(data.existingProfile.clan || '');
-        setPlaystyleInput(data.existingProfile.playstyleTag || 'Verified Member');
-      }
-    } catch {
-      setLookupError('Could not check our Discord server right now. Please try again.');
-    } finally {
-      setLookingUpMember(false);
-    }
-  };
-
   const handleGoogleSignIn = async () => {
     setAuthError(null);
-    setLookupError(null);
     setVerifyFeedback(null);
     setSigningInGoogle(true);
     try {
@@ -690,7 +620,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
 
     try {
       let googleIdToken = '';
-      if (!authStatus?.connected && !memberProofToken && googleUser) {
+      if (!authStatus?.connected && googleUser) {
         googleIdToken = await googleUser.getIdToken();
       }
 
@@ -701,8 +631,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
         body: JSON.stringify({
           code: submittedCode,
           ...(submittedToken ? { verifyToken: submittedToken } : {}),
-          ...(!authStatus?.connected && memberProofToken ? { memberProofToken } : {}),
-          ...(!authStatus?.connected && !memberProofToken && googleIdToken ? { googleIdToken } : {}),
+          ...(!authStatus?.connected && googleIdToken ? { googleIdToken } : {}),
           bio: bioInput.trim(),
           favoriteMode: favoriteModeInput.trim(),
           clan: clanInput.trim(),
@@ -842,9 +771,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
   };
 
   const activeCommand = authStatus?.serverCommandHint || '/verify';
-  const hasReadyIdentity = Boolean(
-    authStatus?.connected || (verifiedMember && memberProofToken) || googleUser
-  );
+  const hasReadyIdentity = Boolean(authStatus?.connected || googleUser);
   const highlightedProfile = selectedProfile || authStatus?.linkedProfile || null;
   const isOwnHighlightedProfile = Boolean(
     highlightedProfile &&
@@ -945,7 +872,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
               </div>
             )}
 
-            {/* STEP 1: DISCORD USERNAME/ID (IN SERVER), DISCORD LOGIN, OR GOOGLE ID */}
+            {/* STEP 1: DISCORD OAUTH LOGIN OR GOOGLE ID */}
             <div className="site-surface-bg border-2 site-ink-border site-card-radius p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider site-accent-text">
@@ -963,18 +890,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
               </div>
 
               {/* Method Switcher Tabs */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setVerifyMethod('discord_lookup')}
-                  className={`cursor-pointer px-3 py-2 site-btn-radius border-2 text-xs font-extrabold uppercase transition-colors ${
-                    verifyMethod === 'discord_lookup'
-                      ? 'site-accent-bg site-ink-border text-white'
-                      : 'bg-white site-ink-border text-zinc-800 hover:border-emerald-600'
-                  }`}
-                >
-                  Discord Username / ID
-                </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setVerifyMethod('discord_oauth')}
@@ -1039,116 +955,6 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
                     )}
                     Switch Account
                   </button>
-                </div>
-              ) : verifyMethod === 'discord_lookup' ? (
-                <div className="space-y-3">
-                  <p className="text-xs sm:text-sm text-zinc-700 leading-relaxed">
-                    Enter your Discord <strong>@username</strong> or <strong>numeric Discord ID</strong>. You must be a member of our Discord server — we&apos;ll verify your membership and show your profile right here.
-                  </p>
-                  <form onSubmit={(e) => void handleLookupDiscordMember(e)} className="flex flex-col sm:flex-row gap-2.5">
-                    <input
-                      type="text"
-                      aria-label="Discord username or numeric Discord ID"
-                      value={discordLookupInput}
-                      onChange={(e) => setDiscordLookupInput(e.target.value)}
-                      placeholder="e.g. karthik or 123456789012345678"
-                      className="flex-1 site-btn-radius border-2 site-ink-border bg-white px-3.5 py-2.5 text-sm font-medium text-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                    />
-                    <button
-                      type="submit"
-                      disabled={lookingUpMember || !discordLookupInput.trim()}
-                      className="cursor-pointer inline-flex items-center justify-center gap-2 px-5 py-2.5 site-btn-radius site-accent-bg border-2 site-ink-border text-xs font-extrabold uppercase tracking-wider text-white shadow-[0_3px_0_var(--ink-color)] disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {lookingUpMember ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Search className="w-4 h-4" />
-                      )}
-                      {lookingUpMember ? 'Checking...' : 'Check Server & Show Profile'}
-                    </button>
-                  </form>
-
-                  {lookupError && (
-                    <div className="rounded-xl border-2 border-rose-500 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900 space-y-2">
-                      <p>{lookupError}</p>
-                      <div className="flex flex-wrap gap-2">
-                        {custom.discordInviteLink && (
-                          <a
-                            href={custom.discordInviteLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-extrabold underline text-[#5865F2]"
-                          >
-                            Join Our Discord Server
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setVerifyMethod('google')}
-                          className="cursor-pointer font-extrabold underline text-zinc-900"
-                        >
-                          Don&apos;t have Discord? Login with Google ID →
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {verifiedMember && (
-                    <div className="bg-white border-2 border-emerald-600 rounded-2xl p-4 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <img
-                            src={verifiedMember.avatarUrl}
-                            alt={verifiedMember.username}
-                            referrerPolicy="no-referrer"
-                            className="w-12 h-12 rounded-full border-2 border-emerald-600 object-cover shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Verified Member in Our Discord Server
-                            </div>
-                            <p className="font-bold text-sm text-zinc-950 truncate">
-                              {verifiedMember.globalName}
-                            </p>
-                            <p className="font-mono text-xs text-zinc-600 truncate">
-                              @{verifiedMember.username} · ID {verifiedMember.id}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVerifiedMember(null);
-                            setMemberProofToken('');
-                          }}
-                          className="cursor-pointer text-xs font-bold text-zinc-500 hover:text-zinc-900 underline"
-                        >
-                          Change
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 text-[11px] bg-zinc-50 rounded-xl p-2.5 border border-zinc-200">
-                        <div>
-                          <p className="uppercase font-bold text-zinc-500 text-[9px]">Server Nick</p>
-                          <p className="font-semibold text-zinc-900 truncate">
-                            {verifiedMember.nick || verifiedMember.globalName}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="uppercase font-bold text-zinc-500 text-[9px]">Joined Server</p>
-                          <p className="font-semibold text-zinc-900 tabular-nums">
-                            {verifiedMember.joinedAt ? formatDateShort(verifiedMember.joinedAt) : 'Member'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="uppercase font-bold text-zinc-500 text-[9px]">Roles</p>
-                          <p className="font-semibold text-zinc-900 tabular-nums">
-                            {verifiedMember.roleCount} role{verifiedMember.roleCount === 1 ? '' : 's'}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
                 </div>
               ) : verifyMethod === 'discord_oauth' ? (
                 <div className="space-y-3">
@@ -1249,7 +1055,7 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
                   Shown on join or via <code className="font-mono font-bold text-zinc-800">{activeCommand}</code>
                 </span>
               </div>
-              {authStatus?.autoNicknameEnabled && !(!authStatus?.connected && !memberProofToken && googleUser) && (
+              {authStatus?.autoNicknameEnabled && !(!authStatus?.connected && googleUser) && (
                 <div className="rounded-xl site-surface-bg border border-zinc-900/15 px-3.5 py-2 text-xs font-semibold text-zinc-800">
                   Discord Bot Auto-Name:{' '}
                   <code className="font-mono font-extrabold site-accent-text">

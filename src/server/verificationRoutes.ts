@@ -45,18 +45,15 @@ import {
 } from './mcLeaderboardStore.js';
 import {
   pruneExpiryMap,
-  resolveGuildMemberProofKey,
   resolveSessionSigningKey,
   resolveStateSigningKey,
   resolveVerifyCodeSigningKey,
   safeEqualStrings,
   safeJsonForInlineScript,
   sha256Hex,
-  signGuildMemberProof,
   signOAuthState,
   signSessionToken,
   signVerificationCodeToken,
-  verifyGuildMemberProof,
   verifyOAuthState,
   verifySessionToken,
   verifyVerificationCodeToken,
@@ -164,7 +161,7 @@ function parseValidHostOrigin(protoRaw: string, hostRaw: string): string {
 }
 
 function getConfiguredAppUrl(req?: express.Request): string {
-  const raw = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const raw = normalizeEnvValue('APP_URL', process.env.APP_URL || '').replace(/\/+$/, '');
   if (raw && raw !== 'MY_APP_URL') {
     try {
       const parsed = new URL(raw);
@@ -401,7 +398,17 @@ function buildMinecraftTitleGradient(params: {
   };
 }
 
-function renderOAuthCallbackHtml(result: { ok: true } | { ok: false; error: string }): string {
+function resolveOAuthReturnPath(raw: unknown): '/verify' | '/vote' {
+  const cleaned = typeof raw === 'string' ? raw.trim() : '';
+  if (cleaned === '/vote' || cleaned === '/voting') return '/vote';
+  return '/verify';
+}
+
+function renderOAuthCallbackHtml(
+  result: { ok: true } | { ok: false; error: string },
+  returnTo: '/verify' | '/vote' = '/verify'
+): string {
+  const safeReturnTo = returnTo === '/vote' ? '/vote' : '/verify';
   const payloadJson = safeJsonForInlineScript(
     result.ok
       ? { type: 'OAUTH_AUTH_SUCCESS' }
@@ -443,7 +450,7 @@ function renderOAuthCallbackHtml(result: { ok: true } | { ok: false; error: stri
         }
       } catch (e) {}
       if (payload.type === 'OAUTH_AUTH_SUCCESS') {
-        setTimeout(function () { window.location.replace('/verify'); }, 500);
+        setTimeout(function () { window.location.replace(${safeJsonForInlineScript(safeReturnTo)}); }, 500);
       }
     })();
   </script>
@@ -482,20 +489,11 @@ const completeVerificationSchema = z.object({
     .min(4, 'Enter the verification code shown in-game.')
     .max(512, 'Verification code is too long.'),
   verifyToken: z.string().trim().max(1024).optional(),
-  memberProofToken: z.string().trim().max(2048).optional(),
   googleIdToken: z.string().trim().max(4096).optional(),
   bio: z.string().trim().max(220).optional(),
   favoriteMode: z.string().trim().max(60).optional(),
   clan: z.string().trim().max(48).optional(),
   playstyleTag: z.string().trim().max(40).optional(),
-});
-
-const discordMemberLookupSchema = z.object({
-  query: z
-    .string()
-    .trim()
-    .min(2, 'Enter your Discord username or numeric Discord ID.')
-    .max(64, 'Discord username or ID is too long.'),
 });
 
 const updateProfileSchema = z.object({
@@ -1117,8 +1115,17 @@ export function registerVerificationAndOAuthRoutes(
     const nonce = crypto.randomBytes(32).toString('hex');
     const stateKey = resolveStateSigningKey(process.env, getEffectivePluginSecret().secret);
     const { state } = signOAuthState(nonce, OAUTH_STATE_TTL_MS, { key: stateKey });
+    const returnTo = resolveOAuthReturnPath(req.query.returnTo);
 
     res.cookie('oauth_state_nonce', nonce, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      path: '/auth/callback',
+      maxAge: OAUTH_STATE_TTL_MS,
+    });
+
+    res.cookie('oauth_return_to', returnTo, {
       httpOnly: true,
       secure: true,
       sameSite: 'none',
@@ -1144,7 +1151,14 @@ export function registerVerificationAndOAuthRoutes(
 
   // 2. Discord OAuth 2.0 Callback
   const handleOAuthCallback = async (req: express.Request, res: express.Response) => {
+    const returnTo = resolveOAuthReturnPath(req.cookies?.oauth_return_to);
     res.clearCookie('oauth_state_nonce', {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      path: '/auth/callback',
+    });
+    res.clearCookie('oauth_return_to', {
       httpOnly: true,
       secure: true,
       sameSite: 'none',
@@ -1156,10 +1170,13 @@ export function registerVerificationAndOAuthRoutes(
       typeof req.query.error_description === 'string' ? req.query.error_description : '';
     if (oauthError) {
       res.status(200).send(
-        renderOAuthCallbackHtml({
-          ok: false,
-          error: oauthErrorDesc || `Discord sign-in cancelled (${oauthError}).`,
-        })
+        renderOAuthCallbackHtml(
+          {
+            ok: false,
+            error: oauthErrorDesc || `Discord sign-in cancelled (${oauthError}).`,
+          },
+          returnTo
+        )
       );
       return;
     }
@@ -1170,6 +1187,33 @@ export function registerVerificationAndOAuthRoutes(
       typeof req.cookies?.oauth_state_nonce === 'string'
         ? req.cookies.oauth_state_nonce.trim()
         : '';
+
+    if (!code) {
+      res.status(200).send(
+        renderOAuthCallbackHtml(
+          {
+            ok: false,
+            error: 'Discord did not return an authorization code. Please click Login with Discord again.',
+          },
+          returnTo
+        )
+      );
+      return;
+    }
+
+    if (!cookieNonce) {
+      res.status(200).send(
+        renderOAuthCallbackHtml(
+          {
+            ok: false,
+            error:
+              'Login session cookie was blocked or missing. Allow third-party cookies for this site and open the app on its exact HTTPS URL, then try again.',
+          },
+          returnTo
+        )
+      );
+      return;
+    }
 
     const consumed = getConsumedOAuthStates();
     pruneExpiryMap(consumed, MAX_STATE_ENTRIES);
@@ -1199,12 +1243,15 @@ export function registerVerificationAndOAuthRoutes(
       }
     }
 
-    if (!code || !stateValid) {
+    if (!stateValid) {
       res.status(200).send(
-        renderOAuthCallbackHtml({
-          ok: false,
-          error: 'Invalid or expired Discord login session. Please click Connect Discord again.',
-        })
+        renderOAuthCallbackHtml(
+          {
+            ok: false,
+            error: 'Invalid or expired Discord login session. Please click Login with Discord again.',
+          },
+          returnTo
+        )
       );
       return;
     }
@@ -1212,10 +1259,13 @@ export function registerVerificationAndOAuthRoutes(
     const { clientId, clientSecret, appUrl, missingEnv } = getDiscordOAuthCredentials(req);
     if (missingEnv.length > 0 || !clientId || !clientSecret || !appUrl) {
       res.status(200).send(
-        renderOAuthCallbackHtml({
-          ok: false,
-          error: 'Discord OAuth credentials are not configured in Admin → QR & Verify yet.',
-        })
+        renderOAuthCallbackHtml(
+          {
+            ok: false,
+            error: 'Discord OAuth credentials are not configured in Admin → QR & Verify yet.',
+          },
+          returnTo
+        )
       );
       return;
     }
@@ -1237,81 +1287,129 @@ export function registerVerificationAndOAuthRoutes(
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: tokenBody.toString(),
+        signal: AbortSignal.timeout(10000),
       });
 
       if (!tokenResp.ok) {
         const errText = await tokenResp.text().catch(() => '');
-        const isInvalidClient =
-          tokenResp.status === 401 && errText.toLowerCase().includes('invalid_client');
+        let errCode = '';
+        let errDesc = '';
+        try {
+          const parsedErr = JSON.parse(errText) as {
+            error?: unknown;
+            error_description?: unknown;
+          };
+          if (typeof parsedErr.error === 'string') errCode = parsedErr.error;
+          if (typeof parsedErr.error_description === 'string') errDesc = parsedErr.error_description;
+        } catch {
+          // non-JSON response
+        }
+        const combined = `${errCode} ${errDesc} ${errText}`.toLowerCase();
+        const isInvalidClient = tokenResp.status === 401 && combined.includes('invalid_client');
+        const isRedirectMismatch = combined.includes('redirect_uri');
+        const isInvalidGrant = errCode === 'invalid_grant' && !isRedirectMismatch;
+
+        let friendlyError: string;
+        if (isInvalidClient) {
+          friendlyError =
+            'Discord rejected your Client ID or Client Secret (invalid_client). Paste the OAuth2 Client Secret (not the Bot Token) from Discord Developer Portal → OAuth2 → General into Settings > Secrets or Admin → QR & Verify.';
+        } else if (isRedirectMismatch) {
+          friendlyError = `Redirect URI mismatch. Add this exact URL under Discord Developer Portal → OAuth2 → Redirects: ${redirectUri}`;
+        } else if (isInvalidGrant) {
+          friendlyError =
+            'This Discord login code expired or was already used. Please click Login with Discord again.';
+        } else {
+          friendlyError = `Discord token exchange failed (${tokenResp.status})${
+            errDesc || errCode || errText ? `: ${(errDesc || errCode || errText).slice(0, 140)}` : '.'
+          }`;
+        }
+
         res.status(200).send(
-          renderOAuthCallbackHtml({
-            ok: false,
-            error: isInvalidClient
-              ? 'Discord rejected your Client ID or Client Secret (invalid_client). Paste the OAuth2 Client Secret (not the Bot Token) from Discord Developer Portal → OAuth2 → General into Settings > Secrets or Admin → QR & Verify.'
-              : `Discord token exchange failed (${tokenResp.status})${
-                  errText ? `: ${errText.slice(0, 120)}` : '.'
-                }`,
-          })
+          renderOAuthCallbackHtml(
+            {
+              ok: false,
+              error: friendlyError,
+            },
+            returnTo
+          )
         );
         return;
       }
 
-      const tokenJson = (await tokenResp.json()) as { access_token?: string };
-      const accessToken = tokenJson.access_token || '';
+      const tokenJson = (await tokenResp.json().catch(() => null)) as {
+        access_token?: string;
+      } | null;
+      const accessToken = tokenJson?.access_token || '';
       if (!accessToken) {
         res.status(200).send(
-          renderOAuthCallbackHtml({
-            ok: false,
-            error: 'Discord did not return a valid access token.',
-          })
+          renderOAuthCallbackHtml(
+            {
+              ok: false,
+              error: 'Discord did not return a valid access token.',
+            },
+            returnTo
+          )
         );
         return;
       }
 
       const userResp = await fetch('https://discord.com/api/v10/users/@me', {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10000),
       });
 
       if (!userResp.ok) {
         res.status(200).send(
-          renderOAuthCallbackHtml({
-            ok: false,
-            error: 'Could not read your Discord profile details.',
-          })
+          renderOAuthCallbackHtml(
+            {
+              ok: false,
+              error: 'Could not read your Discord profile details.',
+            },
+            returnTo
+          )
         );
         return;
       }
 
-      const discordJson = (await userResp.json()) as {
+      const discordJson = (await userResp.json().catch(() => null)) as {
         id?: string;
         username?: string;
         global_name?: string | null;
         avatar?: string | null;
-      };
+      } | null;
 
-      const discordId = String(discordJson.id || '').trim();
-      const username = String(discordJson.username || '').trim();
-      if (!discordId || !username) {
+      const discordId = String(discordJson?.id || '').trim();
+      const username = String(discordJson?.username || '').trim();
+      if (!/^\d{15,24}$/.test(discordId) || !username) {
         res.status(200).send(
-          renderOAuthCallbackHtml({
-            ok: false,
-            error: 'Discord profile response was incomplete.',
-          })
+          renderOAuthCallbackHtml(
+            {
+              ok: false,
+              error: 'Discord profile response was incomplete.',
+            },
+            returnTo
+          )
         );
         return;
       }
 
-      const avatarHash = discordJson.avatar ? String(discordJson.avatar) : '';
+      const avatarHash = discordJson?.avatar ? String(discordJson.avatar) : '';
+      let defaultAvatarIndex = 0;
+      try {
+        defaultAvatarIndex = Number((BigInt(discordId) >> 22n) % 6n);
+      } catch {
+        defaultAvatarIndex = 0;
+      }
       const avatarUrl = avatarHash
         ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(discordId)}/${encodeURIComponent(
             avatarHash
           )}.png?size=256`
-        : `https://cdn.discordapp.com/embed/avatars/${Number(BigInt(discordId) % 5n)}.png`;
+        : `https://cdn.discordapp.com/embed/avatars/${defaultAvatarIndex}.png`;
 
       const discordUser: DiscordOAuthUser = {
         id: discordId,
         username,
-        globalName: String(discordJson.global_name || username),
+        globalName: String(discordJson?.global_name || username),
         avatarUrl,
       };
 
@@ -1335,16 +1433,19 @@ export function registerVerificationAndOAuthRoutes(
         username: discordUser.username,
         avatarUrl: discordUser.avatarUrl,
         role: 'player',
-        lastPath: '/verify',
+        lastPath: returnTo,
       });
 
-      res.status(200).send(renderOAuthCallbackHtml({ ok: true }));
+      res.status(200).send(renderOAuthCallbackHtml({ ok: true }, returnTo));
     } catch {
       res.status(200).send(
-        renderOAuthCallbackHtml({
-          ok: false,
-          error: 'Network error while connecting to Discord. Please try again.',
-        })
+        renderOAuthCallbackHtml(
+          {
+            ok: false,
+            error: 'Network timeout or error while connecting to Discord. Please try again.',
+          },
+          returnTo
+        )
       );
     }
   };
@@ -1361,11 +1462,10 @@ export function registerVerificationAndOAuthRoutes(
     const settings = getVerificationSettings();
     const effectiveGuildId =
       settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
-    const botToken = await resolveActiveBotToken().catch(() => '');
     res.json({
       connected: Boolean(session),
       configured: missingEnv.length === 0,
-      guildLookupConfigured: Boolean(botToken && /^\d{15,24}$/.test(effectiveGuildId)),
+      guildLookupConfigured: false,
       googleLoginEnabled: Boolean(deps.verifyGoogleIdToken),
       missingEnv,
       serverCommandHint: settings.serverCommandHint,
@@ -1449,184 +1549,7 @@ export function registerVerificationAndOAuthRoutes(
     res.json({ ok: true, id: entry?.id || null });
   });
 
-  // 4b. Lookup a Discord Member by Username or Numeric ID (MUST be inside our Discord Server)
-  app.post('/api/verify/discord-member-lookup', async (req, res) => {
-    if (!isAllowedMutationOrigin(req)) {
-      res.status(403).json({ ok: false, error: 'Cross-origin request blocked.' });
-      return;
-    }
-    const parsed = discordMemberLookupSchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      res.status(400).json({
-        ok: false,
-        error: parsed.error.issues[0]?.message || 'Enter a valid Discord username or ID.',
-      });
-      return;
-    }
-
-    const rawQuery = parsed.data.query.trim().replace(/^@+/, '');
-    const settings = getVerificationSettings();
-    const effectiveGuildId =
-      settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
-    if (!effectiveGuildId || !/^\d{15,24}$/.test(effectiveGuildId)) {
-      res.status(503).json({
-        ok: false,
-        inGuild: false,
-        error:
-          'Discord Server ID is not configured yet. Ask an admin to set it in Admin → QR & Verify, or login with Google.',
-      });
-      return;
-    }
-
-    const botToken = await resolveActiveBotToken();
-    if (!botToken) {
-      res.status(503).json({
-        ok: false,
-        inGuild: false,
-        error:
-          'Discord Bot is not configured yet to check server membership. Please use Login with Discord or Login with Google.',
-      });
-      return;
-    }
-
-    interface RawGuildMember {
-      nick?: string | null;
-      joined_at?: string;
-      roles?: string[];
-      user?: {
-        id?: string;
-        username?: string;
-        global_name?: string | null;
-        avatar?: string | null;
-        bot?: boolean;
-      };
-    }
-
-    let matchedMember: RawGuildMember | null = null;
-    try {
-      const headers = { Authorization: `Bot ${botToken}` };
-      if (/^\d{15,24}$/.test(rawQuery)) {
-        const resp = await fetch(
-          `https://discord.com/api/v10/guilds/${encodeURIComponent(
-            effectiveGuildId
-          )}/members/${encodeURIComponent(rawQuery)}`,
-          { headers }
-        );
-        if (resp.ok) {
-          matchedMember = (await resp.json()) as RawGuildMember;
-        } else if (resp.status !== 404) {
-          res.status(502).json({
-            ok: false,
-            inGuild: false,
-            error: `Could not verify Discord server membership right now (HTTP ${resp.status}).`,
-          });
-          return;
-        }
-      } else {
-        const resp = await fetch(
-          `https://discord.com/api/v10/guilds/${encodeURIComponent(
-            effectiveGuildId
-          )}/members/search?query=${encodeURIComponent(rawQuery)}&limit=10`,
-          { headers }
-        );
-        if (!resp.ok) {
-          res.status(502).json({
-            ok: false,
-            inGuild: false,
-            error:
-              resp.status === 403
-                ? 'Discord Bot needs permission to search members in the server. Ask an admin to check Server Members Intent or use Login with Discord / Google.'
-                : `Could not search Discord server members right now (HTTP ${resp.status}).`,
-          });
-          return;
-        }
-        const candidates = (await resp.json()) as RawGuildMember[];
-        if (Array.isArray(candidates)) {
-          const needle = rawQuery.toLowerCase();
-          matchedMember =
-            candidates.find(
-              (m) => !m.user?.bot && (m.user?.username || '').toLowerCase() === needle
-            ) ||
-            candidates.find(
-              (m) =>
-                !m.user?.bot &&
-                ((m.user?.global_name || '').toLowerCase() === needle ||
-                  (m.nick || '').toLowerCase() === needle)
-            ) ||
-            (candidates.length === 1 && !candidates[0]?.user?.bot ? candidates[0] : null);
-        }
-      }
-    } catch {
-      res.status(502).json({
-        ok: false,
-        inGuild: false,
-        error: 'Network error reaching Discord to check server membership.',
-      });
-      return;
-    }
-
-    if (!matchedMember || !matchedMember.user?.id || matchedMember.user.bot) {
-      res.status(404).json({
-        ok: false,
-        inGuild: false,
-        error:
-          "You're not found in our Discord server. Please join our Discord server first and re-enter your username or ID — or click Login with Google if you don't have Discord.",
-      });
-      return;
-    }
-
-    const u = matchedMember.user;
-    const id = String(u.id);
-    const username = String(u.username || 'player');
-    const globalName = String(u.global_name || matchedMember.nick || username);
-    const avatarHash = u.avatar ? String(u.avatar) : '';
-    const avatarUrl = avatarHash
-      ? `https://cdn.discordapp.com/avatars/${encodeURIComponent(id)}/${encodeURIComponent(
-          avatarHash
-        )}.png?size=256`
-      : 'https://cdn.discordapp.com/embed/avatars/0.png';
-    const nick = matchedMember.nick ? String(matchedMember.nick) : undefined;
-    const memberProofKey = resolveGuildMemberProofKey(
-      undefined,
-      process.env,
-      getEffectivePluginSecret().secret
-    );
-    const { token: memberProofToken, expiresAtMs } = signGuildMemberProof(
-      { id, username, globalName, avatarUrl, guildId: effectiveGuildId, nick },
-      15 * 60 * 1000,
-      { key: memberProofKey }
-    );
-    const existingProfile = findProfileByDiscordId(id);
-
-    recordLoginUser({
-      provider: 'discord_lookup',
-      providerUserId: id,
-      displayName: globalName,
-      username,
-      avatarUrl,
-      role: 'player',
-      lastPath: '/verify',
-    });
-
-    res.json({
-      ok: true,
-      inGuild: true,
-      member: {
-        id,
-        username,
-        globalName,
-        avatarUrl,
-        nick: nick || '',
-        joinedAt: matchedMember.joined_at || null,
-        roleCount: Array.isArray(matchedMember.roles) ? matchedMember.roles.length : 0,
-      },
-      memberProofToken,
-      expiresAt: new Date(expiresAtMs).toISOString(),
-      existingProfile,
-    });
-  });
-
-  // 5. Player Completes Verification (via Discord OAuth, Discord Server Member Lookup, or Google ID)
+  // 5. Player Completes Verification (via Discord OAuth or Google ID only)
   app.post('/api/verify/complete', async (req, res) => {
     if (!isAllowedMutationOrigin(req)) {
       res.status(403).json({ ok: false, error: 'Cross-origin request blocked.' });
@@ -1644,42 +1567,9 @@ export function registerVerificationAndOAuthRoutes(
 
     const session = getSessionFromRequest(req);
     let resolvedUser: DiscordOAuthUser | null = session?.user ?? null;
-    let authMethod: 'discord_oauth' | 'discord_lookup' | 'google' = 'discord_oauth';
+    let authMethod: 'discord_oauth' | 'google' = 'discord_oauth';
     let discordServerVerified = false;
     let googleUid: string | undefined;
-
-    if (!resolvedUser && parsed.data.memberProofToken) {
-      const settings = getVerificationSettings();
-      const effectiveGuildId =
-        settings.discordGuildId || (process.env.DISCORD_GUILD_ID || '').trim();
-      const memberProofKey = resolveGuildMemberProofKey(
-        undefined,
-        process.env,
-        getEffectivePluginSecret().secret
-      );
-      const proof = verifyGuildMemberProof(parsed.data.memberProofToken, {
-        key: memberProofKey,
-        expectedGuildId: effectiveGuildId || undefined,
-      });
-      if (!proof.ok) {
-        res.status(401).json({
-          ok: false,
-          error:
-            proof.reason === 'expired'
-              ? 'Your Discord member verification expired. Please check your username or ID again.'
-              : 'Invalid Discord server membership proof. Please re-enter your username or ID.',
-        });
-        return;
-      }
-      resolvedUser = {
-        id: proof.member.id,
-        username: proof.member.username,
-        globalName: proof.member.globalName,
-        avatarUrl: proof.member.avatarUrl,
-      };
-      authMethod = 'discord_lookup';
-      discordServerVerified = true;
-    }
 
     if (!resolvedUser && parsed.data.googleIdToken) {
       if (!deps.verifyGoogleIdToken) {
@@ -1726,7 +1616,7 @@ export function registerVerificationAndOAuthRoutes(
       res.status(401).json({
         ok: false,
         error:
-          'Connect with Discord, verify your Discord username/ID (in our server), or sign in with Google before entering the in-game code.',
+          'Connect with Discord or sign in with Google before entering the in-game code.',
       });
       return;
     }
