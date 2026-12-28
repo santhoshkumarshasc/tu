@@ -24,8 +24,8 @@ interface ChangeFlash {
 
 const DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const CELL_HEIGHT_EM = 1.08;
-const REEL_DURATION_MS = 820;
-const FLASH_HOLD_MS = 1750;
+const REEL_DURATION_MS = 700;
+const FLASH_HOLD_MS = 1400;
 
 /**
  * Single vertical 0-9-0-9 digit reel modeled after YouTube Live Sub Count odometers.

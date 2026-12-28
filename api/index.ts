@@ -5137,10 +5137,14 @@ export function createApiApp(): express.Express {
     });
   });
 
+  let lastCloudLbCheckMs = 0;
+  let cachedCloudLbResponse: Record<string, unknown> | null = null;
+  let cloudLbInFlight: Promise<Record<string, unknown> | null> | null = null;
+
   app.get('/api/public/leaderboard-cache', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const localLb = getSyncedLeaderboard();
     if (localLb.entries.length > 0) {
-      res.setHeader('Cache-Control', 'no-store');
       res.json({
         ok: true,
         source: 'server_store',
@@ -5154,36 +5158,63 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
-    const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-    const cloudLb = await fetchPublicLeaderboardFromFirebaseFirestore({
-      projectId: firebaseConfig.projectId,
-      databaseId: dbId,
-    });
-    if (cloudLb && cloudLb.checksumValid && cloudLb.entries.length > 0) {
-      res.json({
-        ok: true,
-        source: 'firebase_cache',
-        seasonLabel: cloudLb.seasonLabel,
-        serverName: cloudLb.serverName,
-        syncedAt: cloudLb.syncedAt,
-        uniquePlayers: cloudLb.uniquePlayers,
-        categoryCounts: cloudLb.categoryCounts,
-        entries: cloudLb.entries,
-      });
+    // Throttle cloud Firestore fallback reads to once per 10s so 1s client polling never exhausts quota
+    const now = Date.now();
+    if (cachedCloudLbResponse && now - lastCloudLbCheckMs < 10_000) {
+      res.json(cachedCloudLbResponse);
       return;
     }
 
-    res.json({
-      ok: true,
-      source: 'empty',
-      seasonLabel: localLb.seasonLabel,
-      serverName: localLb.serverName,
-      syncedAt: localLb.syncedAt,
-      uniquePlayers: 0,
-      categoryCounts: {},
-      entries: [],
-    });
+    if (!cloudLbInFlight) {
+      cloudLbInFlight = (async () => {
+        const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+        const cloudLb = await fetchPublicLeaderboardFromFirebaseFirestore({
+          projectId: firebaseConfig.projectId,
+          databaseId: dbId,
+        });
+        lastCloudLbCheckMs = Date.now();
+        if (cloudLb && cloudLb.checksumValid && cloudLb.entries.length > 0) {
+          cachedCloudLbResponse = {
+            ok: true,
+            source: 'firebase_cache',
+            seasonLabel: cloudLb.seasonLabel,
+            serverName: cloudLb.serverName,
+            syncedAt: cloudLb.syncedAt,
+            uniquePlayers: cloudLb.uniquePlayers,
+            categoryCounts: cloudLb.categoryCounts,
+            entries: cloudLb.entries,
+          };
+          return cachedCloudLbResponse;
+        }
+        cachedCloudLbResponse = {
+          ok: true,
+          source: 'empty',
+          seasonLabel: localLb.seasonLabel,
+          serverName: localLb.serverName,
+          syncedAt: localLb.syncedAt,
+          uniquePlayers: 0,
+          categoryCounts: {},
+          entries: [],
+        };
+        return cachedCloudLbResponse;
+      })().finally(() => {
+        cloudLbInFlight = null;
+      });
+    }
+
+    const payload = await cloudLbInFlight;
+    res.json(
+      payload || {
+        ok: true,
+        source: 'empty',
+        seasonLabel: localLb.seasonLabel,
+        serverName: localLb.serverName,
+        syncedAt: localLb.syncedAt,
+        uniquePlayers: 0,
+        categoryCounts: {},
+        entries: [],
+      }
+    );
   });
 
   app.use('/api/*', (_req, res) => {

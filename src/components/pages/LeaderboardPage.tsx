@@ -7,7 +7,6 @@ import {
   Crown,
   Hammer,
   LayoutGrid,
-  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -199,11 +198,13 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [syncedSeasonLabel, setSyncedSeasonLabel] = useState<string | null>(null);
   const [syncedServerName, setSyncedServerName] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const lastSignatureRef = useRef<string>('');
 
-  const loadSyncedLeaderboard = useCallback(async (isManual = false) => {
-    if (isManual && mountedRef.current) setRefreshing(true);
+  const loadSyncedLeaderboard = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const resp = await fetch('/api/public/leaderboard-cache', { cache: 'no-store' });
       if (!resp.ok) return;
@@ -215,29 +216,56 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
         serverName?: string | null;
       };
       if (!mountedRef.current || !data.ok) return;
+      const nextEntries = Array.isArray(data.entries) ? data.entries : [];
+      const nextSyncedAt = typeof data.syncedAt === 'string' ? data.syncedAt : null;
+      const nextSeason =
+        typeof data.seasonLabel === 'string' && data.seasonLabel ? data.seasonLabel : null;
+      const nextServer =
+        typeof data.serverName === 'string' && data.serverName ? data.serverName : null;
+
+      // Build lightweight fingerprint so unchanged 1s polls skip unnecessary React re-renders
+      const signature = `${nextSyncedAt || ''}|${nextSeason || ''}|${nextServer || ''}|${nextEntries
+        .map((e) => `${e.category}:${e.ign}:${e.value}:${e.unit || ''}`)
+        .join(',')}`;
+      if (signature === lastSignatureRef.current) return;
+      lastSignatureRef.current = signature;
+
       if (Array.isArray(data.entries)) {
-        setSyncedEntries(data.entries);
+        setSyncedEntries(nextEntries);
       }
-      setSyncedAt(typeof data.syncedAt === 'string' ? data.syncedAt : null);
-      setSyncedSeasonLabel(typeof data.seasonLabel === 'string' && data.seasonLabel ? data.seasonLabel : null);
-      setSyncedServerName(typeof data.serverName === 'string' && data.serverName ? data.serverName : null);
+      setSyncedAt(nextSyncedAt);
+      setSyncedSeasonLabel(nextSeason);
+      setSyncedServerName(nextServer);
     } catch {
       // Ignore transient network errors while polling live leaderboard
     } finally {
-      if (isManual && mountedRef.current) setRefreshing(false);
+      inFlightRef.current = false;
     }
   }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    void loadSyncedLeaderboard(false);
+    void loadSyncedLeaderboard();
+
     const timer = window.setInterval(() => {
-      void loadSyncedLeaderboard(false);
-    }, 30000);
+      if (document.visibilityState === 'visible') {
+        void loadSyncedLeaderboard();
+      }
+    }, 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadSyncedLeaderboard();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleVisibility);
 
     return () => {
       mountedRef.current = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleVisibility);
     };
   }, [loadSyncedLeaderboard]);
 
@@ -550,16 +578,6 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                   Live MC Sync{syncedServerName ? ` · ${syncedServerName}` : ''}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => void loadSyncedLeaderboard(true)}
-                disabled={refreshing}
-                aria-label="Refresh leaderboard stats"
-                className="cursor-pointer inline-flex items-center gap-1.5 rounded-full bg-white border site-ink-soft-border px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider site-ink-text hover:opacity-80 disabled:opacity-60 transition-opacity"
-              >
-                <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
-                {refreshing ? 'Syncing...' : 'Refresh'}
-              </button>
               <p className="text-xs font-extrabold uppercase tracking-wider site-ink-muted tabular-nums">
                 {ranked.length} {ranked.length === 1 ? 'player' : 'players'} tracked
               </p>
