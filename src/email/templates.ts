@@ -189,7 +189,7 @@ export function renderModeratorEmailTemplate(input: EmailTemplateInput): Rendere
 
   const headerLogoHtml = safeHeaderLogo
     ? `<td width="48" valign="middle" style="padding-right:12px;">
-        <img src="${safeHeaderLogo}" alt="${safeChannel}" width="42" height="42" style="display:block;width:42px;height:42px;border-radius:10px;border:2px solid #18181B;object-fit:cover;background-color:#FFFFFF;" />
+        <img src="${safeHeaderLogo}" alt="${safeChannel}" width="42" height="42" style="display:block;width:42px;height:42px;object-fit:contain;background-color:transparent;border:0;" />
       </td>`
     : '';
 
