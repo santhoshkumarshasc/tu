@@ -276,6 +276,18 @@ function tuSyncLeaderboard(notifyTarget: text):
         if {_p} is online:
           send "&a[VERIFY] Synced %{_count}% player leaderboard stats to website." to {_p}
 
+function tuSavePlayerLeaderboard(p: player):
+  set {_u} to "%uuid of {_p}%"
+  set {_kills} to {tu::kills::%{_u}%} ? 0
+  set {_builds} to {tu::builds::%{_u}%} ? 0
+  set {_mins} to {tu::playmins::%{_u}%} ? 0
+  set {_hrs} to round(({_mins} / 60) * 10) / 10
+  if {_hrs} + {_kills} + {_builds} <= 0:
+    stop
+  set {_safeName} to tuEscapeJson("%name of {_p}%")
+  set {_body} to "{""mode"":""merge"",""entries"":[{""ign"":""%{_safeName}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}]}"
+  send a "POST" request to "{@api_base}/api/minecraft/leaderboard" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
+
 function tuAnnounceVerified(p: player, discordUser: text, syncedNick: text):
   delete {tu::unverified::%uuid of {_p}%}
   set {tu::verified::%uuid of {_p}%} to true
@@ -378,12 +390,14 @@ on load:
 
 on join:
   delete {tu::unverified::%uuid of player%}
+  tuSavePlayerLeaderboard(player)
   wait {@join_delay_seconds} seconds
   if player is online:
     if tuBoolSetting("showTitleOnJoin", {@auto_title_on_join}) is true:
       tuSendVerifyCode(player, false, false)
 
 on quit:
+  tuSavePlayerLeaderboard(player)
   delete {tu::unverified::%uuid of player%}
 
 on chat:
@@ -1308,6 +1322,55 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     });
   }
 
+  private void pushSinglePlayerLeaderboardAsync(Player p) {
+    if (!leaderboardSyncEnabled || leaderboard404Suppressed || p == null || p.getUniqueId() == null) return;
+    String name = p.getName();
+    if (name == null || name.isBlank()) return;
+
+    int playTicks = 0;
+    int kills = 0;
+    try {
+      playTicks = Math.max(0, p.getStatistic(Statistic.PLAY_ONE_MINUTE));
+    } catch (Exception ignored) {}
+    try {
+      kills = Math.max(0, p.getStatistic(Statistic.PLAYER_KILLS));
+    } catch (Exception ignored) {}
+
+    long builds = buildsByUuid.getOrDefault(p.getUniqueId().toString().toLowerCase(Locale.ROOT), 0L);
+    Double balance = tryReadVaultBalance(p);
+    double playtimeHours = Math.round((playTicks / 72000.0) * 10.0) / 10.0;
+    if (playtimeHours <= 0 && kills <= 0 && builds <= 0 && (balance == null || balance <= 0)) return;
+
+    JsonObject row = new JsonObject();
+    row.addProperty("ign", name);
+    row.addProperty("playtimeTicks", playTicks);
+    row.addProperty("playtimeHours", playtimeHours);
+    row.addProperty("kills", kills);
+    row.addProperty("builds", builds);
+    if (balance != null) {
+      row.addProperty("balance", balance);
+    }
+
+    JsonArray rows = new JsonArray();
+    rows.add(row);
+    JsonObject payload = new JsonObject();
+    payload.addProperty("mode", "merge");
+    payload.add("entries", rows);
+    String jsonBody = payload.toString();
+
+    getServer().getScheduler().runTaskAsynchronously(this, () -> {
+      try {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/leaderboard"))
+            .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + apiSecret)
+            .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+            .build();
+        http.send(req, HttpResponse.BodyHandlers.ofString());
+      } catch (Exception ignored) {}
+    });
+  }
+
   @EventHandler
   public void onJoin(PlayerJoinEvent e) {
     Player p = e.getPlayer();
@@ -1320,6 +1383,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     } else {
       verifiedPlayers.remove(p.getUniqueId());
     }
+    pushSinglePlayerLeaderboardAsync(p);
     long delayTicks = Math.max(1L, joinDelaySeconds * 20L);
     boolean shouldRequest = effShowTitleOnJoin() || effRequireChat() || effBlockCommands() || verifiedPlayers.contains(p.getUniqueId());
     if (!shouldRequest) return;
@@ -1330,9 +1394,14 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
   @EventHandler
   public void onQuit(PlayerQuitEvent e) {
-    pendingPlayers.remove(e.getPlayer().getUniqueId());
-    fastBurstUntil.remove(e.getPlayer().getUniqueId());
-    verifiedPlayers.remove(e.getPlayer().getUniqueId());
+    Player p = e.getPlayer();
+    if (leaderboardStatsDirty.get()) {
+      saveLeaderboardStats();
+    }
+    pushSinglePlayerLeaderboardAsync(p);
+    pendingPlayers.remove(p.getUniqueId());
+    fastBurstUntil.remove(p.getUniqueId());
+    verifiedPlayers.remove(p.getUniqueId());
   }
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

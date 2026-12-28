@@ -13,6 +13,7 @@ import {
   Swords,
   Trophy,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import {
@@ -47,6 +48,55 @@ type LeaderboardTab = LeaderboardCategory | 'All';
 type ViewTab = 'leaderboard' | 'all';
 const INITIAL_VISIBLE_ROWS = 50;
 const LOAD_MORE_STEP = 100;
+const LEADERBOARD_CACHE_KEY = 'tu_leaderboard_snapshot_v1';
+
+interface CachedLeaderboardSnapshot {
+  entries: LeaderboardEntry[];
+  syncedAt: string | null;
+  seasonLabel: string | null;
+  serverName: string | null;
+}
+
+function loadCachedLeaderboardSnapshot(): CachedLeaderboardSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LEADERBOARD_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedLeaderboardSnapshot>;
+    if (!parsed || !Array.isArray(parsed.entries)) return null;
+    const validEntries = parsed.entries.filter(
+      (item): item is LeaderboardEntry =>
+        Boolean(item) &&
+        typeof item.ign === 'string' &&
+        typeof item.category === 'string' &&
+        typeof item.value === 'number' &&
+        Number.isFinite(item.value)
+    );
+    return {
+      entries: validEntries.slice(0, 1500),
+      syncedAt: typeof parsed.syncedAt === 'string' ? parsed.syncedAt : null,
+      seasonLabel: typeof parsed.seasonLabel === 'string' ? parsed.seasonLabel : null,
+      serverName: typeof parsed.serverName === 'string' ? parsed.serverName : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedLeaderboardSnapshot(snapshot: CachedLeaderboardSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const compact: CachedLeaderboardSnapshot = {
+      entries: snapshot.entries.slice(0, 1500),
+      syncedAt: snapshot.syncedAt,
+      seasonLabel: snapshot.seasonLabel,
+      serverName: snapshot.serverName,
+    };
+    window.localStorage.setItem(LEADERBOARD_CACHE_KEY, JSON.stringify(compact));
+  } catch {
+    // Ignore localStorage quota or privacy-mode errors
+  }
+}
 
 const CATEGORY_META: Record<
   LeaderboardTab,
@@ -194,29 +244,57 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const custom = config.siteCustomization;
   const smp = { ...DEFAULT_SMP_CONFIG, ...(custom.smpConfig || {}) };
   const countdown = { ...DEFAULT_LAUNCH_COUNTDOWN, ...(custom.launchCountdown || {}) };
-  const [syncedEntries, setSyncedEntries] = useState<LeaderboardEntry[]>([]);
-  const [syncedAt, setSyncedAt] = useState<string | null>(null);
-  const [syncedSeasonLabel, setSyncedSeasonLabel] = useState<string | null>(null);
-  const [syncedServerName, setSyncedServerName] = useState<string | null>(null);
+  const initialCache = useMemo(() => loadCachedLeaderboardSnapshot(), []);
+  const [syncedEntries, setSyncedEntries] = useState<LeaderboardEntry[]>(
+    () => initialCache?.entries || []
+  );
+  const [syncedAt, setSyncedAt] = useState<string | null>(() => initialCache?.syncedAt || null);
+  const [syncedSeasonLabel, setSyncedSeasonLabel] = useState<string | null>(
+    () => initialCache?.seasonLabel || null
+  );
+  const [syncedServerName, setSyncedServerName] = useState<string | null>(
+    () => initialCache?.serverName || null
+  );
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
-  const lastSignatureRef = useRef<string>('');
+  const lastSignatureRef = useRef<string>(
+    initialCache
+      ? `${initialCache.syncedAt || ''}|${initialCache.seasonLabel || ''}|${initialCache.serverName || ''}|${initialCache.entries
+          .map((e) => `${e.category}:${e.ign}:${e.value}:${e.unit || ''}`)
+          .join(',')}`
+      : ''
+  );
 
   const loadSyncedLeaderboard = useCallback(async () => {
     if (inFlightRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (mountedRef.current) setIsOnline(false);
+      return;
+    }
     inFlightRef.current = true;
     try {
       const resp = await fetch('/api/public/leaderboard-cache', { cache: 'no-store' });
       if (!resp.ok) return;
       const data = (await resp.json()) as {
         ok?: boolean;
+        source?: 'server_store' | 'firebase_cache' | 'empty';
         entries?: LeaderboardEntry[];
         syncedAt?: string | null;
         seasonLabel?: string | null;
         serverName?: string | null;
       };
       if (!mountedRef.current || !data.ok) return;
+      setIsOnline(true);
+
       const nextEntries = Array.isArray(data.entries) ? data.entries : [];
+      // Keep previously saved offline data intact if the server reports an empty cold-start store
+      if (nextEntries.length === 0 && data.source === 'empty') {
+        return;
+      }
+
       const nextSyncedAt = typeof data.syncedAt === 'string' ? data.syncedAt : null;
       const nextSeason =
         typeof data.seasonLabel === 'string' && data.seasonLabel ? data.seasonLabel : null;
@@ -230,14 +308,22 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
       if (signature === lastSignatureRef.current) return;
       lastSignatureRef.current = signature;
 
-      if (Array.isArray(data.entries)) {
-        setSyncedEntries(nextEntries);
-      }
+      setSyncedEntries(nextEntries);
       setSyncedAt(nextSyncedAt);
       setSyncedSeasonLabel(nextSeason);
       setSyncedServerName(nextServer);
+
+      saveCachedLeaderboardSnapshot({
+        entries: nextEntries,
+        syncedAt: nextSyncedAt,
+        seasonLabel: nextSeason,
+        serverName: nextServer,
+      });
     } catch {
-      // Ignore transient network errors while polling live leaderboard
+      // Preserve last saved leaderboard data if offline or during transient network errors
+      if (mountedRef.current && typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+      }
     } finally {
       inFlightRef.current = false;
     }
@@ -248,22 +334,34 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
     void loadSyncedLeaderboard();
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
         void loadSyncedLeaderboard();
       }
     }, 1000);
 
+    const handleOnline = () => {
+      if (mountedRef.current) setIsOnline(true);
+      void loadSyncedLeaderboard();
+    };
+    const handleOffline = () => {
+      if (mountedRef.current) setIsOnline(false);
+    };
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
         void loadSyncedLeaderboard();
       }
     };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('focus', handleVisibility);
 
     return () => {
       mountedRef.current = false;
       window.clearInterval(timer);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleVisibility);
     };
@@ -572,11 +670,18 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-              {syncedAt && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Live MC Sync{syncedServerName ? ` · ${syncedServerName}` : ''}
+              {!isOnline ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-800">
+                  <WifiOff className="w-3 h-3 shrink-0" />
+                  Offline · Saved Data
                 </span>
+              ) : (
+                syncedAt && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    Live MC Sync{syncedServerName ? ` · ${syncedServerName}` : ''}
+                  </span>
+                )
               )}
               <p className="text-xs font-extrabold uppercase tracking-wider site-ink-muted tabular-nums">
                 {ranked.length} {ranked.length === 1 ? 'player' : 'players'} tracked
