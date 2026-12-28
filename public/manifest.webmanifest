@@ -1,0 +1,17 @@
+{
+  "name": "Tamil Ulagam SMP",
+  "short_name": "Tamil Ulagam",
+  "description": "Tamil Ulagam Minecraft SMP community hub for Java & Bedrock players.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F0FDF4",
+  "theme_color": "#0B3B24",
+  "icons": [
+    {
+      "src": "/assets/aistudio/image_de800389.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

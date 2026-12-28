@@ -134,6 +134,37 @@ export async function safeSignOut(): Promise<void> {
   }
 }
 
+export function formatFirebaseAuthError(error: unknown): string | null {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  const combined = `${code} ${msg}`.toLowerCase();
+
+  if (
+    combined.includes('popup-closed-by-user') ||
+    combined.includes('cancelled-popup-request')
+  ) {
+    return null;
+  }
+  if (combined.includes('unauthorized-domain')) {
+    const host =
+      typeof window !== 'undefined' && window.location?.hostname
+        ? window.location.hostname
+        : 'this domain';
+    const projectId = firebaseConfig.projectId || 'your Firebase project';
+    return `Sign-in is blocked because "${host}" is not authorized in Firebase Authentication. Add "${host}" under Firebase Console (${projectId}) → Authentication → Settings → Authorized domains.`;
+  }
+  if (combined.includes('popup-blocked')) {
+    return 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.';
+  }
+  if (combined.includes('network-request-failed')) {
+    return 'Network error during sign-in. Check your internet connection and try again.';
+  }
+  return msg || 'Google sign-in failed. Please try again.';
+}
+
 export let analytics: Analytics | null = null;
 if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
   void isAnalyticsSupported()

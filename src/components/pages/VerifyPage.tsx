@@ -19,7 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
-import { auth, googleProvider } from '../../firebase';
+import { auth, formatFirebaseAuthError, googleProvider } from '../../firebase';
 import {
   DEFAULT_SMP_CONFIG,
   type PlayerProfile,
@@ -579,9 +579,9 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
         setSelectedProfile(existing.profile as PlayerProfile);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg || 'Google sign-in failed. Please try again.');
+      const friendly = formatFirebaseAuthError(err);
+      if (friendly) {
+        setAuthError(friendly);
       }
     } finally {
       setSigningInGoogle(false);

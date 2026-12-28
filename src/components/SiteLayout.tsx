@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, Menu, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { DEFAULT_SMP_CONFIG, type RecruitmentConfig } from '../types';
@@ -43,6 +43,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 
   const custom = config.siteCustomization;
   const smp = { ...DEFAULT_SMP_CONFIG, ...(custom.smpConfig || {}) };
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileNavOpen]);
 
   const handleNav = (page: PublicPage) => {
     setMobileNavOpen(false);
@@ -233,7 +242,9 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
             <button
               type="button"
               onClick={() => setMobileNavOpen((o) => !o)}
-              aria-label="Toggle Menu"
+              aria-label={mobileNavOpen ? 'Close Menu' : 'Open Menu'}
+              aria-expanded={mobileNavOpen}
+              aria-controls="mobile-nav-menu"
               className="lg:hidden cursor-pointer p-2 rounded-xl bg-white/10 hover:bg-white/15 text-white transition-colors"
             >
               {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -241,30 +252,54 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
           </div>
         </div>
 
-        {/* Mobile Drawer */}
+        {/* Mobile Floating Overlay Drawer (overlays content without pushing layout) */}
         {mobileNavOpen && (
-          <div className="lg:hidden site-footer-bg border-t border-white/10 py-4 site-on-dark-text admin-panel-enter">
-            <div className="site-container flex flex-col gap-3 text-sm font-bold uppercase tracking-wider">
-              <button type="button" onClick={() => handleNav('home')} className="text-left py-1.5 uppercase hover:opacity-80">
+          <nav
+            id="mobile-nav-menu"
+            aria-label="Mobile Navigation"
+            className="lg:hidden absolute inset-x-0 top-full z-40 site-footer-bg border-t border-white/10 py-4 shadow-[0_20px_48px_rgba(0,0,0,0.45)] max-h-[calc(100vh-76px)] overflow-y-auto overscroll-contain site-on-dark-text admin-panel-enter"
+          >
+            <div className="site-container flex flex-col items-center gap-1.5 text-sm font-bold uppercase tracking-wider text-center">
+              <button
+                type="button"
+                onClick={() => handleNav('home')}
+                className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'home' ? 'site-on-dark-accent' : ''}`}
+              >
                 {custom.navHomeLabel || 'HOME'}
               </button>
               {showSmpNav && (
-                <button type="button" onClick={() => handleNav('smp')} className="text-left py-1.5 uppercase site-on-dark-accent">
+                <button
+                  type="button"
+                  onClick={() => handleNav('smp')}
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'smp' ? 'site-on-dark-accent' : ''}`}
+                >
                   {custom.navSmpLabel || 'SMP HUB'}
                 </button>
               )}
               {showLeaderboardNav && (
-                <button type="button" onClick={() => handleNav('leaderboard')} className="text-left py-1.5 uppercase hover:opacity-80">
+                <button
+                  type="button"
+                  onClick={() => handleNav('leaderboard')}
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'leaderboard' ? 'site-on-dark-accent' : ''}`}
+                >
                   {custom.navLeaderboardLabel || 'LEADERBOARD'}
                 </button>
               )}
               {showTeamNav && (
-                <button type="button" onClick={() => handleNav('team')} className="text-left py-1.5 uppercase hover:opacity-80">
+                <button
+                  type="button"
+                  onClick={() => handleNav('team')}
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'team' ? 'site-on-dark-accent' : ''}`}
+                >
                   {custom.navTeamLabel || 'TEAM'}
                 </button>
               )}
               {showAboutNav && (
-                <button type="button" onClick={() => handleNav('about')} className="text-left py-1.5 uppercase hover:opacity-80">
+                <button
+                  type="button"
+                  onClick={() => handleNav('about')}
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'about' ? 'site-on-dark-accent' : ''}`}
+                >
                   {custom.navAboutLabel || 'ABOUT'}
                 </button>
               )}
@@ -272,7 +307,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 <button
                   type="button"
                   onClick={() => handleNav('requirements')}
-                  className="text-left py-1.5 uppercase hover:opacity-80"
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'requirements' ? 'site-on-dark-accent' : ''}`}
                 >
                   {custom.navRequirementsLabel || 'RULES'}
                 </button>
@@ -281,7 +316,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 <button
                   type="button"
                   onClick={() => handleNav('verify')}
-                  className="text-left py-1.5 uppercase hover:opacity-80"
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'verify' ? 'site-on-dark-accent' : ''}`}
                 >
                   {custom.navVerifyLabel || 'VERIFY'}
                 </button>
@@ -290,7 +325,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 <button
                   type="button"
                   onClick={() => handleNav('vote')}
-                  className="text-left py-1.5 uppercase hover:opacity-80"
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'vote' ? 'site-on-dark-accent' : ''}`}
                 >
                   {custom.navVoteLabel || 'VOTE'}
                 </button>
@@ -302,7 +337,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                     setMobileNavOpen(false);
                     onOpenAdmin();
                   }}
-                  className="text-left py-1.5 uppercase text-amber-300"
+                  className="w-full text-center py-2.5 uppercase cursor-pointer text-amber-300 hover:opacity-85 transition-opacity"
                 >
                   ADMIN PANEL
                 </button>
@@ -315,9 +350,9 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       setMobileNavOpen(false);
                       void onSignOut();
                     }}
-                    className="text-left py-1.5 uppercase hover:opacity-80"
+                    className="w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity"
                   >
-                    SIGN OUT ({user.email})
+                    SIGN OUT
                   </button>
                 ) : (
                   <button
@@ -326,15 +361,24 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       setMobileNavOpen(false);
                       void onSignIn();
                     }}
-                    className="text-left py-1.5 uppercase hover:opacity-80"
+                    className="w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity"
                   >
                     SIGN IN WITH GOOGLE
                   </button>
                 ))}
             </div>
-          </div>
+          </nav>
         )}
       </header>
+
+      {/* Mobile Nav Click-Outside Backdrop */}
+      {mobileNavOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+          className="lg:hidden fixed inset-0 z-20 bg-black/45 backdrop-blur-[2px]"
+        />
+      )}
 
       {/* FESTIVAL GARLANDS, BANNER, 3D DECORATIONS & WEATHER OVERLAY */}
       {(() => {

@@ -327,6 +327,48 @@
   animation: page-view-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* YouTube Live Sub Count–style rolling odometer digits */
+.odometer-window {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+}
+
+@keyframes odometer-digit-in {
+  0% {
+    transform: translate3d(0, -108%, 0);
+    opacity: 0.2;
+  }
+  70% {
+    transform: translate3d(0, 4%, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes odometer-digit-out {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 108%, 0);
+    opacity: 0;
+  }
+}
+
+.odometer-digit-in {
+  animation: odometer-digit-in 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.odometer-digit-out {
+  animation: odometer-digit-out 380ms cubic-bezier(0.4, 0, 1, 1) both;
+  will-change: transform, opacity;
+}
+
 img {
   -webkit-user-drag: none;
   user-select: none;

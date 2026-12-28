@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   AtSign,
   Check,
   Code2,
@@ -46,6 +49,91 @@ import {
   type PluginArtifactId,
   type PluginBundleConfig,
 } from '../../utils/mcPluginBuilder';
+import { BrandLogo, DEFAULT_BRAND_LOGO_PATH } from '../BrandLogo';
+
+type QrTopLogoAlign = 'left' | 'center' | 'right';
+
+function sanitizeQrLogoUrl(raw?: string): string {
+  const value = (raw || '').trim();
+  if (!value) return DEFAULT_BRAND_LOGO_PATH;
+  if (
+    value.startsWith('/assets/') ||
+    value.startsWith('https://') ||
+    value.startsWith('data:image/')
+  ) {
+    return value;
+  }
+  return DEFAULT_BRAND_LOGO_PATH;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = window.setTimeout(() => resolve(null), 5000);
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = src;
+  });
+}
+
+function getContainedDimensions(
+  naturalWidth: number,
+  naturalHeight: number,
+  maxBox: number
+): { width: number; height: number } {
+  if (!naturalWidth || !naturalHeight) return { width: maxBox, height: maxBox };
+  const ratio = naturalWidth / naturalHeight;
+  if (ratio >= 1) {
+    return { width: maxBox, height: maxBox / ratio };
+  }
+  return { width: maxBox * ratio, height: maxBox };
+}
+
+async function imageUrlToDataUri(src: string): Promise<{
+  dataUri: string;
+  width: number;
+  height: number;
+} | null> {
+  try {
+    const img = await loadImageElement(src);
+    if (!img) return null;
+    const canvas = document.createElement('canvas');
+    const maxDim = 256;
+    const { width, height } = getContainedDimensions(
+      img.naturalWidth || maxDim,
+      img.naturalHeight || maxDim,
+      maxDim
+    );
+    canvas.width = Math.max(1, Math.round(width));
+    canvas.height = Math.max(1, Math.round(height));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return {
+      dataUri: canvas.toDataURL('image/png'),
+      width: img.naturalWidth || canvas.width,
+      height: img.naturalHeight || canvas.height,
+    };
+  } catch {
+    return null;
+  }
+}
 
 interface PendingCodeRow {
   code: string;
@@ -175,6 +263,10 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
     origin ? `${origin}/verify` : 'https://tamilulagam.in/verify'
   );
   const [qrCaption, setQrCaption] = useState<string>('SCAN TO VERIFY & JOIN');
+  const [qrTopLogoEnabled, setQrTopLogoEnabled] = useState<boolean>(true);
+  const [qrTopLogoAlign, setQrTopLogoAlign] = useState<QrTopLogoAlign>('center');
+  const [qrTopText, setQrTopText] = useState<string>(() => config.channelName || '');
+  const [qrTopLogoSize, setQrTopLogoSize] = useState<number>(48);
   const [qrFgColor, setQrFgColor] = useState<string>('#052E16');
   const [qrBgColor, setQrBgColor] = useState<string>('#FFFFFF');
   const [qrSize, setQrSize] = useState<number>(512);
@@ -183,6 +275,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
   const [qrError, setQrError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const resolvedQrLogoUrl = sanitizeQrLogoUrl(custom.logoUrl);
 
   // ======================== VERIFICATION & MC SYNC STATE ========================
   const [summary, setSummary] = useState<AdminVerificationSummary | null>(null);
@@ -366,23 +459,125 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       });
 
       const caption = qrCaption.trim();
+      const topText = qrTopText.trim();
+      const wantsTopLogo = qrTopLogoEnabled;
+      const logoImg = wantsTopLogo ? await loadImageElement(resolvedQrLogoUrl) : null;
+      const hasTopHeader = Boolean(logoImg || topText);
+
       let downloadUrl = qrCanvas.toDataURL('image/png');
-      if (caption) {
+      if (hasTopHeader || caption) {
         const card = document.createElement('canvas');
         const pad = Math.round(qrSize * 0.08);
-        const footerHeight = Math.round(qrSize * 0.14);
+        const logoBox = Math.round((qrTopLogoSize / 260) * qrSize);
+        const topFontSize = Math.max(15, Math.round(qrSize * 0.052));
+        const topGap = Math.round(qrSize * 0.032);
+        const topInnerGap = Math.round(qrSize * 0.025);
+
+        let headerHeight = 0;
+        let fittedLogo = { width: 0, height: 0 };
+        if (logoImg) {
+          fittedLogo = getContainedDimensions(logoImg.naturalWidth, logoImg.naturalHeight, logoBox);
+        }
+        if (hasTopHeader) {
+          if (qrTopLogoAlign === 'center') {
+            if (logoImg && topText) {
+              headerHeight = fittedLogo.height + topInnerGap + topFontSize * 1.2 + topGap;
+            } else if (logoImg) {
+              headerHeight = fittedLogo.height + topGap;
+            } else {
+              headerHeight = topFontSize * 1.3 + topGap;
+            }
+          } else {
+            headerHeight = Math.max(fittedLogo.height, topText ? topFontSize * 1.3 : 0) + topGap;
+          }
+        }
+
+        const footerHeight = caption ? Math.round(qrSize * 0.14) : 0;
         card.width = qrSize + pad * 2;
-        card.height = qrSize + pad * 2 + footerHeight;
+        card.height = pad + headerHeight + qrSize + footerHeight + pad;
         const ctx = card.getContext('2d');
         if (ctx) {
           ctx.fillStyle = qrBgColor || '#FFFFFF';
           ctx.fillRect(0, 0, card.width, card.height);
-          ctx.drawImage(qrCanvas, pad, pad);
-          ctx.fillStyle = qrFgColor || '#052E16';
-          ctx.font = `800 ${Math.max(16, Math.round(qrSize * 0.055))}px system-ui, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(caption.toUpperCase(), card.width / 2, qrSize + pad + footerHeight / 2);
+
+          if (hasTopHeader) {
+            const contentAreaTop = pad;
+            const fg = qrFgColor || '#052E16';
+            ctx.fillStyle = fg;
+            ctx.font = `800 ${topFontSize}px system-ui, sans-serif`;
+
+            if (qrTopLogoAlign === 'center') {
+              let cursorY = contentAreaTop;
+              if (logoImg) {
+                const lx = (card.width - fittedLogo.width) / 2;
+                ctx.drawImage(logoImg, lx, cursorY, fittedLogo.width, fittedLogo.height);
+                cursorY += fittedLogo.height + topInnerGap;
+              }
+              if (topText) {
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'top';
+                ctx.fillText(topText.toUpperCase(), card.width / 2, cursorY, qrSize);
+              }
+            } else if (qrTopLogoAlign === 'left') {
+              const rowHeight = Math.max(fittedLogo.height, topText ? topFontSize * 1.3 : 0);
+              const centerY = contentAreaTop + rowHeight / 2;
+              let cursorX = pad;
+              if (logoImg) {
+                ctx.drawImage(
+                  logoImg,
+                  cursorX,
+                  centerY - fittedLogo.height / 2,
+                  fittedLogo.width,
+                  fittedLogo.height
+                );
+                cursorX += fittedLogo.width + topInnerGap;
+              }
+              if (topText) {
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                const maxW = Math.max(40, card.width - pad - cursorX);
+                ctx.fillText(topText.toUpperCase(), cursorX, centerY, maxW);
+              }
+            } else {
+              // right alignment
+              const rowHeight = Math.max(fittedLogo.height, topText ? topFontSize * 1.3 : 0);
+              const centerY = contentAreaTop + rowHeight / 2;
+              let cursorRightX = card.width - pad;
+              if (logoImg) {
+                const lx = cursorRightX - fittedLogo.width;
+                ctx.drawImage(
+                  logoImg,
+                  lx,
+                  centerY - fittedLogo.height / 2,
+                  fittedLogo.width,
+                  fittedLogo.height
+                );
+                cursorRightX = lx - topInnerGap;
+              }
+              if (topText) {
+                ctx.textAlign = 'right';
+                ctx.textBaseline = 'middle';
+                const maxW = Math.max(40, cursorRightX - pad);
+                ctx.fillText(topText.toUpperCase(), cursorRightX, centerY, maxW);
+              }
+            }
+          }
+
+          ctx.drawImage(qrCanvas, pad, pad + headerHeight);
+
+          if (caption) {
+            ctx.fillStyle = qrFgColor || '#052E16';
+            ctx.font = `800 ${Math.max(16, Math.round(qrSize * 0.055))}px system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(
+              caption.toUpperCase(),
+              card.width / 2,
+              pad + headerHeight + qrSize + footerHeight / 2,
+              qrSize
+            );
+          }
+
           downloadUrl = card.toDataURL('image/png');
         }
       }
@@ -400,7 +595,7 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
     const text = qrUrl.trim();
     if (!text) return;
     try {
-      const svgString = await QRCode.toString(text, {
+      const rawQrSvg = await QRCode.toString(text, {
         type: 'svg',
         width: qrSize,
         margin: qrMargin,
@@ -410,7 +605,118 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
           light: qrBgColor || '#FFFFFF',
         },
       });
-      const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+
+      const caption = qrCaption.trim();
+      const topText = qrTopText.trim();
+      const logoAsset = qrTopLogoEnabled ? await imageUrlToDataUri(resolvedQrLogoUrl) : null;
+      const hasTopHeader = Boolean(logoAsset || topText);
+
+      let outputSvg = rawQrSvg;
+      if (hasTopHeader || caption) {
+        const pad = Math.round(qrSize * 0.08);
+        const logoBox = Math.round((qrTopLogoSize / 260) * qrSize);
+        const topFontSize = Math.max(15, Math.round(qrSize * 0.052));
+        const topGap = Math.round(qrSize * 0.032);
+        const topInnerGap = Math.round(qrSize * 0.025);
+
+        const fittedLogo = logoAsset
+          ? getContainedDimensions(logoAsset.width, logoAsset.height, logoBox)
+          : { width: 0, height: 0 };
+
+        let headerHeight = 0;
+        if (hasTopHeader) {
+          if (qrTopLogoAlign === 'center') {
+            if (logoAsset && topText) {
+              headerHeight = fittedLogo.height + topInnerGap + topFontSize * 1.2 + topGap;
+            } else if (logoAsset) {
+              headerHeight = fittedLogo.height + topGap;
+            } else {
+              headerHeight = topFontSize * 1.3 + topGap;
+            }
+          } else {
+            headerHeight = Math.max(fittedLogo.height, topText ? topFontSize * 1.3 : 0) + topGap;
+          }
+        }
+
+        const footerHeight = caption ? Math.round(qrSize * 0.14) : 0;
+        const totalW = qrSize + pad * 2;
+        const totalH = pad + headerHeight + qrSize + footerHeight + pad;
+        const fg = escapeXml(qrFgColor || '#052E16');
+        const bg = escapeXml(qrBgColor || '#FFFFFF');
+
+        const headerParts: string[] = [];
+        if (hasTopHeader) {
+          if (qrTopLogoAlign === 'center') {
+            let cy = pad;
+            if (logoAsset) {
+              const lx = (totalW - fittedLogo.width) / 2;
+              headerParts.push(
+                `<image href="${logoAsset.dataUri}" x="${lx.toFixed(1)}" y="${cy.toFixed(1)}" width="${fittedLogo.width.toFixed(1)}" height="${fittedLogo.height.toFixed(1)}" preserveAspectRatio="xMidYMid meet" />`
+              );
+              cy += fittedLogo.height + topInnerGap;
+            }
+            if (topText) {
+              headerParts.push(
+                `<text x="${(totalW / 2).toFixed(1)}" y="${(cy + topFontSize * 0.85).toFixed(1)}" text-anchor="middle" fill="${fg}" font-family="system-ui, sans-serif" font-weight="800" font-size="${topFontSize}">${escapeXml(topText.toUpperCase())}</text>`
+              );
+            }
+          } else if (qrTopLogoAlign === 'left') {
+            const rowH = Math.max(fittedLogo.height, topText ? topFontSize * 1.3 : 0);
+            const centerY = pad + rowH / 2;
+            let cx = pad;
+            if (logoAsset) {
+              headerParts.push(
+                `<image href="${logoAsset.dataUri}" x="${cx.toFixed(1)}" y="${(centerY - fittedLogo.height / 2).toFixed(1)}" width="${fittedLogo.width.toFixed(1)}" height="${fittedLogo.height.toFixed(1)}" preserveAspectRatio="xMidYMid meet" />`
+              );
+              cx += fittedLogo.width + topInnerGap;
+            }
+            if (topText) {
+              headerParts.push(
+                `<text x="${cx.toFixed(1)}" y="${centerY.toFixed(1)}" dominant-baseline="central" text-anchor="start" fill="${fg}" font-family="system-ui, sans-serif" font-weight="800" font-size="${topFontSize}">${escapeXml(topText.toUpperCase())}</text>`
+              );
+            }
+          } else {
+            const rowH = Math.max(fittedLogo.height, topText ? topFontSize * 1.3 : 0);
+            const centerY = pad + rowH / 2;
+            let rightX = totalW - pad;
+            if (logoAsset) {
+              const lx = rightX - fittedLogo.width;
+              headerParts.push(
+                `<image href="${logoAsset.dataUri}" x="${lx.toFixed(1)}" y="${(centerY - fittedLogo.height / 2).toFixed(1)}" width="${fittedLogo.width.toFixed(1)}" height="${fittedLogo.height.toFixed(1)}" preserveAspectRatio="xMidYMid meet" />`
+              );
+              rightX = lx - topInnerGap;
+            }
+            if (topText) {
+              headerParts.push(
+                `<text x="${rightX.toFixed(1)}" y="${centerY.toFixed(1)}" dominant-baseline="central" text-anchor="end" fill="${fg}" font-family="system-ui, sans-serif" font-weight="800" font-size="${topFontSize}">${escapeXml(topText.toUpperCase())}</text>`
+              );
+            }
+          }
+        }
+
+        const innerQrMarkup = rawQrSvg
+          .replace(/^<svg[^>]*>/i, '')
+          .replace(/<\/svg>\s*$/i, '');
+        const viewBoxMatch = rawQrSvg.match(/viewBox="([^"]+)"/i);
+        const qrViewBox = viewBoxMatch ? viewBoxMatch[1] : `0 0 ${qrSize} ${qrSize}`;
+        const captionFontSize = Math.max(16, Math.round(qrSize * 0.055));
+
+        outputSvg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}">
+  <rect width="${totalW}" height="${totalH}" fill="${bg}" />
+  ${headerParts.join('\n  ')}
+  <svg x="${pad}" y="${(pad + headerHeight).toFixed(1)}" width="${qrSize}" height="${qrSize}" viewBox="${qrViewBox}">
+    ${innerQrMarkup}
+  </svg>
+  ${
+    caption
+      ? `<text x="${(totalW / 2).toFixed(1)}" y="${(pad + headerHeight + qrSize + footerHeight / 2).toFixed(1)}" dominant-baseline="central" text-anchor="middle" fill="${fg}" font-family="system-ui, sans-serif" font-weight="800" font-size="${captionFontSize}">${escapeXml(caption.toUpperCase())}</text>`
+      : ''
+  }
+</svg>`;
+      }
+
+      const blob = new Blob([outputSvg], { type: 'image/svg+xml;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -1496,6 +1802,75 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
               </div>
             </div>
 
+            {/* Top Logo & Optional Header Text Controls */}
+            <div className="rounded-xl border-2 site-ink-border/20 dark:border-zinc-700 site-surface-bg dark:bg-[#241A1F] p-4 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-zinc-800 dark:text-zinc-100 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={qrTopLogoEnabled}
+                    onChange={(e) => setQrTopLogoEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  Show Logo at Top of QR
+                </label>
+
+                <div className="inline-flex items-center gap-1 rounded-lg border-2 site-ink-border dark:border-zinc-600 bg-white dark:bg-[#1B1317] p-0.5">
+                  {(
+                    [
+                      { id: 'left', label: 'Left', icon: AlignLeft },
+                      { id: 'center', label: 'Center', icon: AlignCenter },
+                      { id: 'right', label: 'Right', icon: AlignRight },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = qrTopLogoAlign === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setQrTopLogoAlign(opt.id)}
+                        className={`cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-extrabold uppercase transition-colors ${
+                          active
+                            ? 'site-accent-bg text-white'
+                            : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className={labelClass}>Top Header Text (Optional)</label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={qrTopText}
+                    onChange={(e) => setQrTopText(e.target.value)}
+                    placeholder="Leave empty for logo only"
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Logo Size ({qrTopLogoSize}px)</label>
+                  <input
+                    type="range"
+                    min={28}
+                    max={72}
+                    disabled={!qrTopLogoEnabled}
+                    value={qrTopLogoSize}
+                    onChange={(e) => setQrTopLogoSize(Number(e.target.value))}
+                    className="w-full accent-emerald-600 mt-2.5 disabled:opacity-40"
+                  />
+                </div>
+              </div>
+            </div>
+
             {qrError && (
               <div className="rounded-xl border-2 border-rose-600 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-900">
                 {qrError}
@@ -1509,6 +1884,41 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
               className="rounded-2xl border-2 site-ink-border p-4 shadow-[0_6px_0_var(--ink-color)]"
               style={{ backgroundColor: qrBgColor || '#FFFFFF' }}
             >
+              {(qrTopLogoEnabled || qrTopText.trim()) && (
+                <div
+                  className={`mb-2.5 max-w-[260px] mx-auto ${
+                    qrTopLogoAlign === 'center'
+                      ? 'flex flex-col items-center text-center gap-1'
+                      : qrTopLogoAlign === 'left'
+                      ? 'flex flex-row items-center justify-start text-left gap-2'
+                      : 'flex flex-row-reverse items-center justify-start text-right gap-2'
+                  }`}
+                >
+                  {qrTopLogoEnabled && (
+                    <span
+                      className="inline-flex items-center justify-center shrink-0"
+                      style={{
+                        width: `${qrTopLogoSize}px`,
+                        height: `${qrTopLogoSize}px`,
+                      }}
+                    >
+                      <BrandLogo
+                        logoUrl={resolvedQrLogoUrl}
+                        alt={`${config.channelName || 'Site'} logo`}
+                        className="w-full h-full object-contain"
+                      />
+                    </span>
+                  )}
+                  {qrTopText.trim() && (
+                    <p
+                      className="font-poster text-sm font-extrabold uppercase tracking-wider leading-tight break-words"
+                      style={{ color: qrFgColor || '#052E16' }}
+                    >
+                      {qrTopText.trim()}
+                    </p>
+                  )}
+                </div>
+              )}
               <canvas ref={canvasRef} className="block max-w-full h-auto rounded-lg" />
               {qrCaption.trim() && (
                 <p

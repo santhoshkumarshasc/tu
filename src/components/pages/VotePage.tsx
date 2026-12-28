@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, LogOut, RefreshCw, Vote } from 'lucide-react';
 import { signInWithPopup, type User } from 'firebase/auth';
-import { auth, googleProvider, safeSignOut } from '../../firebase';
+import { auth, formatFirebaseAuthError, googleProvider, safeSignOut } from '../../firebase';
 import type {
   RecruitmentConfig,
   VotingCampaign,
@@ -227,8 +227,11 @@ export const VotePage: React.FC<VotePageProps> = ({
     try {
       await signInWithPopup(auth, googleProvider);
       setPreferredProvider('google');
-    } catch {
-      setAuthError('Google sign-in was cancelled or blocked.');
+    } catch (err) {
+      const friendly = formatFirebaseAuthError(err);
+      if (friendly) {
+        setAuthError(friendly);
+      }
     }
   };
 

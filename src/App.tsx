@@ -10,7 +10,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, safeSignOut, testConnection } from './firebase';
+import { auth, db, formatFirebaseAuthError, googleProvider, safeSignOut, testConnection } from './firebase';
 import {
   DEFAULT_RECRUITMENT_CONFIG,
   type ActivityReportEntry,
@@ -260,6 +260,129 @@ function PortalApp() {
     }
   }, [route.view, darkMode]);
 
+  // Dynamically sync browser tab logo, page title, canonical URL, and SEO/social meta tags
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const siteName = (config.channelName || 'Tamil Ulagam SMP').trim();
+    const seoMap: Record<RouteView, { title: string; description: string; indexable: boolean }> = {
+      home: {
+        title: `${siteName} – Minecraft Java & Bedrock Community Hub`,
+        description: `Join ${siteName} on Java and Bedrock! Check live server status, player leaderboards, claims & commands, world warps, rules, and community voting.`,
+        indexable: true,
+      },
+      smp: {
+        title: `SMP Hub & Join Guide – ${siteName}`,
+        description: `Copy Java & Bedrock server IPs, explore claims and commands, check live server status, world warps, and the Nether coordinate calculator on ${siteName}.`,
+        indexable: true,
+      },
+      leaderboard: {
+        title: `Live Player Leaderboard – ${siteName}`,
+        description: `View top ${siteName} players ranked by balance, builds, events, and clans. Track live seasonal SMP statistics across Java and Bedrock.`,
+        indexable: true,
+      },
+      vote: {
+        title: `Community Voting – ${siteName}`,
+        description: `Sign in with Discord or Google to vote on upcoming features, events, and community polls for ${siteName}.`,
+        indexable: true,
+      },
+      team: {
+        title: `Staff & Community Team – ${siteName}`,
+        description: `Meet the owners, admins, developers, and moderators who keep ${siteName} fair, safe, and active for every player.`,
+        indexable: true,
+      },
+      about: {
+        title: `About – ${siteName}`,
+        description: `Learn about the ${siteName} community, our crossplay Java & Bedrock survival experience, and how to get started.`,
+        indexable: true,
+      },
+      requirements: {
+        title: `Server Rules & Guidelines – ${siteName}`,
+        description: `Read the official rules, fair-play standards, and community guidelines for playing on ${siteName}.`,
+        indexable: true,
+      },
+      verify: {
+        title: `Player Verification – ${siteName}`,
+        description: `Connect your Discord or Google account with your in-game Minecraft code to verify and publish your ${siteName} player profile.`,
+        indexable: true,
+      },
+      admin: {
+        title: `Admin Dashboard – ${siteName}`,
+        description: `Authorized management console for ${siteName}.`,
+        indexable: false,
+      },
+      privacy: {
+        title: `Privacy Policy – ${siteName}`,
+        description: `Privacy policy explaining how ${siteName} handles player accounts, verification, and website data.`,
+        indexable: true,
+      },
+      terms: {
+        title: `Terms of Service – ${siteName}`,
+        description: `Terms of service and acceptable use guidelines for ${siteName}.`,
+        indexable: true,
+      },
+      not_found: {
+        title: `Page Not Found – ${siteName}`,
+        description: `The requested page could not be found on ${siteName}.`,
+        indexable: false,
+      },
+    };
+
+    const meta = seoMap[route.view] || seoMap.home;
+    document.title = meta.title;
+
+    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    const rawLogo = (config.siteCustomization.logoUrl || '').trim();
+    const safeLogo =
+      rawLogo && (rawLogo.startsWith('/assets/') || /^https:\/\//i.test(rawLogo))
+        ? rawLogo
+        : '/assets/aistudio/image_de800389.png';
+    const absoluteLogoUrl = safeLogo.startsWith('http')
+      ? safeLogo
+      : `${window.location.origin}${safeLogo}`;
+
+    const setMetaTag = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.head.querySelector(`meta[${attr}="${key}"]`);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const setLinkTag = (rel: string, href: string, type?: string) => {
+      let el = document.head.querySelector(`link[rel="${rel}"]`);
+      if (!el) {
+        el = document.createElement('link');
+        el.setAttribute('rel', rel);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('href', href);
+      if (type) el.setAttribute('type', type);
+    };
+
+    setMetaTag('name', 'description', meta.description);
+    setMetaTag(
+      'name',
+      'robots',
+      meta.indexable
+        ? 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
+        : 'noindex, nofollow'
+    );
+    setMetaTag('property', 'og:title', meta.title);
+    setMetaTag('property', 'og:description', meta.description);
+    setMetaTag('property', 'og:url', canonicalUrl);
+    setMetaTag('property', 'og:site_name', siteName);
+    setMetaTag('property', 'og:image', absoluteLogoUrl);
+    setMetaTag('name', 'twitter:title', meta.title);
+    setMetaTag('name', 'twitter:description', meta.description);
+    setMetaTag('name', 'twitter:image', absoluteLogoUrl);
+    setLinkTag('canonical', canonicalUrl);
+    setLinkTag('icon', safeLogo, safeLogo.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
+    setLinkTag('shortcut icon', safeLogo, safeLogo.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
+    setLinkTag('apple-touch-icon', safeLogo);
+  }, [route.view, config.channelName, config.siteCustomization.logoUrl]);
+
   const handleToggleDarkMode = useCallback(() => {
     setDarkMode((prev) => {
       const next = !prev;
@@ -434,40 +557,70 @@ function PortalApp() {
     };
   }, [authReady, user, isAdmin, route.view]);
 
+  const [signInError, setSignInError] = useState<string | null>(null);
+
   const handleSignIn = useCallback(async () => {
-    await signInWithPopup(auth, googleProvider);
+    setSignInError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const friendly = formatFirebaseAuthError(err);
+      if (friendly) {
+        setSignInError(friendly);
+      }
+    }
   }, []);
 
   const handleSignOut = useCallback(async () => {
     await safeSignOut();
   }, []);
 
+  const signInErrorBanner = signInError ? (
+    <div
+      role="alert"
+      className="fixed bottom-4 inset-x-4 sm:left-auto sm:right-4 sm:max-w-md z-50 rounded-xl border border-amber-400/60 bg-zinc-950/95 text-white px-4 py-3 shadow-2xl flex items-start gap-3"
+    >
+      <p className="text-xs leading-relaxed text-amber-100 flex-1">{signInError}</p>
+      <button
+        type="button"
+        aria-label="Dismiss sign-in error"
+        onClick={() => setSignInError(null)}
+        className="cursor-pointer text-xs font-bold uppercase text-amber-300 hover:text-white shrink-0"
+      >
+        Close
+      </button>
+    </div>
+  ) : null;
+
   if (route.view === 'admin') {
     return (
-      <DashboardWorkspace
-        user={user}
-        isAdmin={isAdmin}
-        adminPermissions={adminPermissions}
-        authReady={authReady}
-        darkMode={darkMode}
-        onToggleDarkMode={handleToggleDarkMode}
-        onSignIn={handleSignIn}
-        onSignOut={handleSignOut}
-        onBackToWebsite={() => navigate('home')}
-        config={config}
-        applications={applications}
-        emailLogs={emailLogs}
-        activityLogs={activityLogs}
-        admins={admins}
-        customAdmins={customAdmins}
-        discordConfig={discordConfig}
-        inviteConfig={inviteConfig}
-        adminInvites={adminInvites}
-        votingCampaigns={adminVotingCampaigns}
-        inviteToken={route.inviteToken}
-        onClearInviteToken={() => setRoute((prev) => ({ ...prev, inviteToken: null }))}
-        onAdminPromoted={() => refreshAdminSession(auth.currentUser)}
-      />
+      <>
+        <DashboardWorkspace
+          user={user}
+          isAdmin={isAdmin}
+          adminPermissions={adminPermissions}
+          authReady={authReady}
+          darkMode={darkMode}
+          onToggleDarkMode={handleToggleDarkMode}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onBackToWebsite={() => navigate('home')}
+          config={config}
+          applications={applications}
+          emailLogs={emailLogs}
+          activityLogs={activityLogs}
+          admins={admins}
+          customAdmins={customAdmins}
+          discordConfig={discordConfig}
+          inviteConfig={inviteConfig}
+          adminInvites={adminInvites}
+          votingCampaigns={adminVotingCampaigns}
+          inviteToken={route.inviteToken}
+          onClearInviteToken={() => setRoute((prev) => ({ ...prev, inviteToken: null }))}
+          onAdminPromoted={() => refreshAdminSession(auth.currentUser)}
+        />
+        {signInErrorBanner}
+      </>
     );
   }
 
@@ -530,6 +683,7 @@ function PortalApp() {
           user={user}
         />
       )}
+      {signInErrorBanner}
     </SiteLayout>
   );
 }

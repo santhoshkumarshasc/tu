@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Clock, Flame } from 'lucide-react';
 import type { LaunchCountdownConfig } from '../types';
 import { getCountdownBreakdown, padCountdownUnit } from '../utils/smpFeatures';
@@ -9,6 +9,53 @@ interface LaunchCountdownProps {
   variant?: 'hero' | 'poster_back';
   tone?: 'dark' | 'light';
 }
+
+/**
+ * Single vertical rolling digit reel modeled after YouTube Live Sub Count counters.
+ * Smoothly rolls downward on every digit change, including 0 -> 9 wraps.
+ */
+const OdometerDigit: React.FC<{ digit: string }> = ({ digit }) => {
+  const prevDigitRef = useRef(digit);
+  const [roll, setRoll] = useState<{
+    curr: string;
+    prev: string | null;
+    tick: number;
+  }>({ curr: digit, prev: null, tick: 0 });
+
+  useEffect(() => {
+    if (digit !== prevDigitRef.current) {
+      const previous = prevDigitRef.current;
+      prevDigitRef.current = digit;
+      setRoll((state) => ({
+        curr: digit,
+        prev: previous,
+        tick: state.tick + 1,
+      }));
+    }
+  }, [digit]);
+
+  return (
+    <span className="odometer-window relative inline-flex items-center justify-center overflow-hidden h-[1.06em] w-[0.58em] leading-none">
+      {roll.prev !== null && (
+        <span
+          key={`out-${roll.tick}`}
+          aria-hidden="true"
+          className="absolute inset-0 flex items-center justify-center pointer-events-none odometer-digit-out"
+        >
+          {roll.prev}
+        </span>
+      )}
+      <span
+        key={`in-${roll.tick}`}
+        className={`flex items-center justify-center ${
+          roll.prev !== null ? 'odometer-digit-in' : ''
+        }`}
+      >
+        {roll.curr}
+      </span>
+    </span>
+  );
+};
 
 export const LaunchCountdown: React.FC<LaunchCountdownProps> = ({
   config,
@@ -30,10 +77,10 @@ export const LaunchCountdown: React.FC<LaunchCountdownProps> = ({
 
   const countdown = getCountdownBreakdown(config.targetIso, nowMs);
   const units = [
-    { label: 'DAYS', value: padCountdownUnit(countdown.days) },
-    { label: 'HRS', value: padCountdownUnit(countdown.hours) },
-    { label: 'MIN', value: padCountdownUnit(countdown.minutes) },
-    { label: 'SEC', value: padCountdownUnit(countdown.seconds) },
+    { key: 'days', label: 'DAYS', value: padCountdownUnit(countdown.days) },
+    { key: 'hours', label: 'HRS', value: padCountdownUnit(countdown.hours) },
+    { key: 'minutes', label: 'MIN', value: padCountdownUnit(countdown.minutes) },
+    { key: 'seconds', label: 'SEC', value: padCountdownUnit(countdown.seconds) },
   ];
 
   const isPosterBack = variant === 'poster_back';
@@ -79,15 +126,20 @@ export const LaunchCountdown: React.FC<LaunchCountdownProps> = ({
           aria-live="off"
         >
           {units.map((unit) => (
-            <div key={unit.label} className="text-center select-none">
+            <div key={unit.key} className="text-center select-none">
               <span
-                className={`block font-poster font-extrabold leading-[0.88] ${textPrimary} tabular-nums tracking-tight ${
+                className={`inline-flex items-center justify-center font-poster font-extrabold leading-[0.88] ${textPrimary} tabular-nums tracking-tight ${
                   isPosterBack
                     ? 'text-[2.45rem] sm:text-[3.75rem] lg:text-[4.65rem]'
                     : 'text-4xl sm:text-5xl lg:text-[3.4rem]'
                 }`}
               >
-                {unit.value}
+                {unit.value.split('').map((ch, idx) => (
+                  <OdometerDigit
+                    key={`${unit.key}-pos-${unit.value.length - idx}`}
+                    digit={ch}
+                  />
+                ))}
               </span>
               <span
                 className={`block font-bold uppercase tracking-[0.2em] ${textMuted} mt-1 ${
