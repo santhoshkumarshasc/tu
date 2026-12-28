@@ -33,6 +33,11 @@ import {
   formatLeaderboardScore,
 } from '../../utils/smpFeatures';
 import { LaunchCountdown } from '../LaunchCountdown';
+import { AnimatedLeaderboardValue } from '../AnimatedLeaderboardValue';
+
+function leaderboardEntryKey(entry: LeaderboardEntry): string {
+  return `${entry.category}:${entry.ign.trim().toLowerCase()}`;
+}
 
 interface LeaderboardPageProps {
   config: RecruitmentConfig;
@@ -93,9 +98,10 @@ const PlayerHeadAvatar: React.FC<{
 interface PodiumCardProps {
   player: LeaderboardEntry;
   rank: 1 | 2 | 3;
+  previousValue?: number;
 }
 
-const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank }) => {
+const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) => {
   const styles =
     rank === 1
       ? {
@@ -161,7 +167,14 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank }) => {
         </div>
         <div className="pt-1">
           <p className={`font-poster font-extrabold text-3xl sm:text-4xl leading-none ${styles.valColor} tabular-nums`}>
-            {formatCompactNumber(player.value)}
+            <AnimatedLeaderboardValue
+              key={leaderboardEntryKey(player)}
+              value={player.value}
+              previousValue={previousValue}
+              formatter={formatCompactNumber}
+              tone={rank === 1 ? 'light' : 'dark'}
+              deltaPosition="top-right"
+            />
           </p>
           <p className={`text-[10px] font-extrabold uppercase tracking-[0.16em] ${styles.unitColor} mt-1`}>
             {player.unit || player.category}
@@ -254,6 +267,15 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
     return Array.from(merged.values());
   }, [custom.leaderboardEntries, syncedEntries]);
 
+  const previousEntryValuesRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    const nextMap = new Map<string, number>();
+    for (const entry of entries) {
+      nextMap.set(leaderboardEntryKey(entry), entry.value);
+    }
+    previousEntryValuesRef.current = nextMap;
+  }, [entries]);
+
   const seasonLabel =
     custom.leaderboardSeasonLabel || syncedSeasonLabel || smp.seasonName || 'Season 1 — Reborn';
 
@@ -314,25 +336,25 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const statCards = [
     {
       label: 'PLAYERS TRACKED',
-      value: formatCompactNumber(summary.playersTracked),
+      value: summary.playersTracked,
       icon: Users,
       iconBg: 'site-surface-bg site-accent-text',
     },
     {
       label: 'TOTAL BALANCE',
-      value: formatCompactNumber(summary.totalBalance),
+      value: summary.totalBalance,
       icon: Coins,
       iconBg: 'bg-amber-100 text-amber-800',
     },
     {
       label: 'HOURS PLAYED',
-      value: formatCompactNumber(summary.totalPlaytimeHours),
+      value: summary.totalPlaytimeHours,
       icon: Clock,
       iconBg: 'site-surface-bg site-accent-text',
     },
     {
       label: 'TOTAL KILLS',
-      value: formatCompactNumber(summary.totalKills),
+      value: summary.totalKills,
       icon: Swords,
       iconBg: 'bg-orange-100 text-orange-800',
     },
@@ -410,7 +432,12 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                 </div>
                 <div className="min-w-0">
                   <p className="font-poster font-extrabold text-2xl sm:text-3xl leading-none site-ink-text tabular-nums">
-                    {stat.value}
+                    <AnimatedLeaderboardValue
+                      value={stat.value}
+                      formatter={formatCompactNumber}
+                      tone="dark"
+                      deltaPosition="top-right"
+                    />
                   </p>
                   <p className="text-[9px] sm:text-[11px] font-extrabold uppercase tracking-[0.06em] sm:tracking-[0.12em] site-ink-muted mt-1 leading-tight">
                     {stat.label}
@@ -624,7 +651,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     className="order-2 md:order-1"
                   >
                     {second ? (
-                      <PodiumCard player={second} rank={2} />
+                      <PodiumCard
+                        player={second}
+                        rank={2}
+                        previousValue={previousEntryValuesRef.current.get(leaderboardEntryKey(second))}
+                      />
                     ) : (
                       <div className="hidden md:block" />
                     )}
@@ -636,7 +667,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     transition={{ duration: 0.42, ease: 'easeOut' }}
                     className="order-1 md:order-2"
                   >
-                    <PodiumCard player={first} rank={1} />
+                    <PodiumCard
+                      player={first}
+                      rank={1}
+                      previousValue={previousEntryValuesRef.current.get(leaderboardEntryKey(first))}
+                    />
                   </motion.div>
                   <motion.div
                     initial={{ opacity: 0, y: 24 }}
@@ -646,7 +681,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     className="order-3 md:order-3"
                   >
                     {third ? (
-                      <PodiumCard player={third} rank={3} />
+                      <PodiumCard
+                        player={third}
+                        rank={3}
+                        previousValue={previousEntryValuesRef.current.get(leaderboardEntryKey(third))}
+                      />
                     ) : (
                       <div className="hidden md:block" />
                     )}
@@ -706,8 +745,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         <div className="hidden sm:block flex-1 h-2.5 rounded-full site-surface-bg overflow-hidden">
                           <motion.div
                             initial={{ width: 0 }}
-                            whileInView={{ width: `${pct}%` }}
-                            viewport={{ once: true, amount: 0.1 }}
+                            animate={{ width: `${pct}%` }}
                             transition={{ duration: 0.55, ease: 'easeOut' }}
                             className={`h-full rounded-full ${
                               rank <= 3
@@ -718,9 +756,18 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         </div>
 
                         <span className="ml-auto font-poster text-xl sm:text-2xl font-extrabold site-ink-text tabular-nums whitespace-nowrap shrink-0">
-                          {viewTab === 'all' && category === 'All'
-                            ? formatLeaderboardScore(player.value, player.unit)
-                            : formatCompactNumber(player.value)}
+                          <AnimatedLeaderboardValue
+                            key={leaderboardEntryKey(player)}
+                            value={player.value}
+                            previousValue={previousEntryValuesRef.current.get(leaderboardEntryKey(player))}
+                            formatter={
+                              viewTab === 'all' && category === 'All'
+                                ? (val) => formatLeaderboardScore(val, player.unit)
+                                : formatCompactNumber
+                            }
+                            tone="dark"
+                            deltaPosition="left"
+                          />
                         </span>
                       </motion.div>
                     );
