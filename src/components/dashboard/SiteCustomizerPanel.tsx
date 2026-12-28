@@ -70,7 +70,6 @@ import { ImageUploadField } from '../ImageUploadField';
 import { AdminLiveSitePreview } from './AdminLiveSitePreview';
 import { SeasonalFestivalPanel } from './SeasonalFestivalPanel';
 import { resolveFestivalConfig } from '../../utils/festivalUtils';
-import retroMascotUrl from '../../assets/images/retro_studio_mascot_1796444311746.jpg';
 
 interface SiteCustomizerPanelProps {
   config: RecruitmentConfig;
@@ -90,16 +89,12 @@ const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 const BUNDLED_LOGOS: Array<{ label: string; url: string }> = [
   { label: 'Tamil Ulagam Reborn 2026', url: '/assets/aistudio/image_de800389.png' },
-  { label: 'Tamil Ulagam Emblem', url: '/src/assets/images/tamil_ulagam_emblem_1797824317435.jpg' },
-  { label: 'Crimson Badge', url: '/assets/aistudio/image_59f0ecd8.png' },
-  { label: 'Studio Emblem', url: '/assets/aistudio/image_a1264385.png' },
+  { label: 'Poster Mascot', url: '/assets/aistudio/image_17334fcd.png' },
 ];
 
 const BUNDLED_MASCOTS: Array<{ label: string; url: string }> = [
   { label: 'Tamil Ulagam Reborn 2026', url: '/assets/aistudio/image_de800389.png' },
-  { label: 'Temple Hero', url: '/src/assets/images/tamil_ulagam_hero_1797824317983.jpg' },
   { label: 'Poster Mascot', url: '/assets/aistudio/image_17334fcd.png' },
-  { label: 'Retro Mascot', url: retroMascotUrl },
 ];
 
 export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config }) => {

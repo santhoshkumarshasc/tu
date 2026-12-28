@@ -179,18 +179,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                 transition={{ duration: 0.45 }}
                 className="relative z-20 flex flex-col items-center justify-end pt-14 sm:pt-16"
               >
-                {!custom.mascotUrl && !custom.logoUrl ? (
-                  <div className="admin-float-slow h-56 w-56 rounded-3xl site-accent-bg flex items-center justify-center text-white font-poster text-3xl uppercase">
-                    {config.channelName}
-                  </div>
-                ) : (
-                  <BrandLogo
-                    logoUrl={custom.mascotUrl || custom.logoUrl}
-                    alt={`${config.channelName} Logo`}
-                    floating
-                    className="h-[245px] sm:h-[325px] md:h-[365px] lg:h-[405px] w-auto object-contain object-bottom -mb-14 sm:-mb-20 drop-shadow-[0_24px_34px_rgba(0,0,0,0.45)] select-none"
-                  />
-                )}
+                <BrandLogo
+                  logoUrl={custom.mascotUrl || custom.logoUrl}
+                  alt={`${config.channelName} Logo`}
+                  floating
+                  className="h-[245px] sm:h-[325px] md:h-[365px] lg:h-[405px] w-auto object-contain object-bottom -mb-14 sm:-mb-20 drop-shadow-[0_24px_34px_rgba(0,0,0,0.45)] select-none"
+                />
               </motion.div>
             </div>
           ) : (

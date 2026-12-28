@@ -50,6 +50,7 @@ import {
   type PluginBundleConfig,
 } from '../../utils/mcPluginBuilder';
 import { BrandLogo, DEFAULT_BRAND_LOGO_PATH } from '../BrandLogo';
+import { resolveTransparentLogoSrc } from '../../utils/logoTransparency';
 
 type QrTopLogoAlign = 'left' | 'center' | 'right';
 
@@ -79,7 +80,9 @@ function loadImageElement(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
     const timer = window.setTimeout(() => resolve(null), 5000);
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       window.clearTimeout(timer);
       resolve(img);
@@ -461,7 +464,10 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
       const caption = qrCaption.trim();
       const topText = qrTopText.trim();
       const wantsTopLogo = qrTopLogoEnabled;
-      const logoImg = wantsTopLogo ? await loadImageElement(resolvedQrLogoUrl) : null;
+      const transparentLogoSrc = wantsTopLogo
+        ? await resolveTransparentLogoSrc(resolvedQrLogoUrl)
+        : '';
+      const logoImg = transparentLogoSrc ? await loadImageElement(transparentLogoSrc) : null;
       const hasTopHeader = Boolean(logoImg || topText);
 
       let downloadUrl = qrCanvas.toDataURL('image/png');
@@ -608,7 +614,10 @@ export const QrAndVerifyPanel: React.FC<QrAndVerifyPanelProps> = ({ config }) =>
 
       const caption = qrCaption.trim();
       const topText = qrTopText.trim();
-      const logoAsset = qrTopLogoEnabled ? await imageUrlToDataUri(resolvedQrLogoUrl) : null;
+      const transparentLogoSrc = qrTopLogoEnabled
+        ? await resolveTransparentLogoSrc(resolvedQrLogoUrl)
+        : '';
+      const logoAsset = transparentLogoSrc ? await imageUrlToDataUri(transparentLogoSrc) : null;
       const hasTopHeader = Boolean(logoAsset || topText);
 
       let outputSvg = rawQrSvg;

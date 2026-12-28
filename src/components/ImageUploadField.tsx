@@ -229,7 +229,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
                   onError={() => setPreviewFailed(true)}
                   className={`w-10 h-10 ${
                     previewShape === 'circle' ? 'rounded-full' : 'rounded-lg'
-                  } border-2 site-ink-border object-contain bg-zinc-900 shrink-0`}
+                  } border-2 border-zinc-300/60 dark:border-zinc-600/60 object-contain bg-transparent shrink-0`}
                 />
               )}
               <div className="min-w-0 text-[11px]">

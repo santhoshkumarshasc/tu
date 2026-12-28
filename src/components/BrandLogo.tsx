@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Pickaxe } from 'lucide-react';
+import { resolveTransparentLogoSrc } from '../utils/logoTransparency';
 
 export const DEFAULT_BRAND_LOGO_PATH = '/assets/aistudio/image_de800389.png';
 
@@ -19,17 +20,32 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   fallbackIconClassName = 'w-6 h-6',
 }) => {
   const trimmed = (logoUrl || '').trim();
-  const [src, setSrc] = useState<string>(trimmed || DEFAULT_BRAND_LOGO_PATH);
+  const initialSrc = trimmed || DEFAULT_BRAND_LOGO_PATH;
+  const [src, setSrc] = useState<string>(initialSrc);
   const [exhausted, setExhausted] = useState(false);
 
   useEffect(() => {
-    setSrc(trimmed || DEFAULT_BRAND_LOGO_PATH);
+    let active = true;
+    const target = trimmed || DEFAULT_BRAND_LOGO_PATH;
+    setSrc(target);
     setExhausted(false);
+
+    if (target !== DEFAULT_BRAND_LOGO_PATH) {
+      void resolveTransparentLogoSrc(target).then((resolved) => {
+        if (active && resolved && resolved !== target) {
+          setSrc(resolved);
+        }
+      });
+    }
+
+    return () => {
+      active = false;
+    };
   }, [trimmed]);
 
   if (exhausted) {
     return (
-      <span className="inline-flex items-center justify-center rounded-full site-accent-soft-bg p-2 shrink-0">
+      <span className="inline-flex items-center justify-center bg-transparent p-1 shrink-0">
         <Pickaxe className={fallbackIconClassName} />
       </span>
     );
@@ -47,7 +63,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           setExhausted(true);
         }
       }}
-      className={`${floating ? 'admin-float-slow ' : ''}${className}`}
+      className={`bg-transparent ${floating ? 'admin-float-slow ' : ''}${className}`}
     />
   );
 };
