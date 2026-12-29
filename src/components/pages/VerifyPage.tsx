@@ -58,6 +58,26 @@ const DISCORD_SVG = (
 
 const VERIFIED_SELF_STORAGE_KEY = 'tu_verified_self_profile_v1';
 const VERIFIED_PROFILES_CACHE_KEY = 'tu_verified_profiles_cache_v1';
+const LIVE_VERIFY_POLL_MS = 3000;
+
+const DEFAULT_STEVE_HEAD_DATA_URI =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges">' +
+      '<rect width="8" height="8" fill="#c59371"/>' +
+      '<rect x="0" y="0" width="8" height="2" fill="#3a2717"/>' +
+      '<rect x="0" y="2" width="1" height="1" fill="#3a2717"/>' +
+      '<rect x="7" y="2" width="1" height="1" fill="#3a2717"/>' +
+      '<rect x="1" y="4" width="1" height="1" fill="#ffffff"/>' +
+      '<rect x="2" y="4" width="1" height="1" fill="#4f60e8"/>' +
+      '<rect x="5" y="4" width="1" height="1" fill="#4f60e8"/>' +
+      '<rect x="6" y="4" width="1" height="1" fill="#ffffff"/>' +
+      '<rect x="3" y="5" width="2" height="1" fill="#a26c50"/>' +
+      '<rect x="2" y="6" width="1" height="2" fill="#482917"/>' +
+      '<rect x="5" y="6" width="1" height="2" fill="#482917"/>' +
+      '<rect x="3" y="7" width="2" height="1" fill="#482917"/>' +
+      '</svg>'
+  );
 
 function saveVerifiedSelfProfile(profile: PlayerProfile): void {
   try {
@@ -125,29 +145,30 @@ function MinecraftAvatar({
   className?: string;
 }) {
   const skin = useMemo(() => buildMinecraftSkinUrls(ign, uuid), [ign, uuid]);
+  const candidates = useMemo(
+    () => skin.headUrls.filter((url) => !url.includes('MHF_Steve')),
+    [skin.headUrls]
+  );
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     setAttempt(0);
   }, [skin.skinKey, skin.cleanIgn]);
 
-  if (attempt >= skin.headUrls.length) {
-    return (
-      <div
-        className={`${className} site-header-bg text-white flex items-center justify-center font-poster text-xl font-extrabold uppercase shrink-0`}
-      >
-        {skin.cleanIgn.slice(0, 2)}
-      </div>
-    );
-  }
+  const activeSrc =
+    attempt < candidates.length ? candidates[attempt] : DEFAULT_STEVE_HEAD_DATA_URI;
 
   return (
     <img
-      src={skin.headUrls[attempt]}
+      src={activeSrc}
       alt={`${ign} Minecraft skin head`}
       referrerPolicy="no-referrer"
-      onError={() => setAttempt((prev) => prev + 1)}
-      className={`${className} object-cover bg-[#0B3B24] shrink-0`}
+      onError={() => {
+        if (attempt < candidates.length) {
+          setAttempt((prev) => prev + 1);
+        }
+      }}
+      className={`${className} object-cover bg-[#0B3B24] [image-rendering:pixelated] shrink-0`}
     />
   );
 }
@@ -333,10 +354,18 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
   const [copiedCommand, setCopiedCommand] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
   const [copiedProfileShare, setCopiedProfileShare] = useState(false);
+  const [directoryUpdatedAt, setDirectoryUpdatedAt] = useState<string | null>(null);
   const profileCardRef = useRef<HTMLDivElement | null>(null);
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const authSignatureRef = useRef('');
+  const profilesSignatureRef = useRef('');
+  const initializedProfileInputsRef = useRef<string>('');
+  const editingOwnProfileRef = useRef(editingOwnProfile);
+  editingOwnProfileRef.current = editingOwnProfile;
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
@@ -345,36 +374,66 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
     return () => unsub();
   }, []);
 
-  const fetchAuthStatus = useCallback(async () => {
+  const fetchAuthStatus = useCallback(async (silent = false) => {
     try {
-      const resp = await fetch('/api/auth/status', { credentials: 'include' });
+      const resp = await fetch('/api/auth/status', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!resp.ok) return;
       const data = (await resp.json()) as AuthStatusResponse;
+      const sig = JSON.stringify({
+        c: data.connected,
+        u: data.user?.id || '',
+        p: data.linkedProfile
+          ? `${data.linkedProfile.id}:${data.linkedProfile.verifiedAt}:${data.linkedProfile.bio || ''}:${data.linkedProfile.clan || ''}:${data.linkedProfile.favoriteMode || ''}`
+          : '',
+      });
+      if (sig === authSignatureRef.current && silent) return;
+      authSignatureRef.current = sig;
+
       setAuthStatus(data);
       if (data.linkedProfile) {
         saveVerifiedSelfProfile(data.linkedProfile);
-        setBioInput(data.linkedProfile.bio || '');
-        setFavoriteModeInput(data.linkedProfile.favoriteMode || 'Survival SMP');
-        setClanInput(data.linkedProfile.clan || '');
-        setPlaystyleInput(data.linkedProfile.playstyleTag || 'Verified Member');
+        const profileVersionKey = `${data.linkedProfile.id}:${data.linkedProfile.verifiedAt}`;
+        if (
+          !editingOwnProfileRef.current &&
+          initializedProfileInputsRef.current !== profileVersionKey
+        ) {
+          initializedProfileInputsRef.current = profileVersionKey;
+          setBioInput(data.linkedProfile.bio || '');
+          setFavoriteModeInput(data.linkedProfile.favoriteMode || 'Survival SMP');
+          setClanInput(data.linkedProfile.clan || '');
+          setPlaystyleInput(data.linkedProfile.playstyleTag || 'Verified Member');
+        }
       }
     } catch {
-      setAuthError('Could not reach the verification server right now.');
+      if (!silent) {
+        setAuthError('Could not reach the verification server right now.');
+      }
     } finally {
-      setStatusLoading(false);
+      if (!silent) setStatusLoading(false);
     }
   }, []);
 
-  const fetchProfiles = useCallback(async (queryText = '') => {
+  const fetchProfiles = useCallback(async (queryText = '', silent = false) => {
     try {
       const trimmedQ = queryText.trim();
       const url = trimmedQ
         ? `/api/profiles?q=${encodeURIComponent(trimmedQ)}`
         : '/api/profiles';
-      const resp = await fetch(url);
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) return;
       const data = (await resp.json()) as { ok: boolean; profiles?: PlayerProfile[] };
       if (data.ok && Array.isArray(data.profiles)) {
+        setDirectoryUpdatedAt(new Date().toISOString());
         if (!trimmedQ) {
           if (data.profiles.length > 0) {
+            const sig = data.profiles
+              .map((p) => `${p.id}:${p.verifiedAt}:${p.bio || ''}:${p.clan || ''}`)
+              .join('|');
+            if (sig === profilesSignatureRef.current && silent) return;
+            profilesSignatureRef.current = sig;
             mergeVerifiedProfilesCache(data.profiles);
             setProfiles(data.profiles);
           } else {
@@ -386,14 +445,14 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
         }
       }
     } catch {
-      if (!queryText.trim()) {
+      if (!queryText.trim() && !silent) {
         const cached = loadCachedProfilesDirectory();
         if (cached.length > 0) {
           setProfiles(cached);
         }
       }
     } finally {
-      setProfilesLoading(false);
+      if (!silent) setProfilesLoading(false);
     }
   }, []);
 
@@ -408,6 +467,31 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
     }
     void fetchAuthStatus();
     void fetchProfiles('');
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void fetchAuthStatus(true);
+        void fetchProfiles(searchQueryRef.current, true);
+      }
+    }, LIVE_VERIFY_POLL_MS);
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void fetchAuthStatus(true);
+        void fetchProfiles(searchQueryRef.current, true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
+    };
   }, [fetchAuthStatus, fetchProfiles]);
 
   // Check URL query ?player=<ign> or ?code=<CODE>&t=<TOKEN> (and preserve across OAuth redirects)
@@ -1441,10 +1525,16 @@ export const VerifyPage: React.FC<VerifyPageProps> = ({ config }) => {
         <section className="bg-white border-[3px] site-ink-border site-card-radius p-6 sm:p-8 shadow-[0_10px_0_var(--ink-color)] space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-extrabold uppercase tracking-[0.14em] site-accent-text inline-flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5" />
-                Verified Player Profiles
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-[0.14em] site-accent-text inline-flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5" />
+                  Verified Player Profiles
+                </p>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Live{directoryUpdatedAt ? ` · ${new Date(directoryUpdatedAt).toLocaleTimeString()}` : ''}
+                </span>
+              </div>
               <h2 className="font-poster text-2xl sm:text-3xl font-extrabold uppercase leading-none mt-1">
                 LINKED MINECRAFT &amp; DISCORD DIRECTORY
               </h2>

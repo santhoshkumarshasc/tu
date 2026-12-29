@@ -339,11 +339,22 @@ export const launchCountdownSchema = z.object({
 export const leaderboardEntrySchema = z.object({
   id: z.string().trim().max(64),
   ign: z.string().trim().max(40),
-  category: z.enum(['Playtime', 'Balance', 'Kills', 'Builds', 'Events']),
+  category: z.string().trim().min(1).max(32),
   value: z.number().finite().min(0).max(1_000_000_000),
   unit: z.string().trim().max(24),
   clan: z.string().trim().max(40).optional(),
   badge: z.string().trim().max(40).optional(),
+  edition: z.enum(['java', 'bedrock']).optional(),
+  uuid: z.string().trim().max(64).optional(),
+  periodValues: z
+    .object({
+      daily: z.number().finite().min(0).max(1_000_000_000).optional(),
+      weekly: z.number().finite().min(0).max(1_000_000_000).optional(),
+      monthly: z.number().finite().min(0).max(1_000_000_000).optional(),
+      all: z.number().finite().min(0).max(1_000_000_000).optional(),
+    })
+    .optional(),
+  updatedAt: z.string().trim().max(40).optional(),
 });
 
 export const teamSocialLinkSchema = z.object({

@@ -5,6 +5,7 @@ import {
   batchPollVerificationStatus,
   deleteProfileById,
   deleteUnregisteredPlayerById,
+  ensureEffectivePluginSecret,
   findProfileByDiscordId,
   findProfileByIdentifier,
   formatDiscordNickname,
@@ -18,6 +19,7 @@ import {
   listUnregisteredPlayers,
   markVerificationSyncMeta,
   mergeVerifiedProfilesFromRemote,
+  normalizePluginSecretValue,
   recordUnregisteredPlayerSeen,
   redeemVerificationCodeForDiscordUser,
   syncVerifiedRosterWithMinecraftServer,
@@ -753,13 +755,18 @@ export function registerVerificationAndOAuthRoutes(
   }
 
   function verifyMinecraftServerSecret(req: express.Request): boolean {
-    const authHeader = req.headers.authorization || '';
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const rawAuth = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const bearerMatch = /^bearer\s+(.+)$/i.exec(rawAuth);
+    const bearer = bearerMatch ? normalizePluginSecretValue(bearerMatch[1]) : '';
     const headerSecret =
       typeof req.headers['x-minecraft-secret'] === 'string'
-        ? req.headers['x-minecraft-secret'].trim()
+        ? normalizePluginSecretValue(req.headers['x-minecraft-secret'])
         : '';
-    const provided = bearer || headerSecret;
+    const altHeaderSecret =
+      typeof req.headers['x-plugin-secret'] === 'string'
+        ? normalizePluginSecretValue(req.headers['x-plugin-secret'])
+        : '';
+    const provided = bearer || headerSecret || altHeaderSecret;
     if (!provided) return false;
     const { secret } = getEffectivePluginSecret();
     if (!secret) return false;
@@ -785,7 +792,7 @@ export function registerVerificationAndOAuthRoutes(
   ): PluginBundleConfig {
     const appUrl = getConfiguredAppUrl(req);
     const siteUrl = appUrl || `https://${req.get('host') || 'tamilulagam.in'}`;
-    const { secret } = getEffectivePluginSecret();
+    const { secret } = ensureEffectivePluginSecret();
     return {
       siteUrl,
       apiSecret: secret,
@@ -1455,6 +1462,7 @@ export function registerVerificationAndOAuthRoutes(
 
   // 3. Discord OAuth Auth Status
   app.get('/api/auth/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     await ensureVerifiedPlayersHydrated();
     const { missingEnv } = getDiscordOAuthCredentials(req);
     const session = getSessionFromRequest(req);
@@ -1817,6 +1825,7 @@ export function registerVerificationAndOAuthRoutes(
 
   // 7. Public Verified Profiles Directory & Individual Lookup
   app.get('/api/profiles', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     await ensureVerifiedPlayersHydrated();
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const limitParam = Number(req.query.limit || 60);
@@ -1829,6 +1838,7 @@ export function registerVerificationAndOAuthRoutes(
   });
 
   app.get('/api/profiles/:identifier', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     await ensureVerifiedPlayersHydrated();
     const profile = findProfileByIdentifier(req.params.identifier || '');
     if (!profile) {
@@ -1847,6 +1857,7 @@ export function registerVerificationAndOAuthRoutes(
       count: lb.entries.length,
       uniquePlayers: lb.uniquePlayers,
       categoryCounts: lb.categoryCounts,
+      availableCategories: lb.availableCategories,
       entries: lb.entries,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
@@ -2108,12 +2119,14 @@ export function registerVerificationAndOAuthRoutes(
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
+    res.setHeader('Cache-Control', 'no-store');
     const lb = getSyncedLeaderboard();
     res.json({
       ok: true,
       count: lb.entries.length,
       uniquePlayers: lb.uniquePlayers,
       categoryCounts: lb.categoryCounts,
+      availableCategories: lb.availableCategories,
       entries: lb.entries,
       seasonLabel: lb.seasonLabel,
       serverName: lb.serverName,
@@ -2126,6 +2139,7 @@ export function registerVerificationAndOAuthRoutes(
       res.status(401).json({ ok: false, error: 'Invalid Minecraft server plugin secret.' });
       return;
     }
+    res.setHeader('Cache-Control', 'no-store');
     const normalized = normalizeMinecraftLeaderboardPayload(req.body ?? {});
     if (!normalized.ok) {
       res.status(400).json({ ok: false, error: normalized.error });
@@ -2137,6 +2151,7 @@ export function registerVerificationAndOAuthRoutes(
       count: saved.entries.length,
       uniquePlayers: saved.uniquePlayers,
       categoryCounts: saved.categoryCounts,
+      availableCategories: saved.availableCategories,
       updatedCount: saved.updatedCount,
       categories: saved.categoriesUpdated,
       seasonLabel: saved.seasonLabel,
@@ -2181,7 +2196,13 @@ export function registerVerificationAndOAuthRoutes(
 
     const { missingEnv, appUrl, clientId, clientSecret, clientIdSource, clientSecretSource } =
       getDiscordOAuthCredentials(req);
-    const { secret, fromEnv } = getEffectivePluginSecret();
+    const resolvedSecret = ensureEffectivePluginSecret();
+    if (resolvedSecret.autoGenerated && deps.saveAdminIntegrationsConfig && authResult.caller.idToken) {
+      void deps.saveAdminIntegrationsConfig(authResult.caller.idToken, authResult.caller.uid, {
+        minecraftPluginSecret: resolvedSecret.secret,
+      });
+    }
+    const { secret, fromEnv } = resolvedSecret;
     const settings = getVerificationSettings();
     const botToken = await resolveActiveBotToken(authResult.caller.idToken);
     const pendingCodes = listPendingCodes();
@@ -2623,6 +2644,13 @@ export function registerVerificationAndOAuthRoutes(
       await deps.hydrateAdminConfig(authResult.caller.idToken);
     }
 
+    const resolvedBundleSecret = ensureEffectivePluginSecret();
+    if (resolvedBundleSecret.autoGenerated && deps.saveAdminIntegrationsConfig && authResult.caller.idToken) {
+      void deps.saveAdminIntegrationsConfig(authResult.caller.idToken, authResult.caller.uid, {
+        minecraftPluginSecret: resolvedBundleSecret.secret,
+      });
+    }
+
     const includeSecretParam = String(req.query.includeSecret ?? 'true').toLowerCase();
     const includeSecret = includeSecretParam !== 'false' && includeSecretParam !== '0';
     const settings = getVerificationSettings();
@@ -2657,6 +2685,13 @@ export function registerVerificationAndOAuthRoutes(
 
     if (deps.hydrateAdminConfig && authResult.caller.idToken) {
       await deps.hydrateAdminConfig(authResult.caller.idToken);
+    }
+
+    const resolvedArtifactSecret = ensureEffectivePluginSecret();
+    if (resolvedArtifactSecret.autoGenerated && deps.saveAdminIntegrationsConfig && authResult.caller.idToken) {
+      void deps.saveAdminIntegrationsConfig(authResult.caller.idToken, authResult.caller.uid, {
+        minecraftPluginSecret: resolvedArtifactSecret.secret,
+      });
     }
 
     const includeSecretParam = String(req.query.includeSecret ?? 'true').toLowerCase();

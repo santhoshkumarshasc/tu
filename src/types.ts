@@ -226,7 +226,15 @@ export interface LaunchCountdownConfig {
   liveMessage: string;
 }
 
-export type LeaderboardCategory = 'Playtime' | 'Balance' | 'Kills' | 'Builds' | 'Events';
+export type LeaderboardCategory =
+  | 'Playtime'
+  | 'Balance'
+  | 'Kills'
+  | 'Builds'
+  | 'Events'
+  | (string & {});
+
+export type LeaderboardTimeframe = 'daily' | 'weekly' | 'monthly' | 'all';
 
 export interface LeaderboardEntry {
   id: string;
@@ -236,6 +244,10 @@ export interface LeaderboardEntry {
   unit: string;
   clan?: string;
   badge?: string;
+  edition?: 'java' | 'bedrock';
+  uuid?: string;
+  periodValues?: Partial<Record<LeaderboardTimeframe, number>>;
+  updatedAt?: string;
 }
 
 export type TeamRoleCategory = 'Owner' | 'Admin' | 'Moderator' | 'Builder' | 'Helper';

@@ -88,9 +88,24 @@ export function escapeSkriptString(value: string): string {
   return String(value ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ');
 }
 
+function cleanPluginSecret(raw: string): string {
+  let trimmed = String(raw || '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed || trimmed === 'YOUR_MINECRAFT_PLUGIN_SECRET' || /\s/.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
 function getEffectiveSecret(cfg: PluginBundleConfig, includeSecret: boolean): string {
   if (!includeSecret) return 'YOUR_MINECRAFT_PLUGIN_SECRET';
-  return (cfg.apiSecret || '').trim() || 'YOUR_MINECRAFT_PLUGIN_SECRET';
+  return cleanPluginSecret(cfg.apiSecret) || 'YOUR_MINECRAFT_PLUGIN_SECRET';
 }
 
 function getCommandAliases(cleanCmd: string): string[] {
@@ -173,7 +188,7 @@ function tuEscapeJson(t: text) :: text:
   return {_t}
 
 function tuSyncRemoteConfig():
-  send a "GET" request to "{@api_base}/api/minecraft/config" with headers "Authorization: Bearer {@api_secret}"
+  send a "GET" request to "{@api_base}/api/minecraft/config" with headers "Authorization: Bearer {@api_secret}" and "X-Minecraft-Secret: {@api_secret}"
   set {_res} to last http response
   set {_code} to status code of {_res}
   if {_code} is not 200:
@@ -204,7 +219,7 @@ function tuResyncVerifiedUsers(notifyTarget: text):
     add "{""minecraftName"":""%{_pName}%"",""minecraftUuid"":""%{_pUuid}%"",""verifiedLocally"":%{_vLocal}%}" to {_rows::*}
   set {_joined} to join {_rows::*} with ","
   set {_body} to "{""players"":[%{_joined}%]}"
-  send a "POST" request to "{@api_base}/api/minecraft/resync" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
+  send a "POST" request to "{@api_base}/api/minecraft/resync" with headers "Content-Type: application/json", "Authorization: Bearer {@api_secret}", and "X-Minecraft-Secret: {@api_secret}" and body {_body}
   set {_res} to last http response
   set {_code} to status code of {_res}
   if {_code} is not 200:
@@ -258,16 +273,25 @@ function tuSyncLeaderboard(notifyTarget: text):
     set {_mins} to {tu::playmins::%{_u}%} ? 0
     set {_hrs} to round(({_mins} / 60) * 10) / 10
     set {_safeName} to tuEscapeJson("%name of loop-player%")
+    set {_safeUuid} to tuEscapeJson({_u})
+    set {_ed} to "java"
+    if "{@bedrock_prefix}" is not "":
+      if "%name of loop-player%" starts with "{@bedrock_prefix}":
+        set {_ed} to "bedrock"
     if {_hrs} + {_kills} + {_builds} > 0:
       add 1 to {_count}
-      set {_entries::%{_count}%} to "{""ign"":""%{_safeName}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}"
+      set {_entries::%{_count}%} to "{""ign"":""%{_safeName}%"",""uuid"":""%{_safeUuid}%"",""edition"":""%{_ed}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}"
   if {_count} is 0:
     stop
   set {_joined} to join {_entries::*} with ","
   set {_body} to "{""mode"":""merge"",""entries"":[%{_joined}%]}"
-  send a "POST" request to "{@api_base}/api/minecraft/leaderboard" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
+  send a "POST" request to "{@api_base}/api/minecraft/leaderboard" with headers "Content-Type: application/json", "Authorization: Bearer {@api_secret}", and "X-Minecraft-Secret: {@api_secret}" and body {_body}
   set {_res} to last http response
-  if status code of {_res} is 200:
+  set {_code} to status code of {_res}
+  if {_code} is 401:
+    send "&c[TamilUlagamVerify] Leaderboard sync rejected (HTTP 401). Check api_secret." to console
+    stop
+  if {_code} is 200:
     if {_notifyTarget} is not "":
       if {_notifyTarget} is "console":
         send "&a[VERIFY] Synced %{_count}% player leaderboard stats to website." to console
@@ -285,8 +309,13 @@ function tuSavePlayerLeaderboard(p: player):
   if {_hrs} + {_kills} + {_builds} <= 0:
     stop
   set {_safeName} to tuEscapeJson("%name of {_p}%")
-  set {_body} to "{""mode"":""merge"",""entries"":[{""ign"":""%{_safeName}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}]}"
-  send a "POST" request to "{@api_base}/api/minecraft/leaderboard" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
+  set {_safeUuid} to tuEscapeJson({_u})
+  set {_ed} to "java"
+  if "{@bedrock_prefix}" is not "":
+    if "%name of {_p}%" starts with "{@bedrock_prefix}":
+      set {_ed} to "bedrock"
+  set {_body} to "{""mode"":""merge"",""entries"":[{""ign"":""%{_safeName}%"",""uuid"":""%{_safeUuid}%"",""edition"":""%{_ed}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}]}"
+  send a "POST" request to "{@api_base}/api/minecraft/leaderboard" with headers "Content-Type: application/json", "Authorization: Bearer {@api_secret}", and "X-Minecraft-Secret: {@api_secret}" and body {_body}
 
 function tuAnnounceVerified(p: player, discordUser: text, syncedNick: text):
   delete {tu::unverified::%uuid of {_p}%}
@@ -324,7 +353,7 @@ function tuSendVerifyCode(p: player, forceNew: boolean, notifyAlready: boolean):
   set {_safeName} to tuEscapeJson("%name of {_p}%")
   set {_safeUuid} to tuEscapeJson("%uuid of {_p}%")
   set {_body} to "{""minecraftName"":""%{_safeName}%"",""minecraftUuid"":""%{_safeUuid}%"",""edition"":""%{_edition}%"",""forceNew"":%{_forceNew}%}"
-  send a "POST" request to "{@api_base}/api/minecraft/code" with headers "Content-Type: application/json" and "Authorization: Bearer {@api_secret}" and body {_body}
+  send a "POST" request to "{@api_base}/api/minecraft/code" with headers "Content-Type: application/json", "Authorization: Bearer {@api_secret}", and "X-Minecraft-Secret: {@api_secret}" and body {_body}
   set {_res} to last http response
   set {_httpCode} to status code of {_res}
   if {_httpCode} is 401:
@@ -438,7 +467,7 @@ every 120 seconds:
 every ${pollSeconds} seconds:
   loop all players:
     if {tu::unverified::%uuid of loop-player%} is true:
-      send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of loop-player%&uuid=%uuid of loop-player%" with headers "Authorization: Bearer {@api_secret}"
+      send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of loop-player%&uuid=%uuid of loop-player%" with headers "Authorization: Bearer {@api_secret}" and "X-Minecraft-Secret: {@api_secret}"
       set {_res} to last http response
       if status code of {_res} is 200:
         map json {_res}'s body to {_st::*}
@@ -484,7 +513,7 @@ command /${cleanCmd} [<text>]:${aliasesLine}
       send "&a[VERIFY] Synced remote verification settings, leaderboard stats & roster with {@api_base}." to player
       stop
     if arg-1 is "check" or "status":
-      send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of player%&uuid=%uuid of player%" with headers "Authorization: Bearer {@api_secret}"
+      send a "GET" request to "{@api_base}/api/minecraft/status?player=%name of player%&uuid=%uuid of player%" with headers "Authorization: Bearer {@api_secret}" and "X-Minecraft-Secret: {@api_secret}"
       set {_res} to last http response
       if status code of {_res} is not 200:
         send "&c[VERIFY] Unable to check verification status right now (HTTP %status code of {_res}%)." to player
@@ -815,10 +844,29 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     if (changed) saveVerifiedCache();
   }
 
+  private String sanitizeSecret(String raw) {
+    if (raw == null) return "";
+    String s = raw.trim();
+    if (s.length() >= 2 && ((s.startsWith("\\"") && s.endsWith("\\"")) || (s.startsWith("'") && s.endsWith("'")))) {
+      s = s.substring(1, s.length() - 1).trim();
+    }
+    return s;
+  }
+
+  private HttpRequest.Builder authedRequest(String path) {
+    return HttpRequest.newBuilder(URI.create(apiBase + path))
+        .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+        .header("Authorization", "Bearer " + apiSecret)
+        .header("X-Minecraft-Secret", apiSecret);
+  }
+
   private void loadLocalConfig() {
     reloadConfig();
     apiBase = getConfig().getString("api-base", "${escapeJavaString(siteUrl)}").replaceAll("/+$", "");
-    apiSecret = getConfig().getString("api-secret", "${escapeJavaString(apiSecret)}").trim();
+    apiSecret = sanitizeSecret(getConfig().getString("api-secret", "${escapeJavaString(apiSecret)}"));
+    if (apiSecret.isEmpty() || "YOUR_MINECRAFT_PLUGIN_SECRET".equals(apiSecret)) {
+      getLogger().severe("api-secret in config.yml is missing or unset! Copy your live Plugin Secret from Admin -> QR & Verify.");
+    }
     commandName = getConfig().getString("command-name", "${escapeJavaString(cleanCmd)}").replaceFirst("^/", "").trim().toLowerCase(Locale.ROOT);
     bedrockPrefix = getConfig().getString("bedrock-prefix", "${escapeJavaString(cfg.bedrockPrefix || '.')}");
     autoTitleOnJoin = getConfig().getBoolean("auto-title-on-join", ${cfg.showTitleOnJoin ? 'true' : 'false'});
@@ -959,10 +1007,8 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       JsonObject payload = new JsonObject();
       payload.add("players", batch);
 
-      HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/poll"))
-          .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+      HttpRequest req = authedRequest("/api/minecraft/poll")
           .header("Content-Type", "application/json")
-          .header("Authorization", "Bearer " + apiSecret)
           .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
           .build();
 
@@ -1074,10 +1120,8 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
       getServer().getScheduler().runTaskAsynchronously(this, () -> {
         try {
-          HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/resync"))
-              .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+          HttpRequest req = authedRequest("/api/minecraft/resync")
               .header("Content-Type", "application/json")
-              .header("Authorization", "Bearer " + apiSecret)
               .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
               .build();
           HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -1205,8 +1249,12 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
         double playtimeHours = Math.round((playTicks / 72000.0) * 10.0) / 10.0;
         if (playtimeHours <= 0 && kills <= 0 && builds <= 0 && (balance == null || balance <= 0)) continue;
 
+        String uuidStr = op.getUniqueId().toString();
+        String edition = ((!bedrockPrefix.isEmpty() && name.startsWith(bedrockPrefix)) || uuidStr.startsWith("00000000-0000-")) ? "bedrock" : "java";
         JsonObject row = new JsonObject();
         row.addProperty("ign", name);
+        row.addProperty("uuid", uuidStr);
+        row.addProperty("edition", edition);
         row.addProperty("playtimeTicks", playTicks);
         row.addProperty("playtimeHours", playtimeHours);
         row.addProperty("kills", kills);
@@ -1231,10 +1279,8 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
       getServer().getScheduler().runTaskAsynchronously(this, () -> {
         try {
-          HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/leaderboard"))
-              .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+          HttpRequest req = authedRequest("/api/minecraft/leaderboard")
               .header("Content-Type", "application/json")
-              .header("Authorization", "Bearer " + apiSecret)
               .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
               .build();
           HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -1265,9 +1311,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
   private void syncRemoteConfigAsync(CommandSender notifyTarget) {
     getServer().getScheduler().runTaskAsynchronously(this, () -> {
       try {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/config"))
-            .timeout(Duration.ofSeconds(requestTimeoutSeconds))
-            .header("Authorization", "Bearer " + apiSecret)
+        HttpRequest req = authedRequest("/api/minecraft/config")
             .GET().build();
         HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() != 200) {
@@ -1341,8 +1385,12 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     double playtimeHours = Math.round((playTicks / 72000.0) * 10.0) / 10.0;
     if (playtimeHours <= 0 && kills <= 0 && builds <= 0 && (balance == null || balance <= 0)) return;
 
+    String uuidStr = p.getUniqueId().toString();
+    String edition = ((!bedrockPrefix.isEmpty() && name.startsWith(bedrockPrefix)) || uuidStr.startsWith("00000000-0000-")) ? "bedrock" : "java";
     JsonObject row = new JsonObject();
     row.addProperty("ign", name);
+    row.addProperty("uuid", uuidStr);
+    row.addProperty("edition", edition);
     row.addProperty("playtimeTicks", playTicks);
     row.addProperty("playtimeHours", playtimeHours);
     row.addProperty("kills", kills);
@@ -1360,10 +1408,8 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
     getServer().getScheduler().runTaskAsynchronously(this, () -> {
       try {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/leaderboard"))
-            .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+        HttpRequest req = authedRequest("/api/minecraft/leaderboard")
             .header("Content-Type", "application/json")
-            .header("Authorization", "Bearer " + apiSecret)
             .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
             .build();
         http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -1553,10 +1599,8 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       body.addProperty("edition", edition);
       body.addProperty("forceNew", forceNew);
 
-      HttpRequest req = HttpRequest.newBuilder(URI.create(apiBase + "/api/minecraft/code"))
-          .timeout(Duration.ofSeconds(requestTimeoutSeconds))
+      HttpRequest req = authedRequest("/api/minecraft/code")
           .header("Content-Type", "application/json")
-          .header("Authorization", "Bearer " + apiSecret)
           .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
           .build();
 
@@ -1640,10 +1684,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     try {
       String qPlayer = URLEncoder.encode(p.getName(), StandardCharsets.UTF_8);
       String qUuid = URLEncoder.encode(p.getUniqueId().toString(), StandardCharsets.UTF_8);
-      HttpRequest req = HttpRequest.newBuilder(
-              URI.create(apiBase + "/api/minecraft/status?player=" + qPlayer + "&uuid=" + qUuid))
-          .timeout(Duration.ofSeconds(requestTimeoutSeconds))
-          .header("Authorization", "Bearer " + apiSecret)
+      HttpRequest req = authedRequest("/api/minecraft/status?player=" + qPlayer + "&uuid=" + qUuid)
           .GET().build();
       HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
       if (resp.statusCode() != 200) return;
@@ -2043,38 +2084,45 @@ export function buildPluginCurlCommands(
   const apiSecret = getEffectiveSecret(cfg, includeSecret);
   return `# 1. Fetch live server & user config (title, TTL, prefix, sounds, locks, rewards)
 curl -H "Authorization: Bearer ${apiSecret}" \\
+  -H "X-Minecraft-Secret: ${apiSecret}" \\
   "${siteUrl}/api/minecraft/config"
 
 # 2. Issue in-game verification code + RGB Title Gradient JSON on player join
 curl -X POST "${siteUrl}/api/minecraft/code" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${apiSecret}" \\
+  -H "X-Minecraft-Secret: ${apiSecret}" \\
   -d '{"minecraftName":"KarthikMC","minecraftUuid":"0000-uuid","edition":"java"}'
 
 # 3. Check player link status & Discord synced nickname
 curl -H "Authorization: Bearer ${apiSecret}" \\
+  -H "X-Minecraft-Secret: ${apiSecret}" \\
   "${siteUrl}/api/minecraft/status?player=KarthikMC"
 
 # 4. List all verified profiles synced with Discord
 curl -H "Authorization: Bearer ${apiSecret}" \\
+  -H "X-Minecraft-Secret: ${apiSecret}" \\
   "${siteUrl}/api/minecraft/profiles"
 
 # 5. Push live Minecraft leaderboard stats to /leaderboard
 curl -X POST "${siteUrl}/api/minecraft/leaderboard" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${apiSecret}" \\
-  -d '{"mode":"merge","entries":[{"ign":"KarthikMC","balance":25000,"playtimeHours":42,"kills":18}]}'
+  -H "X-Minecraft-Secret: ${apiSecret}" \\
+  -d '{"mode":"merge","entries":[{"ign":"KarthikMC","edition":"java","balance":25000,"playtimeHours":42,"kills":18}]}'
 
 # 6. Bidirectional resync verified player roster & UUIDs with the server (POST /api/minecraft/resync)
 curl -X POST "${siteUrl}/api/minecraft/resync" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${apiSecret}" \\
+  -H "X-Minecraft-Secret: ${apiSecret}" \\
   -d '{"players":[{"minecraftName":"KarthikMC","minecraftUuid":"0000-uuid","edition":"java","verifiedLocally":true}]}'
 
 # 7. Fast batch poll pending online players (POST /api/minecraft/poll)
 curl -X POST "${siteUrl}/api/minecraft/poll" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${apiSecret}" \\
+  -H "X-Minecraft-Secret: ${apiSecret}" \\
   -d '{"players":[{"minecraftName":"KarthikMC","minecraftUuid":"0000-uuid","edition":"java","verifiedLocally":false}]}'`;
 }
 

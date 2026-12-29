@@ -96,6 +96,8 @@ test('bundle generates all v3.2 plugin, skript, build, workflow, and user config
   assert.ok(javaFile.content.includes('/api/minecraft/leaderboard'));
   assert.ok(javaFile.content.includes('fastBurstUntil'));
   assert.ok(javaFile.content.includes('HttpClient.Version.HTTP_1_1'));
+  assert.ok(javaFile.content.includes('X-Minecraft-Secret'));
+  assert.ok(javaFile.content.includes('sanitizeSecret'));
   assert.ok(javaFile.content.includes('resyncVerifiedPlayersAsync'));
 
   const pluginYml = files.find((f) => f.path.endsWith('plugin.yml'))!;
@@ -105,6 +107,7 @@ test('bundle generates all v3.2 plugin, skript, build, workflow, and user config
   const skriptFile = files.find((f) => f.path.endsWith('tamilulagam-verify.sk'))!;
   assert.ok(skriptFile.content.includes('tuResyncVerifiedUsers'));
   assert.ok(skriptFile.content.includes('tuSyncLeaderboard'));
+  assert.ok(skriptFile.content.includes('X-Minecraft-Secret'));
   assert.ok(skriptFile.content.includes('on place:'));
   assert.ok(skriptFile.content.includes('/api/minecraft/resync'));
   assert.ok(skriptFile.content.includes('/api/minecraft/leaderboard'));
@@ -112,6 +115,7 @@ test('bundle generates all v3.2 plugin, skript, build, workflow, and user config
   const curlSnippet = buildPluginCurlCommands(SAMPLE_CONFIG, { includeSecret: true });
   assert.ok(curlSnippet.includes('/api/minecraft/resync'));
   assert.ok(curlSnippet.includes('/api/minecraft/poll'));
+  assert.ok(curlSnippet.includes('X-Minecraft-Secret'));
 
   const userCfg = JSON.parse(buildUserConfigJson(SAMPLE_CONFIG, { includeSecret: true })) as {
     schemaVersion: string;

@@ -5153,6 +5153,7 @@ export function createApiApp(): express.Express {
         syncedAt: localLb.syncedAt,
         uniquePlayers: localLb.uniquePlayers,
         categoryCounts: localLb.categoryCounts,
+        availableCategories: localLb.availableCategories,
         entries: localLb.entries,
       });
       return;
@@ -5174,6 +5175,13 @@ export function createApiApp(): express.Express {
         });
         lastCloudLbCheckMs = Date.now();
         if (cloudLb && cloudLb.checksumValid && cloudLb.entries.length > 0) {
+          const derivedCats = Array.from(
+            new Set(
+              cloudLb.entries
+                .map((entry) => (typeof entry?.category === 'string' ? entry.category.trim() : ''))
+                .filter(Boolean)
+            )
+          );
           cachedCloudLbResponse = {
             ok: true,
             source: 'firebase_cache',
@@ -5182,6 +5190,7 @@ export function createApiApp(): express.Express {
             syncedAt: cloudLb.syncedAt,
             uniquePlayers: cloudLb.uniquePlayers,
             categoryCounts: cloudLb.categoryCounts,
+            availableCategories: derivedCats.length > 0 ? derivedCats : localLb.availableCategories,
             entries: cloudLb.entries,
           };
           return cachedCloudLbResponse;
@@ -5194,6 +5203,7 @@ export function createApiApp(): express.Express {
           syncedAt: localLb.syncedAt,
           uniquePlayers: 0,
           categoryCounts: {},
+          availableCategories: [],
           entries: [],
         };
         return cachedCloudLbResponse;
@@ -5212,6 +5222,7 @@ export function createApiApp(): express.Express {
         syncedAt: localLb.syncedAt,
         uniquePlayers: 0,
         categoryCounts: {},
+        availableCategories: [],
         entries: [],
       }
     );

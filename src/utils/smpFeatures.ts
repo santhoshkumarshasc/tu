@@ -1,4 +1,8 @@
-import type { LeaderboardCategory, LeaderboardEntry } from '../types';
+import type {
+  LeaderboardCategory,
+  LeaderboardEntry,
+  LeaderboardTimeframe,
+} from '../types';
 
 export interface CountdownBreakdown {
   days: number;
@@ -75,22 +79,97 @@ export function fromDatetimeLocalValue(localValue: string): string {
   return parsed.toISOString();
 }
 
+export function inferMinecraftEdition(
+  ign: string,
+  explicitEdition?: 'java' | 'bedrock',
+  uuid?: string
+): 'java' | 'bedrock' {
+  if (explicitEdition === 'bedrock' || explicitEdition === 'java') {
+    return explicitEdition;
+  }
+  if (uuid && /^00000000-0000-/i.test(uuid.trim())) {
+    return 'bedrock';
+  }
+  if ((ign || '').trim().startsWith('.')) {
+    return 'bedrock';
+  }
+  return 'java';
+}
+
+export function stripBedrockPrefix(ign: string): string {
+  return (ign || '').trim().replace(/^[.*]+/, '').trim();
+}
+
+export function resolveEntryValueForTimeframe(
+  entry: LeaderboardEntry,
+  timeframe: LeaderboardTimeframe = 'all'
+): number {
+  if (timeframe === 'all') {
+    return entry.periodValues?.all !== undefined && Number.isFinite(entry.periodValues.all)
+      ? Math.max(0, entry.periodValues.all)
+      : Number.isFinite(entry.value)
+      ? Math.max(0, entry.value)
+      : 0;
+  }
+  const periodVal = entry.periodValues?.[timeframe];
+  if (typeof periodVal === 'number' && Number.isFinite(periodVal)) {
+    return Math.max(0, periodVal);
+  }
+  return 0;
+}
+
+const CANONICAL_ORDER = ['Balance', 'Playtime', 'Kills', 'Builds', 'Events'];
+
+export function getAvailableLeaderboardCategories(
+  entries: LeaderboardEntry[]
+): LeaderboardCategory[] {
+  const present = new Set<string>();
+  for (const entry of entries) {
+    if (entry.category && entry.category.trim()) {
+      present.add(entry.category.trim());
+    }
+  }
+  if (present.size === 0) {
+    return [...CANONICAL_ORDER];
+  }
+  const canonical = CANONICAL_ORDER.filter((cat) => present.has(cat));
+  const custom = Array.from(present)
+    .filter((cat) => !CANONICAL_ORDER.includes(cat))
+    .sort((a, b) => a.localeCompare(b));
+  return [...canonical, ...custom];
+}
+
 export function filterAndSortLeaderboard(
   entries: LeaderboardEntry[],
   category: LeaderboardCategory | 'All',
-  searchQuery = ''
+  searchQuery = '',
+  timeframe: LeaderboardTimeframe = 'all'
 ): LeaderboardEntry[] {
   const normalizedQuery = searchQuery.trim().toLowerCase();
   return [...entries]
     .filter((entry) => {
       if (category !== 'All' && entry.category !== category) return false;
       if (!normalizedQuery) return true;
+      const edition = inferMinecraftEdition(entry.ign, entry.edition, entry.uuid);
       return (
         entry.ign.toLowerCase().includes(normalizedQuery) ||
         (entry.clan || '').toLowerCase().includes(normalizedQuery) ||
         (entry.badge || '').toLowerCase().includes(normalizedQuery) ||
-        entry.category.toLowerCase().includes(normalizedQuery)
+        entry.category.toLowerCase().includes(normalizedQuery) ||
+        edition.includes(normalizedQuery)
       );
+    })
+    .map((entry) => {
+      const edition = inferMinecraftEdition(entry.ign, entry.edition, entry.uuid);
+      const resolvedValue = resolveEntryValueForTimeframe(entry, timeframe);
+      if (timeframe === 'all' && entry.edition === edition) {
+        return entry;
+      }
+      return {
+        ...entry,
+        edition,
+        value: resolvedValue,
+      };
     })
     .sort((a, b) => {
       if (b.value !== a.value) return b.value - a.value;
@@ -131,7 +210,8 @@ export interface LeaderboardSummaryStats {
 }
 
 export function computeLeaderboardSummaryStats(
-  entries: LeaderboardEntry[]
+  entries: LeaderboardEntry[],
+  timeframe: LeaderboardTimeframe = 'all'
 ): LeaderboardSummaryStats {
   const uniquePlayers = new Set<string>();
   let totalBalance = 0;
@@ -141,7 +221,7 @@ export function computeLeaderboardSummaryStats(
   for (const entry of entries) {
     const cleanIgn = (entry.ign || '').trim().toLowerCase();
     if (cleanIgn) uniquePlayers.add(cleanIgn);
-    const val = Number.isFinite(entry.value) ? Math.max(0, entry.value) : 0;
+    const val = resolveEntryValueForTimeframe(entry, timeframe);
     if (entry.category === 'Balance') totalBalance += val;
     else if (entry.category === 'Playtime') totalPlaytimeHours += val;
     else if (entry.category === 'Kills') totalKills += val;
@@ -154,4 +234,3 @@ export function computeLeaderboardSummaryStats(
     totalKills,
   };
 }
-

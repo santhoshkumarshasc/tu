@@ -230,3 +230,89 @@ test('upsertSyncedLeaderboard handles chunked multi-batch full server snapshots 
   assert.equal(saved.categoryCounts.Events, 2);
   assert.equal(getSyncedLeaderboard().serverName, 'Tamil Ulagam SMP');
 });
+
+test('upsertSyncedLeaderboard infers java/bedrock editions, custom stats, and daily/weekly/monthly deltas', (t) => {
+  const hadExistingFile = fs.existsSync(LEADERBOARD_FILE);
+  const previousContent = hadExistingFile ? fs.readFileSync(LEADERBOARD_FILE, 'utf-8') : null;
+  const hadExistingBak = fs.existsSync(LEADERBOARD_BAK_FILE);
+  const previousBakContent = hadExistingBak ? fs.readFileSync(LEADERBOARD_BAK_FILE, 'utf-8') : null;
+
+  t.after(() => {
+    clearSyncedLeaderboardForTests();
+    if (hadExistingFile && previousContent !== null) {
+      fs.writeFileSync(LEADERBOARD_FILE, previousContent, 'utf-8');
+    } else if (fs.existsSync(LEADERBOARD_FILE)) {
+      fs.unlinkSync(LEADERBOARD_FILE);
+    }
+    if (hadExistingBak && previousBakContent !== null) {
+      fs.writeFileSync(LEADERBOARD_BAK_FILE, previousBakContent, 'utf-8');
+    } else if (fs.existsSync(LEADERBOARD_BAK_FILE)) {
+      fs.unlinkSync(LEADERBOARD_BAK_FILE);
+    }
+  });
+
+  if (fs.existsSync(LEADERBOARD_BAK_FILE)) fs.unlinkSync(LEADERBOARD_BAK_FILE);
+  clearSyncedLeaderboardForTests();
+
+  const initial = normalizeMinecraftLeaderboardPayload({
+    entries: [
+      {
+        ign: '.BedrockHero',
+        edition: 'bedrock',
+        uuid: '00000000-0000-0009-0000-000000000001',
+        kills: 10,
+        stats: {
+          MobKills: 20,
+        },
+      },
+      {
+        ign: 'JavaBuilder',
+        kills: 5,
+        stats: {
+          MobKills: 40,
+        },
+      },
+    ],
+  });
+  assert.equal(initial.ok, true);
+  if (!initial.ok) return;
+  upsertSyncedLeaderboard(initial.data);
+
+  const update = normalizeMinecraftLeaderboardPayload({
+    mode: 'merge',
+    entries: [
+      {
+        ign: '.BedrockHero',
+        kills: 17,
+        stats: {
+          MobKills: 35,
+        },
+      },
+    ],
+  });
+  assert.equal(update.ok, true);
+  if (!update.ok) return;
+  const saved = upsertSyncedLeaderboard(update.data);
+
+  assert.ok(saved.availableCategories.includes('Kills'));
+  assert.ok(saved.availableCategories.includes('Mob Kills'));
+
+  const bedrockKills = saved.entries.find(
+    (e) => e.ign === '.BedrockHero' && e.category === 'Kills'
+  );
+  assert.ok(bedrockKills);
+  assert.equal(bedrockKills.edition, 'bedrock');
+  assert.equal(bedrockKills.value, 17);
+  assert.equal(bedrockKills.periodValues?.all, 17);
+  assert.equal(bedrockKills.periodValues?.daily, 7);
+  assert.equal(bedrockKills.periodValues?.weekly, 7);
+  assert.equal(bedrockKills.periodValues?.monthly, 7);
+
+  const javaMobs = saved.entries.find(
+    (e) => e.ign === 'JavaBuilder' && e.category === 'Mob Kills'
+  );
+  assert.ok(javaMobs);
+  assert.equal(javaMobs.edition, 'java');
+  assert.equal(javaMobs.value, 40);
+});
+

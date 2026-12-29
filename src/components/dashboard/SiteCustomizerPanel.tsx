@@ -14,7 +14,6 @@ import {
   RotateCcw,
   Save,
   Server,
-  Shield,
   ShieldAlert,
   Sparkles,
   Terminal,
@@ -1057,19 +1056,6 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
                   className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
                 />
                 Show Festival Garlands &amp; Corner Decorations
-              </label>
-
-              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={draft.disableDevTools !== false}
-                  onChange={(e) => updateField('disableDevTools', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-                />
-                <span className="inline-flex items-center gap-1.5">
-                  <Shield className="w-3.5 h-3.5 site-accent-text" />
-                  Block DevTools Shortcuts (F12, Ctrl+Shift+I/J/C, Ctrl+U) &amp; Right-Click
-                </span>
               </label>
             </div>
           </div>

@@ -95,3 +95,55 @@ test('computeLeaderboardSummaryStats aggregates unique players and category tota
   assert.equal(stats.totalPlaytimeHours, 120);
   assert.equal(stats.totalKills, 45);
 });
+
+test('filterAndSortLeaderboard resolves daily/weekly/monthly periodValues and detects Java/Bedrock', async () => {
+  const { getAvailableLeaderboardCategories, inferMinecraftEdition } = await import('./smpFeatures');
+  const sample: LeaderboardEntry[] = [
+    {
+      id: '1',
+      ign: '.BedrockAce',
+      category: 'Kills',
+      value: 100,
+      unit: 'kills',
+      periodValues: { all: 100, monthly: 40, weekly: 15, daily: 12 },
+    },
+    {
+      id: '2',
+      ign: 'JavaPro',
+      edition: 'java',
+      category: 'Kills',
+      value: 250,
+      unit: 'kills',
+      periodValues: { all: 250, monthly: 55, weekly: 20, daily: 4 },
+    },
+    {
+      id: '3',
+      ign: 'JavaPro',
+      edition: 'java',
+      category: 'MobKills',
+      value: 80,
+      unit: 'pts',
+    },
+  ];
+
+  assert.equal(inferMinecraftEdition('.BedrockAce'), 'bedrock');
+  assert.equal(inferMinecraftEdition('JavaPro', 'java'), 'java');
+
+  assert.deepEqual(getAvailableLeaderboardCategories(sample), ['Kills', 'MobKills']);
+
+  const dailyKills = filterAndSortLeaderboard(sample, 'Kills', '', 'daily');
+  assert.deepEqual(
+    dailyKills.map((e) => [e.ign, e.value, e.edition]),
+    [
+      ['.BedrockAce', 12, 'bedrock'],
+      ['JavaPro', 4, 'java'],
+    ]
+  );
+
+  const bedrockOnly = filterAndSortLeaderboard(sample, 'Kills', 'bedrock', 'all');
+  assert.deepEqual(
+    bedrockOnly.map((e) => e.ign),
+    ['.BedrockAce']
+  );
+});
+
