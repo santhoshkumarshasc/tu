@@ -133,9 +133,14 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           {heroSeasonBadgeText && (
-            <p className="mt-2.5 text-center text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.24em] text-amber-300">
+            <motion.p
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-2.5 text-center text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.24em] text-amber-300"
+            >
               {heroSeasonBadgeText}
-            </p>
+            </motion.p>
           )}
 
           {/* Layered Giant Editable Headline + Borderless Grounded Logo */}
@@ -144,9 +149,14 @@ export const HomePage: React.FC<HomePageProps> = ({
               {/* Back layer: Eyebrow + Huge White Split/Centered Display Text */}
               <div className="absolute inset-x-0 top-0 z-10 flex flex-col items-center justify-center pointer-events-none select-none">
                 {heroEyebrowText && (
-                  <p className="mb-1 sm:mb-1.5 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent">
+                  <motion.p
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                    className="mb-1 sm:mb-1.5 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent"
+                  >
                     {heroEyebrowText}
-                  </p>
+                  </motion.p>
                 )}
                 <div className="w-full flex items-center justify-center gap-3 sm:gap-8 lg:gap-14 text-center px-2">
                   {leftHeadline && (
@@ -190,9 +200,14 @@ export const HomePage: React.FC<HomePageProps> = ({
           ) : (
             <div className="mt-6 sm:mt-8 flex flex-col items-center justify-center text-center min-h-[150px] sm:min-h-[200px] px-2">
               {heroEyebrowText && (
-                <p className="mb-1.5 sm:mb-2 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent">
+                <motion.p
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                  className="mb-1.5 sm:mb-2 text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.26em] site-on-dark-accent"
+                >
                   {heroEyebrowText}
-                </p>
+                </motion.p>
               )}
               <div className="w-full flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:gap-x-7 text-center">
                 {leftHeadline && (
@@ -251,9 +266,14 @@ export const HomePage: React.FC<HomePageProps> = ({
                 {custom.heroSecondaryCta || 'View Leaderboard'}
               </motion.button>
             </div>
-            <p className="font-body font-bold text-lg sm:text-2xl site-ink-text max-w-lg leading-snug">
+            <motion.p
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.42, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+              className="font-body font-bold text-lg sm:text-2xl site-ink-text max-w-lg leading-snug"
+            >
               {resolveBrandTokens(dockTagline, config.channelName)}
-            </p>
+            </motion.p>
           </div>
         </section>
       )}
@@ -262,9 +282,15 @@ export const HomePage: React.FC<HomePageProps> = ({
       {showRealmsSection && (
         <section className="site-container mt-14 sm:mt-20 space-y-6">
           <div className="text-center space-y-4">
-            <h2 className="font-poster text-4xl sm:text-5xl font-extrabold uppercase tracking-wide site-ink-text">
+            <motion.h2
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+              className="font-poster text-4xl sm:text-5xl font-extrabold uppercase tracking-wide site-ink-text"
+            >
               {resolveBrandTokens(realmsTitle, config.channelName)}
-            </h2>
+            </motion.h2>
 
             {availableDimensions.length > 1 && (
               <div className="flex flex-wrap justify-center items-center gap-2">
@@ -401,12 +427,24 @@ export const HomePage: React.FC<HomePageProps> = ({
 
             <div className="lg:col-span-7 space-y-5">
               <div>
-                <h2 className="font-poster text-4xl sm:text-5xl font-extrabold uppercase leading-none text-white">
+                <motion.h2
+                  initial={{ opacity: 0, y: 12 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                  className="font-poster text-4xl sm:text-5xl font-extrabold uppercase leading-none text-white"
+                >
                   {resolveBrandTokens(shieldTitle, config.channelName)}
-                </h2>
-                <p className="text-sm sm:text-base site-on-dark-text opacity-90 mt-3 leading-relaxed max-w-xl">
+                </motion.h2>
+                <motion.p
+                  initial={{ opacity: 0, y: 12 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{ duration: 0.42, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+                  className="text-sm sm:text-base site-on-dark-text opacity-90 mt-3 leading-relaxed max-w-xl"
+                >
                   {resolveBrandTokens(custom.chatDemoDescription, config.channelName)}
-                </p>
+                </motion.p>
               </div>
 
               <div className="grid grid-cols-3 gap-4 pt-1 max-w-md">
@@ -481,12 +519,24 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
 
             <div className="lg:col-span-5 text-center lg:text-left space-y-3">
-              <h2 className="font-poster text-3xl sm:text-4xl font-extrabold uppercase leading-none site-ink-text">
+              <motion.h2
+                initial={{ opacity: 0, y: 12 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                className="font-poster text-3xl sm:text-4xl font-extrabold uppercase leading-none site-ink-text"
+              >
                 {resolveBrandTokens(promoTitle, config.channelName)}
-              </h2>
-              <p className="text-xs sm:text-sm site-ink-muted leading-relaxed">
+              </motion.h2>
+              <motion.p
+                initial={{ opacity: 0, y: 12 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.42, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+                className="text-xs sm:text-sm site-ink-muted leading-relaxed"
+              >
                 {resolveBrandTokens(promoBody, config.channelName)}
-              </p>
+              </motion.p>
               <div className="flex flex-wrap justify-center lg:justify-start gap-2.5 pt-1">
                 <button
                   type="button"

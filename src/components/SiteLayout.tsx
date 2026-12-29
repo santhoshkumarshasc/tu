@@ -122,7 +122,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
               e.preventDefault();
               handleNav('home');
             }}
-            className="group inline-flex items-center gap-2.5 whitespace-nowrap shrink-0"
+            className="group inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 admin-panel-enter"
           >
             <BrandLogo
               logoUrl={custom.logoUrl}
@@ -135,7 +135,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
           </a>
 
           {/* Zone 2: Single-Line Uppercase Links */}
-          <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-xs font-bold">
+          <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-xs font-bold admin-panel-enter">
             <button type="button" onClick={() => handleNav('home')} className={navLinkClass('home')}>
               {custom.navHomeLabel || 'HOME'}
             </button>
@@ -234,7 +234,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
               <button
                 type="button"
                 onClick={() => handleNav('smp')}
-                className="hidden sm:inline-flex relative overflow-hidden admin-sheen cursor-pointer items-center gap-2 px-5 py-2.5 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider shadow-[0_6px_18px_rgba(0,0,0,0.2)] hover:-translate-y-0.5 hover:opacity-95 transition-all whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex relative overflow-hidden admin-sheen admin-panel-enter cursor-pointer items-center gap-2 px-5 py-2.5 rounded-full bg-white site-ink-text text-xs font-extrabold uppercase tracking-wider shadow-[0_6px_18px_rgba(0,0,0,0.2)] hover:-translate-y-0.5 hover:opacity-95 transition-all whitespace-nowrap shrink-0"
               >
                 {custom.headerCtaLabel || 'JOIN SMP'}
               </button>

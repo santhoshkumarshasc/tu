@@ -318,7 +318,13 @@ export const AnimatedLeaderboardValue: React.FC<AnimatedLeaderboardValueProps> =
         </span>
       )}
       <span
-        className={`inline-flex items-center transition-colors duration-300 ${valueColorClass} ${className}`}
+        className={`inline-flex items-center transition-colors duration-300 ${
+          flash?.direction === 'up'
+            ? 'lb-stat-increase'
+            : flash?.direction === 'down'
+              ? 'lb-stat-decrease'
+              : ''
+        } ${valueColorClass} ${className}`}
       >
         {tokens.map((tok) =>
           tok.isDigit ? (

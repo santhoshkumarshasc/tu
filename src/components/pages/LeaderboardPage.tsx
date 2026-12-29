@@ -727,17 +727,32 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
           />
           <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+                className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.16em] site-on-dark-accent"
+              >
                 <Trophy className="w-4 h-4 shrink-0" />
                 <span>{seasonLabel} · Official Rankings</span>
-              </div>
-              <h1 className="font-poster text-[clamp(2.1rem,4.6vw,3.9rem)] font-extrabold uppercase leading-none mt-2 text-white">
+              </motion.div>
+              <motion.h1
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.42, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+                className="font-poster text-[clamp(2.1rem,4.6vw,3.9rem)] font-extrabold uppercase leading-none mt-2 text-white"
+              >
                 SMP LEADERBOARD
-              </h1>
-              <p className="text-sm sm:text-base site-on-dark-text mt-3 leading-relaxed">
+              </motion.h1>
+              <motion.p
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.44, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+                className="text-sm sm:text-base site-on-dark-text mt-3 leading-relaxed"
+              >
                 Live Java &amp; Bedrock survival standings for {config.channelName} updated in
                 real time from the Minecraft server plugin.
-              </p>
+              </motion.p>
             </div>
 
             <div className="flex flex-wrap items-center gap-4 sm:gap-5 shrink-0">
@@ -898,7 +913,10 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
 
           {/* Category Title, Live Sync Status, Last Updated & Stale Warning */}
           <div className={`flex flex-wrap items-center justify-between gap-2 relative z-10 ${showPodium ? 'md:-mt-12' : ''}`}>
-            <div className="inline-flex items-center gap-2.5">
+            <div
+              key={`${category}-${timeframe}-${editionFilter}`}
+              className="inline-flex items-center gap-2.5 admin-panel-enter"
+            >
               <span className="w-9 h-9 rounded-full bg-white shadow-sm flex items-center justify-center site-accent-text shrink-0">
                 <ActiveCategoryIcon className="w-4 h-4" />
               </span>
@@ -1170,8 +1188,15 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                           const isTopTen = rank <= 10;
 
                           return (
-                            <tr
+                            <motion.tr
                               key={leaderboardEntryKey(player)}
+                              initial={{ opacity: 0, x: -14 }}
+                              animate={{ opacity: 1, x: 0 }}
+                              transition={{
+                                duration: 0.28,
+                                delay: Math.min(index, 8) * 0.03,
+                                ease: 'easeOut',
+                              }}
                               className="hover:bg-[color-mix(in_srgb,var(--surface-bg)_55%,transparent)] transition-colors"
                             >
                               <td className="py-3 pl-4 pr-2 sm:pl-6 whitespace-nowrap">
@@ -1237,7 +1262,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                                   deltaPosition="left"
                                 />
                               </td>
-                            </tr>
+                            </motion.tr>
                           );
                         })}
                       </tbody>
