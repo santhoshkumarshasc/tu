@@ -316,3 +316,28 @@ test('upsertSyncedLeaderboard infers java/bedrock editions, custom stats, and da
   assert.equal(javaMobs.value, 40);
 });
 
+test('normalizeMinecraftLeaderboardPayload preserves low-level starter stats (<3m ticks & fractional coins)', () => {
+  const res = normalizeMinecraftLeaderboardPayload({
+    mode: 'merge',
+    entries: [
+      {
+        ign: 'StarterNewbie',
+        playtimeTicks: 600, // 30 seconds -> 0.0083h -> floor 0.01 hrs
+        playtimeHours: 0, // legacy 1-decimal field should NOT overwrite tick precision
+        balance: 0.05,
+        kills: 0,
+        builds: 0,
+      },
+    ],
+  });
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+
+  const playEntry = res.data.entries.find((e) => e.category === 'Playtime');
+  const balEntry = res.data.entries.find((e) => e.category === 'Balance');
+  assert.ok(playEntry);
+  assert.ok(balEntry);
+  assert.equal(playEntry.value, 0.01);
+  assert.equal(balEntry.value, 0.05);
+});
+

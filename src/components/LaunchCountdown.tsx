@@ -1,81 +1,40 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Clock, Flame } from 'lucide-react';
 import type { LaunchCountdownConfig } from '../types';
 import { getCountdownBreakdown, padCountdownUnit } from '../utils/smpFeatures';
+import { LiveSubDigitReel } from './AnimatedLeaderboardValue';
 
 interface LaunchCountdownProps {
   config: LaunchCountdownConfig;
   centered?: boolean;
   variant?: 'hero' | 'poster_back';
   tone?: 'dark' | 'light';
+  animated?: boolean;
 }
-
-/**
- * Single vertical rolling digit reel modeled after YouTube Live Sub Count counters.
- * Smoothly rolls downward on every digit change, including 0 -> 9 wraps.
- */
-const OdometerDigit: React.FC<{ digit: string }> = ({ digit }) => {
-  const prevDigitRef = useRef(digit);
-  const [roll, setRoll] = useState<{
-    curr: string;
-    prev: string | null;
-    tick: number;
-  }>({ curr: digit, prev: null, tick: 0 });
-
-  useEffect(() => {
-    if (digit !== prevDigitRef.current) {
-      const previous = prevDigitRef.current;
-      prevDigitRef.current = digit;
-      setRoll((state) => ({
-        curr: digit,
-        prev: previous,
-        tick: state.tick + 1,
-      }));
-    }
-  }, [digit]);
-
-  return (
-    <span className="odometer-window relative inline-flex items-center justify-center overflow-hidden h-[1.06em] w-[0.58em] leading-none">
-      {roll.prev !== null && (
-        <span
-          key={`out-${roll.tick}`}
-          aria-hidden="true"
-          className="absolute inset-0 flex items-center justify-center pointer-events-none odometer-digit-out"
-        >
-          {roll.prev}
-        </span>
-      )}
-      <span
-        key={`in-${roll.tick}`}
-        className={`flex items-center justify-center ${
-          roll.prev !== null ? 'odometer-digit-in' : ''
-        }`}
-      >
-        {roll.curr}
-      </span>
-    </span>
-  );
-};
 
 export const LaunchCountdown: React.FC<LaunchCountdownProps> = ({
   config,
   centered = false,
   variant = 'hero',
   tone = 'dark',
+  animated = true,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!config.enabled) return;
+    if (!config.enabled || !animated) return;
+    setNowMs(Date.now());
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [config.enabled, config.targetIso]);
+  }, [config.enabled, config.targetIso, animated]);
 
   if (!config.enabled) return null;
 
   const countdown = getCountdownBreakdown(config.targetIso, nowMs);
+  if (config.autoHide && countdown.isExpired) return null;
+
   const units = [
     { key: 'days', label: 'DAYS', value: padCountdownUnit(countdown.days) },
     { key: 'hours', label: 'HRS', value: padCountdownUnit(countdown.hours) },
@@ -124,32 +83,42 @@ export const LaunchCountdown: React.FC<LaunchCountdownProps> = ({
           }`}
           role="timer"
           aria-live="off"
+          aria-label={`${countdown.days} days ${countdown.hours} hours ${countdown.minutes} minutes ${countdown.seconds} seconds remaining`}
         >
-          {units.map((unit) => (
-            <div key={unit.key} className="text-center select-none">
-              <span
-                className={`inline-flex items-center justify-center font-poster font-extrabold leading-[0.88] ${textPrimary} tabular-nums tracking-tight ${
-                  isPosterBack
-                    ? 'text-[2.45rem] sm:text-[3.75rem] lg:text-[4.65rem]'
-                    : 'text-4xl sm:text-5xl lg:text-[3.4rem]'
-                }`}
-              >
-                {unit.value.split('').map((ch, idx) => (
-                  <OdometerDigit
-                    key={`${unit.key}-pos-${unit.value.length - idx}`}
-                    digit={ch}
-                  />
-                ))}
-              </span>
-              <span
-                className={`block font-bold uppercase tracking-[0.2em] ${textMuted} mt-1 ${
-                  isPosterBack ? 'text-[9px] sm:text-[11px]' : 'text-[10px]'
-                }`}
-              >
-                {unit.label}
-              </span>
-            </div>
-          ))}
+          {units.map((unit, unitIdx) => {
+            const digits = unit.value.split('');
+            return (
+              <div key={unit.key} className="text-center select-none">
+                <span
+                  className={`inline-flex items-center justify-center font-poster font-extrabold leading-[0.88] ${textPrimary} tabular-nums tracking-tight ${
+                    isPosterBack
+                      ? 'text-[2.45rem] sm:text-[3.75rem] lg:text-[4.65rem]'
+                      : 'text-4xl sm:text-5xl lg:text-[3.4rem]'
+                  }`}
+                >
+                  {digits.map((ch, idx) => {
+                    const posFromRight = digits.length - 1 - idx;
+                    return (
+                      <LiveSubDigitReel
+                        key={`${unit.key}-pos-${digits.length - idx}`}
+                        digit={Number(ch)}
+                        direction="down"
+                        staggerMs={Math.min((posFromRight + (3 - unitIdx) * 0.5) * 35, 160)}
+                        animated={animated}
+                      />
+                    );
+                  })}
+                </span>
+                <span
+                  className={`block font-bold uppercase tracking-[0.2em] ${textMuted} mt-1 ${
+                    isPosterBack ? 'text-[9px] sm:text-[11px]' : 'text-[10px]'
+                  }`}
+                >
+                  {unit.label}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

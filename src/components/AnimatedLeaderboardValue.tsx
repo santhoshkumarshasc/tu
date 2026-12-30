@@ -12,6 +12,8 @@ interface AnimatedLeaderboardValueProps {
   tone?: 'dark' | 'light';
   /** Where to anchor the floating delta indicator so it doesn't crowd nearby text. */
   deltaPosition?: 'top-right' | 'left';
+  /** Show floating +delta / -delta badge & color flash when value changes (default true). */
+  showDelta?: boolean;
   /** Optional wrapper classes applied to the displayed number text. */
   className?: string;
 }
@@ -31,11 +33,12 @@ const FLASH_HOLD_MS = 1400;
  * Single vertical 0-9-0-9 digit reel modeled after YouTube Live Sub Count odometers.
  * Rolls smoothly upward on increases (including 9 -> 0 wrap) and downward on decreases (including 0 -> 9 wrap).
  */
-const LiveSubDigitReel: React.FC<{
+export const LiveSubDigitReel: React.FC<{
   digit: number;
   direction: 'up' | 'down';
-  staggerMs: number;
-}> = ({ digit, direction, staggerMs }) => {
+  staggerMs?: number;
+  animated?: boolean;
+}> = ({ digit, direction, staggerMs = 0, animated: enableMotion = true }) => {
   const [reelIndex, setReelIndex] = useState<number>(digit);
   const [animated, setAnimated] = useState<boolean>(true);
   const prevDigitRef = useRef<number>(digit);
@@ -57,9 +60,10 @@ const LiveSubDigitReel: React.FC<{
     }
 
     const prefersReduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      !enableMotion ||
+      (typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
     if (prefersReduced) {
       setAnimated(false);
@@ -96,7 +100,7 @@ const LiveSubDigitReel: React.FC<{
         setReelIndex(digit);
       }
     }
-  }, [digit, direction, staggerMs]);
+  }, [digit, direction, staggerMs, enableMotion]);
 
   useEffect(() => {
     return () => {
@@ -201,6 +205,7 @@ export const AnimatedLeaderboardValue: React.FC<AnimatedLeaderboardValueProps> =
   formatter = formatCompactNumber,
   tone = 'dark',
   deltaPosition = 'top-right',
+  showDelta = true,
   className = '',
 }) => {
   const safeValue = Number.isFinite(value) ? value : 0;
@@ -305,7 +310,7 @@ export const AnimatedLeaderboardValue: React.FC<AnimatedLeaderboardValueProps> =
 
   return (
     <span className="relative inline-flex items-baseline tabular-nums" aria-label={formattedText}>
-      {flash && (
+      {showDelta && flash && (
         <span
           key={flash.seq}
           aria-hidden="true"
@@ -319,12 +324,12 @@ export const AnimatedLeaderboardValue: React.FC<AnimatedLeaderboardValueProps> =
       )}
       <span
         className={`inline-flex items-center transition-colors duration-300 ${
-          flash?.direction === 'up'
+          showDelta && flash?.direction === 'up'
             ? 'lb-stat-increase'
-            : flash?.direction === 'down'
+            : showDelta && flash?.direction === 'down'
               ? 'lb-stat-decrease'
               : ''
-        } ${valueColorClass} ${className}`}
+        } ${showDelta ? valueColorClass : ''} ${className}`}
       >
         {tokens.map((tok) =>
           tok.isDigit ? (

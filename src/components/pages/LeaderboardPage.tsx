@@ -36,6 +36,7 @@ import {
   formatCompactNumber,
   formatLeaderboardScore,
   getAvailableLeaderboardCategories,
+  getCountdownBreakdown,
   inferMinecraftEdition,
 } from '../../utils/smpFeatures';
 import { buildMinecraftSkinUrls } from '../../utils/minecraftSkin';
@@ -756,7 +757,8 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
             </div>
 
             <div className="flex flex-wrap items-center gap-4 sm:gap-5 shrink-0">
-              {countdown.enabled && (
+              {countdown.enabled &&
+                !(countdown.autoHide && getCountdownBreakdown(countdown.targetIso, nowTickMs).isExpired) && (
                 <div className="shrink-0">
                   <LaunchCountdown config={countdown} tone="light" centered={false} />
                 </div>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   Share2,
 } from 'lucide-react';
 import type { VotingCampaign, VotingTally, VotingUserBallot } from '../types';
+import { AnimatedLeaderboardValue } from './AnimatedLeaderboardValue';
 
 interface VotingCampaignCardProps {
   campaign: VotingCampaign;
@@ -59,8 +60,15 @@ export const VotingCampaignCard: React.FC<VotingCampaignCardProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const isExpired = Boolean(campaign.closesAt && campaign.closesAt.getTime() <= Date.now());
+  useEffect(() => {
+    if (!campaign.closesAt || campaign.closesAt.getTime() <= Date.now()) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [campaign.closesAt]);
+
+  const isExpired = Boolean(campaign.closesAt && campaign.closesAt.getTime() <= nowMs);
   const isClosed = campaign.status === 'closed' || isExpired;
   const isDraft = campaign.status === 'draft';
 
@@ -271,10 +279,23 @@ export const VotingCampaignCard: React.FC<VotingCampaignCardProps> = ({
                   {showResults && (
                     <div className="text-right shrink-0 tabular-nums">
                       <div className="font-mono text-sm font-extrabold text-zinc-900 dark:text-zinc-100">
-                        {pct}%
+                        <AnimatedLeaderboardValue
+                          value={pct}
+                          formatter={(v) => `${Math.round(v)}%`}
+                          tone="dark"
+                          showDelta={false}
+                        />
                       </div>
                       <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                        {count} {count === 1 ? 'vote' : 'votes'}
+                        <AnimatedLeaderboardValue
+                          value={count}
+                          formatter={(v) => {
+                            const n = Math.round(v);
+                            return `${n.toLocaleString()} ${n === 1 ? 'vote' : 'votes'}`;
+                          }}
+                          tone="dark"
+                          showDelta={false}
+                        />
                       </div>
                     </div>
                   )}
@@ -303,7 +324,15 @@ export const VotingCampaignCard: React.FC<VotingCampaignCardProps> = ({
           <div className="text-xs text-zinc-600 dark:text-zinc-400 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
             {showResults ? (
               <span className="font-semibold text-zinc-900 dark:text-zinc-200">
-                {totalVotes} total {totalVotes === 1 ? 'vote' : 'votes'}
+                <AnimatedLeaderboardValue
+                  value={totalVotes}
+                  formatter={(v) => {
+                    const n = Math.round(v);
+                    return `${n.toLocaleString()} total ${n === 1 ? 'vote' : 'votes'}`;
+                  }}
+                  tone="dark"
+                  showDelta={false}
+                />
               </span>
             ) : (
               <span className="inline-flex items-center gap-1">

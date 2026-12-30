@@ -179,8 +179,9 @@ export function filterAndSortLeaderboard(
 
 export function formatLeaderboardScore(value: number, unit: string): string {
   const safeVal = Number.isFinite(value) ? value : 0;
+  const maxDigits = Number.isInteger(safeVal) ? 0 : Math.abs(safeVal) < 10 ? 2 : 1;
   const formatted = new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: Number.isInteger(safeVal) ? 0 : 1,
+    maximumFractionDigits: maxDigits,
   }).format(safeVal);
   const trimmedUnit = unit.trim();
   return trimmedUnit ? `${formatted} ${trimmedUnit}` : formatted;
@@ -197,8 +198,9 @@ export function formatCompactNumber(value: number): string {
   if (safeVal >= 1_000) {
     return `${(safeVal / 1_000).toFixed(safeVal >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`;
   }
+  const maxDigits = Number.isInteger(safeVal) ? 0 : safeVal < 10 ? 2 : 1;
   return new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: Number.isInteger(safeVal) ? 0 : 1,
+    maximumFractionDigits: maxDigits,
   }).format(safeVal);
 }
 

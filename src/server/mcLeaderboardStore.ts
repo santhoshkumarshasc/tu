@@ -51,6 +51,8 @@ const MAX_ENTRIES_PER_PAYLOAD = 1000;
 declare global {
   var __tuMcLeaderboardStore: SyncedLeaderboardStoreData | undefined;
   var __tuMcLeaderboardStoreMtimeMs: number | undefined;
+  var __tuMcLeaderboardRevision: number | undefined;
+  var __tuMcLeaderboardClearedAtMs: number | undefined;
 }
 
 const CANONICAL_CATEGORIES: LeaderboardCategory[] = [
@@ -294,21 +296,26 @@ function sanitizeOptionalText(raw: unknown, maxLen: number): string | undefined 
 }
 
 function roundStat(num: number): number {
-  return Math.max(0, Math.round(num * 10) / 10);
+  return Math.max(0, Math.round(num * 100) / 100);
 }
 
-function toFiniteNonNegative(raw: unknown): number | null {
+function toRawFiniteNonNegative(raw: unknown): number | null {
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw) || raw < 0) return null;
-    return roundStat(raw);
+    return raw;
   }
   if (typeof raw === 'string' && raw.trim()) {
     const parsed = Number(raw.trim());
     if (Number.isFinite(parsed) && parsed >= 0) {
-      return roundStat(parsed);
+      return parsed;
     }
   }
   return null;
+}
+
+function toFiniteNonNegative(raw: unknown): number | null {
+  const rawNum = toRawFiniteNonNegative(raw);
+  return rawNum === null ? null : roundStat(rawNum);
 }
 
 function sanitizePeriodValues(
@@ -590,18 +597,27 @@ function extractEntriesFromRow(
     toFiniteNonNegative(rawRow.playtimeHours) ??
     toFiniteNonNegative(rawRow.playtimeHrs) ??
     toFiniteNonNegative(rawRow.hoursPlayed);
-  const playtimeMinutesRaw = toFiniteNonNegative(rawRow.playtimeMinutes);
-  const playtimeSecondsRaw =
-    toFiniteNonNegative(rawRow.playtimeSeconds) ?? toFiniteNonNegative(rawRow.playtimeTicks);
+  const playtimeMinutesRaw = toRawFiniteNonNegative(rawRow.playtimeMinutes);
+  const playtimeSecondsRaw = toRawFiniteNonNegative(rawRow.playtimeSeconds);
+  const playtimeTicksRaw = toRawFiniteNonNegative(rawRow.playtimeTicks);
   const playtimeGeneric = toFiniteNonNegative(rawRow.playtime);
 
+  let derivedHours: number | null = null;
+  if (playtimeTicksRaw !== null) {
+    const seconds = playtimeTicksRaw / 20;
+    derivedHours = seconds > 0 ? Math.max(0.01, roundStat(seconds / 3600)) : 0;
+  } else if (playtimeSecondsRaw !== null) {
+    derivedHours = playtimeSecondsRaw > 0 ? Math.max(0.01, roundStat(playtimeSecondsRaw / 3600)) : 0;
+  } else if (playtimeMinutesRaw !== null) {
+    derivedHours = playtimeMinutesRaw > 0 ? Math.max(0.01, roundStat(playtimeMinutesRaw / 60)) : 0;
+  }
+
   let playtimeHours: number | null = playtimeHoursRaw;
-  if (playtimeHours === null && playtimeMinutesRaw !== null) {
-    playtimeHours = Math.round((playtimeMinutesRaw / 60) * 10) / 10;
-  } else if (playtimeHours === null && playtimeSecondsRaw !== null) {
-    const isTicks = rawRow.playtimeSeconds === undefined && rawRow.playtimeTicks !== undefined;
-    const seconds = isTicks ? playtimeSecondsRaw / 20 : playtimeSecondsRaw;
-    playtimeHours = Math.round((seconds / 3600) * 10) / 10;
+  if (
+    derivedHours !== null &&
+    (playtimeHours === null || (playtimeHours === 0 && derivedHours > 0))
+  ) {
+    playtimeHours = derivedHours;
   } else if (playtimeHours === null && playtimeGeneric !== null) {
     playtimeHours = playtimeGeneric;
   }
@@ -1016,6 +1032,7 @@ export function upsertSyncedLeaderboard(payload: ParsedLeaderboardPayload): Upse
   store.categoryCounts = summary.categoryCounts;
   store.availableCategories = summary.availableCategories;
   store.syncedAt = nowIso;
+  globalThis.__tuMcLeaderboardRevision = (globalThis.__tuMcLeaderboardRevision || 0) + 1;
   persistStore(store);
 
   return {
@@ -1045,11 +1062,20 @@ export function getSyncedLeaderboard(): SyncedLeaderboardStoreData {
   };
 }
 
+export function getSyncedLeaderboardCacheMeta(): { revision: number; clearedAtMs: number } {
+  return {
+    revision: globalThis.__tuMcLeaderboardRevision || 0,
+    clearedAtMs: globalThis.__tuMcLeaderboardClearedAtMs || 0,
+  };
+}
+
 export function clearSyncedLeaderboard(): { clearedCount: number } {
   const existing = getStore();
   const clearedCount = existing.entries.length;
   const fresh = createInitialStore();
   globalThis.__tuMcLeaderboardStore = fresh;
+  globalThis.__tuMcLeaderboardRevision = (globalThis.__tuMcLeaderboardRevision || 0) + 1;
+  globalThis.__tuMcLeaderboardClearedAtMs = Date.now();
   persistStore(fresh);
   return { clearedCount };
 }
@@ -1057,5 +1083,7 @@ export function clearSyncedLeaderboard(): { clearedCount: number } {
 export function clearSyncedLeaderboardForTests(): void {
   const fresh = createInitialStore();
   globalThis.__tuMcLeaderboardStore = fresh;
+  globalThis.__tuMcLeaderboardRevision = (globalThis.__tuMcLeaderboardRevision || 0) + 1;
+  globalThis.__tuMcLeaderboardClearedAtMs = Date.now();
   persistStore(fresh);
 }

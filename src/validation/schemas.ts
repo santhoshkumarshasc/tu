@@ -327,6 +327,7 @@ export const smpEventItemSchema = z.object({
 
 export const launchCountdownSchema = z.object({
   enabled: z.boolean(),
+  autoHide: z.boolean().optional(),
   label: z.string().trim().max(80),
   targetIso: z
     .string()

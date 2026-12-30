@@ -2079,15 +2079,27 @@ export const SiteCustomizerPanel: React.FC<SiteCustomizerPanelProps> = ({ config
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={countdownDraft.enabled}
-                  onChange={(e) => updateCountdownField('enabled', e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600"
-                />
-                Show Launch Countdown Timer in Home Hero
-              </label>
+              <div className="flex flex-wrap items-center gap-5">
+                <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={countdownDraft.enabled}
+                    onChange={(e) => updateCountdownField('enabled', e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  Show Launch Countdown Timer in Home Hero
+                </label>
+
+                <label className="inline-flex items-center gap-2.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(countdownDraft.autoHide)}
+                    onChange={(e) => updateCountdownField('autoHide', e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  Auto-hide when timer ends
+                </label>
+              </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {[1, 3, 7, 14].map((d) => (

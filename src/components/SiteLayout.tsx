@@ -40,18 +40,48 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
+  const [festivalNowMs, setFestivalNowMs] = useState(() => Date.now());
 
   const custom = config.siteCustomization;
   const smp = { ...DEFAULT_SMP_CONFIG, ...(custom.smpConfig || {}) };
+  const resolvedFestival = resolveFestivalConfig(custom);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [activePage]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMobileNavOpen(false);
     };
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const handleResizeMatch = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobileNavOpen(false);
+    };
+    if (mql.matches) {
+      setMobileNavOpen(false);
+    }
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    mql.addEventListener('change', handleResizeMatch);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      mql.removeEventListener('change', handleResizeMatch);
+    };
   }, [mobileNavOpen]);
+
+  useEffect(() => {
+    if (!resolvedFestival.enabled || resolvedFestival.scheduleMode !== 'scheduled') return;
+    const timer = window.setInterval(() => {
+      setFestivalNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [
+    resolvedFestival.enabled,
+    resolvedFestival.scheduleMode,
+    resolvedFestival.activeStartIso,
+    resolvedFestival.activeEndIso,
+  ]);
 
   const handleNav = (page: PublicPage) => {
     setMobileNavOpen(false);
@@ -382,11 +412,10 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 
       {/* FESTIVAL GARLANDS, BANNER, 3D DECORATIONS & WEATHER OVERLAY */}
       {(() => {
-        const resolvedFestival = resolveFestivalConfig(custom);
-        const weather = shouldRenderWeatherOverlay(resolvedFestival, false);
+        const weather = shouldRenderWeatherOverlay(resolvedFestival, false, festivalNowMs);
         return (
           <>
-            <FestivalDecorations config={resolvedFestival} animated />
+            <FestivalDecorations config={resolvedFestival} animated nowMs={festivalNowMs} />
             <WeatherAnimationOverlay
               mode={weather.mode}
               intensity={resolvedFestival.weatherIntensity}

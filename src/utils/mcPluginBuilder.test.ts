@@ -99,6 +99,9 @@ test('bundle generates all v3.2 plugin, skript, build, workflow, and user config
   assert.ok(javaFile.content.includes('X-Minecraft-Secret'));
   assert.ok(javaFile.content.includes('sanitizeSecret'));
   assert.ok(javaFile.content.includes('resyncVerifiedPlayersAsync'));
+  assert.ok(javaFile.content.includes('playtimeSeconds'));
+  assert.ok(javaFile.content.includes('op.isOnline()'));
+  assert.ok(javaFile.content.includes('batchIndex'));
 
   const pluginYml = files.find((f) => f.path.endsWith('plugin.yml'))!;
   assert.ok(pluginYml.content.includes('softdepend: [Vault, PlaceholderAPI]'));
@@ -107,6 +110,7 @@ test('bundle generates all v3.2 plugin, skript, build, workflow, and user config
   const skriptFile = files.find((f) => f.path.endsWith('tamilulagam-verify.sk'))!;
   assert.ok(skriptFile.content.includes('tuResyncVerifiedUsers'));
   assert.ok(skriptFile.content.includes('tuSyncLeaderboard'));
+  assert.ok(skriptFile.content.includes('playtimeMinutes'));
   assert.ok(skriptFile.content.includes('X-Minecraft-Secret'));
   assert.ok(skriptFile.content.includes('on place:'));
   assert.ok(skriptFile.content.includes('/api/minecraft/resync'));

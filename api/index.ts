@@ -33,7 +33,10 @@ import {
   verifyAndUpgradeServerStores,
 } from '../src/server/resilientStore.js';
 import { listLoginUsers, recordLoginUser } from '../src/server/loginUserStore.js';
-import { getSyncedLeaderboard } from '../src/server/mcLeaderboardStore.js';
+import {
+  getSyncedLeaderboard,
+  getSyncedLeaderboardCacheMeta,
+} from '../src/server/mcLeaderboardStore.js';
 import {
   fetchPublicLeaderboardFromFirebaseFirestore,
   listStoreSnapshotsFromFirebaseFirestore,
@@ -5138,13 +5141,16 @@ export function createApiApp(): express.Express {
   });
 
   let lastCloudLbCheckMs = 0;
+  let lastCloudLbRevision = -1;
   let cachedCloudLbResponse: Record<string, unknown> | null = null;
   let cloudLbInFlight: Promise<Record<string, unknown> | null> | null = null;
 
   app.get('/api/public/leaderboard-cache', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const localLb = getSyncedLeaderboard();
+    const { revision, clearedAtMs } = getSyncedLeaderboardCacheMeta();
     if (localLb.entries.length > 0) {
+      lastCloudLbRevision = revision;
       res.json({
         ok: true,
         source: 'server_store',
@@ -5157,6 +5163,12 @@ export function createApiApp(): express.Express {
         entries: localLb.entries,
       });
       return;
+    }
+
+    if (lastCloudLbRevision !== revision) {
+      cachedCloudLbResponse = null;
+      lastCloudLbCheckMs = 0;
+      lastCloudLbRevision = revision;
     }
 
     // Throttle cloud Firestore fallback reads to once per 10s so 1s client polling never exhausts quota
@@ -5174,7 +5186,15 @@ export function createApiApp(): express.Express {
           databaseId: dbId,
         });
         lastCloudLbCheckMs = Date.now();
-        if (cloudLb && cloudLb.checksumValid && cloudLb.entries.length > 0) {
+        const cloudSyncedMs = cloudLb?.syncedAt ? Date.parse(cloudLb.syncedAt) : NaN;
+        const isSupersededByClear =
+          clearedAtMs > 0 && (Number.isNaN(cloudSyncedMs) || cloudSyncedMs <= clearedAtMs);
+        if (
+          cloudLb &&
+          cloudLb.checksumValid &&
+          cloudLb.entries.length > 0 &&
+          !isSupersededByClear
+        ) {
           const derivedCats = Array.from(
             new Set(
               cloudLb.entries

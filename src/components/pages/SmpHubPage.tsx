@@ -25,6 +25,7 @@ import {
   type SmpEventItem,
 } from '../../types';
 import { BrandLogo } from '../BrandLogo';
+import { AnimatedLeaderboardValue } from '../AnimatedLeaderboardValue';
 
 interface SmpHubPageProps {
   config: RecruitmentConfig;
@@ -362,10 +363,27 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                     ? `${config.channelName} ONLINE`
                     : `${config.channelName} OFFLINE`}
                 </p>
-                <p className="text-xs font-medium site-on-dark-muted tabular-nums">
-                  {statusResult?.online
-                    ? `${statusResult.playersOnline ?? 0} / ${statusResult.playersMax ?? 0} Online · ${statusEdition.toUpperCase()}`
-                    : `${statusEdition.toUpperCase()} · ${smp.version}`}
+                <p className="text-xs font-medium site-on-dark-muted tabular-nums inline-flex items-center justify-center flex-wrap gap-1">
+                  {statusResult?.online ? (
+                    <>
+                      <AnimatedLeaderboardValue
+                        value={statusResult.playersOnline ?? 0}
+                        formatter={(v) => String(Math.round(v))}
+                        tone="light"
+                        showDelta={false}
+                      />
+                      <span>/</span>
+                      <AnimatedLeaderboardValue
+                        value={statusResult.playersMax ?? 0}
+                        formatter={(v) => String(Math.round(v))}
+                        tone="light"
+                        showDelta={false}
+                      />
+                      <span>Online · {statusEdition.toUpperCase()}</span>
+                    </>
+                  ) : (
+                    `${statusEdition.toUpperCase()} · ${smp.version}`
+                  )}
                 </p>
               </div>
             </div>
@@ -416,10 +434,20 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
               <div className="grid grid-cols-3 gap-4 pt-1 max-w-md">
                 <div className="text-center space-y-1.5">
                   <Users className="w-7 h-7 mx-auto site-on-dark-accent" />
-                  <p className="text-xs sm:text-sm font-extrabold uppercase text-white tabular-nums leading-tight">
-                    {statusResult?.online
-                      ? `${statusResult.playersOnline ?? 0}/${statusResult.playersMax ?? 0}`
-                      : '0/0'}
+                  <p className="text-xs sm:text-sm font-extrabold uppercase text-white tabular-nums leading-tight flex items-center justify-center gap-0.5">
+                    <AnimatedLeaderboardValue
+                      value={statusResult?.online ? (statusResult.playersOnline ?? 0) : 0}
+                      formatter={(v) => String(Math.round(v))}
+                      tone="light"
+                      showDelta={false}
+                    />
+                    <span>/</span>
+                    <AnimatedLeaderboardValue
+                      value={statusResult?.online ? (statusResult.playersMax ?? 0) : 0}
+                      formatter={(v) => String(Math.round(v))}
+                      tone="light"
+                      showDelta={false}
+                    />
                   </p>
                   <p className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider site-on-dark-muted leading-tight">
                     PLAYERS
@@ -785,7 +813,12 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wide site-ink-text">
                   <span>Playtime Hours</span>
                   <span className="font-mono text-sm site-accent-text tabular-nums">
-                    {playHours} hrs
+                    <AnimatedLeaderboardValue
+                      value={playHours}
+                      formatter={(v) => `${Math.round(v)} hrs`}
+                      tone="dark"
+                      showDelta={false}
+                    />
                   </span>
                 </div>
                 <input
@@ -811,7 +844,12 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                   Total Claim Area
                 </div>
                 <div className="mt-1 font-mono text-2xl font-bold site-ink-text tabular-nums">
-                  {claimEstimate.totalBlocks.toLocaleString()}
+                  <AnimatedLeaderboardValue
+                    value={claimEstimate.totalBlocks}
+                    formatter={(v) => Math.round(v).toLocaleString()}
+                    tone="dark"
+                    showDelta={false}
+                  />
                 </div>
                 <div className="text-xs site-ink-muted">blocks protected</div>
               </div>
@@ -819,8 +857,20 @@ export const SmpHubPage: React.FC<SmpHubPageProps> = ({
                 <div className="text-[11px] font-extrabold uppercase tracking-wide site-ink-muted">
                   Square Footprint
                 </div>
-                <div className="mt-1 font-mono text-2xl font-bold site-accent-text tabular-nums">
-                  {claimEstimate.sideLength} × {claimEstimate.sideLength}
+                <div className="mt-1 font-mono text-2xl font-bold site-accent-text tabular-nums inline-flex items-center gap-1">
+                  <AnimatedLeaderboardValue
+                    value={claimEstimate.sideLength}
+                    formatter={(v) => String(Math.round(v))}
+                    tone="dark"
+                    showDelta={false}
+                  />
+                  <span>×</span>
+                  <AnimatedLeaderboardValue
+                    value={claimEstimate.sideLength}
+                    formatter={(v) => String(Math.round(v))}
+                    tone="dark"
+                    showDelta={false}
+                  />
                 </div>
                 <div className="text-xs site-ink-muted">approx. base size</div>
               </div>

@@ -16,14 +16,23 @@ interface FestivalDecorationsProps {
   config?: SeasonalFestivalConfig;
   previewMode?: boolean;
   animated?: boolean;
+  nowMs?: number;
 }
 
 export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
   config = DEFAULT_FESTIVAL_CONFIG,
   previewMode = false,
   animated = true,
+  nowMs,
 }) => {
-  const schedule = getSeasonalScheduleStatus(config);
+  const [internalNowMs, setInternalNowMs] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    if (previewMode || nowMs !== undefined || config.scheduleMode !== 'scheduled') return;
+    const timer = window.setInterval(() => setInternalNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [previewMode, nowMs, config.scheduleMode, config.activeStartIso, config.activeEndIso]);
+
+  const schedule = getSeasonalScheduleStatus(config, nowMs ?? internalNowMs);
   const seasonalDecorOn = config.enabled && config.theme !== 'none';
   const shouldRender = previewMode ? seasonalDecorOn : schedule.isActive && seasonalDecorOn;
 

@@ -221,6 +221,7 @@ export interface SmpServerConfig {
 
 export interface LaunchCountdownConfig {
   enabled: boolean;
+  autoHide?: boolean;
   label: string;
   targetIso: string;
   liveMessage: string;
@@ -813,6 +814,7 @@ export const DEFAULT_SMP_CONFIG: SmpServerConfig = {
 
 export const DEFAULT_LAUNCH_COUNTDOWN: LaunchCountdownConfig = {
   enabled: true,
+  autoHide: false,
   label: 'Season 1 Grand Launch Countdown',
   targetIso: '2026-12-27T13:00:00.000Z',
   liveMessage: 'Season 1 Is Now Live — Join Today!',

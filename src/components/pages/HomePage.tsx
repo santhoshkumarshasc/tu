@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
@@ -18,6 +18,7 @@ import { BrandLogo } from '../BrandLogo';
 import { resolveBrandTokens, type PublicPage } from '../SiteLayout';
 import { LaunchCountdown } from '../LaunchCountdown';
 import { getSeasonalScheduleStatus, resolveFestivalConfig } from '../../utils/festivalUtils';
+import { getCountdownBreakdown } from '../../utils/smpFeatures';
 
 interface HomePageProps {
   config: RecruitmentConfig;
@@ -40,6 +41,32 @@ export const HomePage: React.FC<HomePageProps> = ({
   const configuredWarps = custom.smpWarps || [];
   const [activeScenarioId, setActiveScenarioId] = useState<string>(scenarios[0]?.id || 'grief');
   const [realmFilter, setRealmFilter] = useState<RealmFilter>('All');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const festivalConfig = resolveFestivalConfig(custom);
+
+  useEffect(() => {
+    const needsCountdownAutoHide = Boolean(launchCountdown.enabled && launchCountdown.autoHide);
+    const needsSeasonalTick = Boolean(
+      festivalConfig.enabled && festivalConfig.scheduleMode === 'scheduled'
+    );
+    if (!needsCountdownAutoHide && !needsSeasonalTick) return;
+    const intervalMs = needsCountdownAutoHide ? 1000 : 30_000;
+    const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [
+    launchCountdown.enabled,
+    launchCountdown.autoHide,
+    launchCountdown.targetIso,
+    festivalConfig.enabled,
+    festivalConfig.scheduleMode,
+    festivalConfig.activeStartIso,
+    festivalConfig.activeEndIso,
+  ]);
+
+  const countdownBreakdown = getCountdownBreakdown(launchCountdown.targetIso, nowMs);
+  const showLaunchCountdown =
+    launchCountdown.enabled && !(launchCountdown.autoHide && countdownBreakdown.isExpired);
 
   const activeScenario = scenarios.find((s) => s.id === activeScenarioId) || scenarios[0];
   const availableDimensions: RealmFilter[] = Array.from(
@@ -77,8 +104,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     config.channelName
   ).toUpperCase();
   const secondaryWarp = configuredWarps[1] || configuredWarps[0];
-  const festivalConfig = resolveFestivalConfig(custom);
-  const festivalSchedule = getSeasonalScheduleStatus(festivalConfig);
+  const festivalSchedule = getSeasonalScheduleStatus(festivalConfig, nowMs);
   const heroSeasonBadgeText =
     festivalSchedule.isActive && festivalConfig.showHeroSeasonalBadge && festivalConfig.seasonBadge.trim()
       ? resolveBrandTokens(festivalConfig.seasonBadge.trim(), config.channelName)
@@ -128,9 +154,11 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         <div className="site-container relative z-10 pt-2 sm:pt-4 pb-16 sm:pb-20">
           {/* Enlarged borderless Countdown Timer at top */}
-          <div className="flex justify-center">
-            <LaunchCountdown config={launchCountdown} variant="poster_back" tone="light" centered />
-          </div>
+          {showLaunchCountdown && (
+            <div className="flex justify-center">
+              <LaunchCountdown config={launchCountdown} variant="poster_back" tone="light" centered />
+            </div>
+          )}
 
           {heroSeasonBadgeText && (
             <motion.p

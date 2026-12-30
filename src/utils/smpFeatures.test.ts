@@ -70,11 +70,13 @@ test('filterAndSortLeaderboard filters by category and search query and sorts de
 test('formatLeaderboardScore formats integers, decimals, and optional units', () => {
   assert.equal(formatLeaderboardScore(12500, 'coins'), '12,500 coins');
   assert.equal(formatLeaderboardScore(42.5, 'hrs'), '42.5 hrs');
+  assert.equal(formatLeaderboardScore(0.02, 'hrs'), '0.02 hrs');
   assert.equal(formatLeaderboardScore(9, ''), '9');
 });
 
-test('formatCompactNumber formats thousands, millions, and billions cleanly', () => {
+test('formatCompactNumber formats low-level decimals, thousands, millions, and billions cleanly', () => {
   assert.equal(formatCompactNumber(0), '0');
+  assert.equal(formatCompactNumber(0.02), '0.02');
   assert.equal(formatCompactNumber(850), '850');
   assert.equal(formatCompactNumber(1250), '1.3K');
   assert.equal(formatCompactNumber(121600), '122K');

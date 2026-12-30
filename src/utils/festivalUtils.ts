@@ -236,7 +236,8 @@ export function resolveEffectiveWeatherMode(
 
 export function shouldRenderWeatherOverlay(
   cfg: SeasonalFestivalConfig,
-  previewMode = false
+  previewMode = false,
+  nowMs: number = Date.now()
 ): { active: boolean; mode: Exclude<WeatherAnimationMode, 'auto'> } {
   const rawMode = cfg.weatherMode || 'clear';
   const effectiveMode = resolveEffectiveWeatherMode(rawMode, cfg.theme);
@@ -253,12 +254,15 @@ export function shouldRenderWeatherOverlay(
     }
     return { active: true, mode: effectiveMode };
   }
-  const schedule = getSeasonalScheduleStatus(cfg);
+  const schedule = getSeasonalScheduleStatus(cfg, nowMs);
   if (rawMode === 'auto') {
     return {
       active: schedule.isActive && cfg.enabled && cfg.theme !== 'none',
       mode: effectiveMode,
     };
+  }
+  if (cfg.scheduleMode === 'scheduled' && cfg.enabled) {
+    return { active: schedule.isActive, mode: effectiveMode };
   }
   // Explicit weather mode works site-wide whenever enabled or when theme is set to none
   return { active: true, mode: effectiveMode };

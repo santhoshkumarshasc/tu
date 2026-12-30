@@ -18,6 +18,7 @@ import {
 import { resolveFestivalConfig, shouldRenderWeatherOverlay } from '../../utils/festivalUtils';
 import { getCountdownBreakdown, padCountdownUnit } from '../../utils/smpFeatures';
 import { BrandLogo } from '../BrandLogo';
+import { LiveSubDigitReel } from '../AnimatedLeaderboardValue';
 import { FestivalDecorations } from '../FestivalDecorations';
 import { WeatherAnimationOverlay } from '../WeatherAnimationOverlay';
 
@@ -423,18 +424,39 @@ export const AdminLiveSitePreview: React.FC<AdminLiveSitePreviewProps> = ({
                       </span>
                     </div>
 
-                    {countdown.enabled && (
-                      <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/30 border border-white/15 text-[10px] font-bold text-amber-200">
+                    {countdown.enabled && !(countdown.autoHide && countdownBreakdown.isExpired) && (
+                      <div className="inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-lg bg-black/30 border border-white/15 text-[10px] font-bold text-amber-200">
                         <span>{countdown.label || 'Season Launch'}:</span>
-                        <span className="font-mono text-white tabular-nums">
-                          {countdownBreakdown.isExpired
-                            ? countdown.liveMessage || 'LIVE NOW!'
-                            : `${padCountdownUnit(countdownBreakdown.days)}d : ${padCountdownUnit(
-                                countdownBreakdown.hours
-                              )}h : ${padCountdownUnit(countdownBreakdown.minutes)}m : ${padCountdownUnit(
-                                countdownBreakdown.seconds
-                              )}s`}
-                        </span>
+                        {countdownBreakdown.isExpired ? (
+                          <span className="font-mono text-white tabular-nums">
+                            {countdown.liveMessage || 'LIVE NOW!'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-mono text-white tabular-nums">
+                            {[
+                              { k: 'd', v: padCountdownUnit(countdownBreakdown.days) },
+                              { k: 'h', v: padCountdownUnit(countdownBreakdown.hours) },
+                              { k: 'm', v: padCountdownUnit(countdownBreakdown.minutes) },
+                              { k: 's', v: padCountdownUnit(countdownBreakdown.seconds) },
+                            ].map((u, idx) => (
+                              <span key={u.k} className="inline-flex items-center">
+                                {idx > 0 && <span className="opacity-60 mr-1">:</span>}
+                                <span className="inline-flex items-center">
+                                  {u.v.split('').map((ch, cIdx) => (
+                                    <LiveSubDigitReel
+                                      key={`${u.k}-${u.v.length - cIdx}`}
+                                      digit={Number(ch)}
+                                      direction="down"
+                                      staggerMs={0}
+                                      animated={animated}
+                                    />
+                                  ))}
+                                </span>
+                                <span className="text-amber-200/90 ml-0.5">{u.k}</span>
+                              </span>
+                            ))}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>

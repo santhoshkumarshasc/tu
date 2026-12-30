@@ -271,16 +271,18 @@ function tuSyncLeaderboard(notifyTarget: text):
     set {_kills} to {tu::kills::%{_u}%} ? 0
     set {_builds} to {tu::builds::%{_u}%} ? 0
     set {_mins} to {tu::playmins::%{_u}%} ? 0
-    set {_hrs} to round(({_mins} / 60) * 10) / 10
+    set {_hrs} to round(({_mins} / 60) * 100) / 100
+    if {_mins} > 0:
+      if {_hrs} <= 0:
+        set {_hrs} to 0.01
     set {_safeName} to tuEscapeJson("%name of loop-player%")
     set {_safeUuid} to tuEscapeJson({_u})
     set {_ed} to "java"
     if "{@bedrock_prefix}" is not "":
       if "%name of loop-player%" starts with "{@bedrock_prefix}":
         set {_ed} to "bedrock"
-    if {_hrs} + {_kills} + {_builds} > 0:
-      add 1 to {_count}
-      set {_entries::%{_count}%} to "{""ign"":""%{_safeName}%"",""uuid"":""%{_safeUuid}%"",""edition"":""%{_ed}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}"
+    add 1 to {_count}
+    set {_entries::%{_count}%} to "{""ign"":""%{_safeName}%"",""uuid"":""%{_safeUuid}%"",""edition"":""%{_ed}%"",""playtimeMinutes"":%{_mins}%,""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}"
   if {_count} is 0:
     stop
   set {_joined} to join {_entries::*} with ","
@@ -305,16 +307,17 @@ function tuSavePlayerLeaderboard(p: player):
   set {_kills} to {tu::kills::%{_u}%} ? 0
   set {_builds} to {tu::builds::%{_u}%} ? 0
   set {_mins} to {tu::playmins::%{_u}%} ? 0
-  set {_hrs} to round(({_mins} / 60) * 10) / 10
-  if {_hrs} + {_kills} + {_builds} <= 0:
-    stop
+  set {_hrs} to round(({_mins} / 60) * 100) / 100
+  if {_mins} > 0:
+    if {_hrs} <= 0:
+      set {_hrs} to 0.01
   set {_safeName} to tuEscapeJson("%name of {_p}%")
   set {_safeUuid} to tuEscapeJson({_u})
   set {_ed} to "java"
   if "{@bedrock_prefix}" is not "":
     if "%name of {_p}%" starts with "{@bedrock_prefix}":
       set {_ed} to "bedrock"
-  set {_body} to "{""mode"":""merge"",""entries"":[{""ign"":""%{_safeName}%"",""uuid"":""%{_safeUuid}%"",""edition"":""%{_ed}%"",""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}]}"
+  set {_body} to "{""mode"":""merge"",""entries"":[{""ign"":""%{_safeName}%"",""uuid"":""%{_safeUuid}%"",""edition"":""%{_ed}%"",""playtimeMinutes"":%{_mins}%,""playtimeHours"":%{_hrs}%,""kills"":%{_kills}%,""builds"":%{_builds}%}]}"
   send a "POST" request to "{@api_base}/api/minecraft/leaderboard" with headers "Content-Type: application/json", "Authorization: Bearer {@api_secret}", and "X-Minecraft-Secret: {@api_secret}" and body {_body}
 
 function tuAnnounceVerified(p: player, discordUser: text, syncedNick: text):
@@ -813,7 +816,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
       if (balRes instanceof Number n) {
         double d = n.doubleValue();
         if (Double.isFinite(d) && d >= 0) {
-          return Math.round(d * 10.0) / 10.0;
+          return Math.round(d * 100.0) / 100.0;
         }
       }
     } catch (ClassNotFoundException ignored) {
@@ -1246,8 +1249,9 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
         long builds = buildsByUuid.getOrDefault(op.getUniqueId().toString().toLowerCase(Locale.ROOT), 0L);
         Double balance = tryReadVaultBalance(op);
-        double playtimeHours = Math.round((playTicks / 72000.0) * 10.0) / 10.0;
-        if (playtimeHours <= 0 && kills <= 0 && builds <= 0 && (balance == null || balance <= 0)) continue;
+        double playtimeHours = playTicks > 0 ? Math.max(0.01, Math.round((playTicks / 72000.0) * 100.0) / 100.0) : 0.0;
+        double playtimeSeconds = Math.round((playTicks / 20.0) * 10.0) / 10.0;
+        if (!op.isOnline() && playTicks <= 0 && kills <= 0 && builds <= 0 && (balance == null || balance <= 0)) continue;
 
         String uuidStr = op.getUniqueId().toString();
         String edition = ((!bedrockPrefix.isEmpty() && name.startsWith(bedrockPrefix)) || uuidStr.startsWith("00000000-0000-")) ? "bedrock" : "java";
@@ -1256,6 +1260,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
         row.addProperty("uuid", uuidStr);
         row.addProperty("edition", edition);
         row.addProperty("playtimeTicks", playTicks);
+        row.addProperty("playtimeSeconds", playtimeSeconds);
         row.addProperty("playtimeHours", playtimeHours);
         row.addProperty("kills", kills);
         row.addProperty("builds", builds);
@@ -1267,35 +1272,50 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
       if (rows.isEmpty()) {
         if (notifyTarget != null) {
-          notifyTarget.sendMessage(mm.deserialize("<yellow>[VERIFY] No player stats (playtime/kills/builds/balance) available to sync yet."));
+          notifyTarget.sendMessage(mm.deserialize("<yellow>[VERIFY] No player stats available to sync yet."));
         }
         return;
       }
 
-      JsonObject payload = new JsonObject();
-      payload.addProperty("mode", "merge");
-      payload.add("entries", rows);
-      String jsonBody = payload.toString();
+      final int batchSize = 500;
+      int totalBatches = Math.max(1, (rows.size() + batchSize - 1) / batchSize);
+      List<String> payloads = new ArrayList<>();
+      for (int b = 0; b < totalBatches; b++) {
+        JsonArray chunk = new JsonArray();
+        int start = b * batchSize;
+        int end = Math.min(rows.size(), start + batchSize);
+        for (int idx = start; idx < end; idx++) {
+          chunk.add(rows.get(idx));
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("mode", "merge");
+        payload.addProperty("batchIndex", b);
+        payload.addProperty("batchTotal", totalBatches);
+        payload.add("entries", chunk);
+        payloads.add(payload.toString());
+      }
 
       getServer().getScheduler().runTaskAsynchronously(this, () -> {
         try {
-          HttpRequest req = authedRequest("/api/minecraft/leaderboard")
-              .header("Content-Type", "application/json")
-              .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
-              .build();
-          HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-          if (resp.statusCode() == 404) {
-            leaderboard404Suppressed = true;
-            getLogger().warning("POST /api/minecraft/leaderboard -> HTTP 404 (endpoint not on website yet; suppressing further 404 logs until /verify sync).");
-            if (notifyTarget != null) {
-              getServer().getScheduler().runTask(this, () ->
-                  notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Leaderboard sync returned HTTP 404. Update the website and run /" + commandName + " sync.")));
+          for (String jsonBody : payloads) {
+            HttpRequest req = authedRequest("/api/minecraft/leaderboard")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                .build();
+            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 404) {
+              leaderboard404Suppressed = true;
+              getLogger().warning("POST /api/minecraft/leaderboard -> HTTP 404 (endpoint not on website yet; suppressing further 404 logs until /verify sync).");
+              if (notifyTarget != null) {
+                getServer().getScheduler().runTask(this, () ->
+                    notifyTarget.sendMessage(mm.deserialize("<red>[VERIFY] Leaderboard sync returned HTTP 404. Update the website and run /" + commandName + " sync.")));
+              }
+              return;
             }
-            return;
-          }
-          if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-            getLogger().warning("Leaderboard sync returned HTTP " + resp.statusCode());
-            return;
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+              getLogger().warning("Leaderboard sync returned HTTP " + resp.statusCode());
+              return;
+            }
           }
           if (notifyTarget != null) {
             getServer().getScheduler().runTask(this, () ->
@@ -1382,8 +1402,8 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
 
     long builds = buildsByUuid.getOrDefault(p.getUniqueId().toString().toLowerCase(Locale.ROOT), 0L);
     Double balance = tryReadVaultBalance(p);
-    double playtimeHours = Math.round((playTicks / 72000.0) * 10.0) / 10.0;
-    if (playtimeHours <= 0 && kills <= 0 && builds <= 0 && (balance == null || balance <= 0)) return;
+    double playtimeHours = playTicks > 0 ? Math.max(0.01, Math.round((playTicks / 72000.0) * 100.0) / 100.0) : 0.0;
+    double playtimeSeconds = Math.round((playTicks / 20.0) * 10.0) / 10.0;
 
     String uuidStr = p.getUniqueId().toString();
     String edition = ((!bedrockPrefix.isEmpty() && name.startsWith(bedrockPrefix)) || uuidStr.startsWith("00000000-0000-")) ? "bedrock" : "java";
@@ -1392,6 +1412,7 @@ public final class TamilUlagamVerify extends JavaPlugin implements Listener, Tab
     row.addProperty("uuid", uuidStr);
     row.addProperty("edition", edition);
     row.addProperty("playtimeTicks", playTicks);
+    row.addProperty("playtimeSeconds", playtimeSeconds);
     row.addProperty("playtimeHours", playtimeHours);
     row.addProperty("kills", kills);
     row.addProperty("builds", builds);
