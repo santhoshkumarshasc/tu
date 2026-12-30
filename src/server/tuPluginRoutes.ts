@@ -584,6 +584,75 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
     res.json(store.getLiveSnapshot());
   });
 
+  async function proxyMinecraftHeadAvatar(uuidOrName: string, res: express.Response): Promise<void> {
+    const safeId = encodeURIComponent(uuidOrName.trim());
+    if (!/^[A-Za-z0-9_.-]{2,64}$/.test(uuidOrName.trim())) {
+      res.status(400).json({ error: 'Invalid player identifier.' });
+      return;
+    }
+    try {
+      const upstream = await fetch(`https://mc-heads.net/avatar/${safeId}/128`, {
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!upstream.ok) {
+        res.status(502).json({ error: 'Avatar service unavailable.' });
+        return;
+      }
+      const contentType = upstream.headers.get('content-type') || 'image/png';
+      if (!contentType.startsWith('image/')) {
+        res.status(502).json({ error: 'Unexpected avatar response type.' });
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(buf);
+    } catch {
+      res.status(502).json({ error: 'Unable to fetch player avatar.' });
+    }
+  }
+
+  app.get('/api/players', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    const rate = getPlayerCardLimiter().consume(`players-list:${ip}`);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({ error: 'Rate limit exceeded. Please try again in a minute.' });
+      return;
+    }
+
+    const page = Number(req.query.page || 1) || 1;
+    const limit = Number(req.query.limit || 24) || 24;
+    const query = typeof req.query.q === 'string' ? req.query.q : '';
+    const rank = typeof req.query.rank === 'string' ? req.query.rank : 'all';
+    const supporter = typeof req.query.supporter === 'string' ? req.query.supporter : 'all';
+
+    const list = store.listPublicPlayerCards({ page, limit, query, rank, supporter });
+    res.json({ ok: true, ...list });
+  });
+
+  app.get('/api/players/:name/avatar', async (req, res) => {
+    const ip = getClientIp(req);
+    const rate = getPlayerCardLimiter().consume(`avatar:${ip}`);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const rawName = (req.params.name || '').trim();
+    if (!/^[A-Za-z0-9_.-]{2,48}$/.test(rawName)) {
+      res.status(404).json({ error: 'Player card not found.' });
+      return;
+    }
+    const card = store.getPublicPlayerCard(rawName);
+    if (!card) {
+      res.status(404).json({ error: 'Player card not found.' });
+      return;
+    }
+    await proxyMinecraftHeadAvatar(card.uuid || card.name, res);
+  });
+
   app.get('/api/players/:name', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const ip = getClientIp(req);
@@ -1286,6 +1355,20 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       revoked: typeof req.query.revoked === 'string' ? req.query.revoked : 'all',
     });
     res.json({ ok: true, ...result });
+  });
+
+  app.get('/api/admin/tu/cards/:uuid/avatar', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const card = store.findCardByUuid(req.params.uuid);
+    if (!card) {
+      res.status(404).json({ error: 'Player card not found.' });
+      return;
+    }
+    await proxyMinecraftHeadAvatar(card.uuid || card.name, res);
   });
 
   app.post('/api/admin/tu/cards/:uuid/revoke', async (req, res) => {

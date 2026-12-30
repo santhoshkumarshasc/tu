@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   Box,
   Clock,
   Coins,
+  Download,
   ExternalLink,
   EyeOff,
   MapPin,
@@ -15,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { RecruitmentConfig } from '../../types';
 import { useTuPublicConfig } from '../../hooks/useTuPublicConfig';
+import { downloadPlayerCardPng } from '../../utils/playerCardPng';
 
 export interface PublicPlayerCardStats {
   kills: number;
@@ -38,6 +41,7 @@ export interface PublicPlayerCardResponse {
   discordLinked: boolean;
   supporter: boolean;
   social: Array<{ platform: string; url: string }>;
+  updatedAt?: string;
 }
 
 function parseHashUsername(): string {
@@ -70,18 +74,22 @@ interface PlayerCardPageProps {
   config: RecruitmentConfig;
   initialPlayerName?: string;
   onNavigateToPlayer?: (name: string) => void;
+  onBackToDirectory?: () => void;
 }
 
 export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
   config,
   initialPlayerName = '',
   onNavigateToPlayer,
+  onBackToDirectory,
 }) => {
   const pubCfg = useTuPublicConfig();
   const [query, setQuery] = useState(initialPlayerName);
   const [loading, setLoading] = useState(Boolean(initialPlayerName));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [card, setCard] = useState<PublicPlayerCardResponse | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [downloadingPng, setDownloadingPng] = useState(false);
 
   const lookupPlayer = useCallback(
     async (rawName: string, updateBrowserPath: boolean) => {
@@ -90,6 +98,7 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
       setLoading(true);
       setErrorMsg(null);
       setCard(null);
+      setAvatarFailed(false);
 
       if (updateBrowserPath) {
         if (onNavigateToPlayer) {
@@ -162,6 +171,21 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
     void lookupPlayer(query, true);
   };
 
+  const handleDownloadPng = async () => {
+    if (!card || downloadingPng) return;
+    setDownloadingPng(true);
+    try {
+      await downloadPlayerCardPng(card, {
+        serverTitle: config.channelName || 'Tamil Ulagam SMP',
+        avatarEndpoint: `/api/players/${encodeURIComponent(card.name || card.id)}/avatar`,
+      });
+    } catch {
+      setErrorMsg('Unable to export PNG card image right now.');
+    } finally {
+      setDownloadingPng(false);
+    }
+  };
+
   const safeSocials = (card?.social || []).filter((s) => isSafeHttpsUrl(s.url));
 
   return (
@@ -169,7 +193,7 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
       <div className="max-w-3xl mx-auto space-y-6">
         {/* Search Header */}
         <div className="rounded-2xl bg-[#0B1220] text-slate-100 border border-slate-700/80 shadow-xl overflow-hidden">
-          <div className="bg-gradient-to-r from-[#1E140B] via-[#2C1B0E] to-[#111827] px-5 sm:px-8 py-5 border-b border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+          <div className="bg-gradient-to-r from-[#24386E] via-[#1C2A54] to-[#341E10] px-5 sm:px-8 py-5 border-b border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="font-silkscreen text-[11px] text-[#FFC83C] uppercase tracking-wider">
                 {config.channelName}
@@ -178,9 +202,16 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
                 {pubCfg.cardPageTitle}
               </h1>
             </div>
-            <span className="font-mono text-[11px] text-slate-400">
-              Lookup by IGN or Card ID
-            </span>
+            {onBackToDirectory && (
+              <button
+                type="button"
+                onClick={onBackToDirectory}
+                className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-600 text-xs font-silkscreen uppercase text-slate-100 whitespace-nowrap"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                All Players
+              </button>
+            )}
           </div>
 
           <form onSubmit={handleSubmit} className="p-5 sm:p-6 flex flex-col sm:flex-row gap-3">
@@ -195,7 +226,7 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
             <button
               type="submit"
               disabled={loading || !query.trim()}
-              className="cursor-pointer px-5 py-2.5 rounded-xl bg-[#FFC83C] hover:bg-[#ffd25d] text-[#1A1008] font-silkscreen text-xs uppercase inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+              className="cursor-pointer px-5 py-2.5 rounded-xl bg-[#FFC83C] hover:bg-[#ffd25d] text-[#1A1008] font-silkscreen text-xs uppercase inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap"
             >
               <Search className="w-4 h-4" />
               {loading ? 'Loading...' : 'View Card'}
@@ -207,10 +238,11 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
         {loading && (
           <div className="rounded-2xl bg-[#0B1220] border border-slate-800 p-6 sm:p-8 space-y-5 animate-pulse">
             <div className="flex items-center gap-4">
-              <div className="w-20 h-20 rounded-xl bg-slate-800" />
+              <div className="w-24 h-24 rounded-xl bg-slate-800" />
               <div className="space-y-2 flex-1">
                 <div className="h-6 w-48 rounded bg-slate-800" />
                 <div className="h-4 w-32 rounded bg-slate-800" />
+                <div className="h-4 w-40 rounded bg-slate-800" />
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -235,61 +267,114 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
           </div>
         )}
 
-        {/* Clean Dark-Themed Player ID Card */}
+        {/* In-Game Format Dark-Themed Player ID Card */}
         {!loading && card && (
-          <article className="rounded-2xl bg-[#0B1220] text-slate-100 border border-slate-700/90 shadow-2xl overflow-hidden">
+          <article className="rounded-2xl bg-[#0B1220] text-slate-100 border-2 border-[#FFC83C]/70 shadow-2xl overflow-hidden">
             {/* Card Top Bar */}
-            <div className="bg-gradient-to-r from-[#24386E] via-[#1C2A54] to-[#0F172A] px-5 sm:px-7 py-3.5 border-b border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+            <div className="bg-gradient-to-r from-[#24386E] via-[#1C2A54] to-[#341E10] px-5 sm:px-7 py-3.5 border-b border-[#FFC83C]/60 flex flex-wrap items-center justify-between gap-3">
               <span className="font-silkscreen text-xs uppercase tracking-wider text-white flex items-center gap-2">
                 <Award className="w-4 h-4 text-[#FFC83C]" />
                 {config.channelName} Player ID
               </span>
-              <span className="px-2.5 py-0.5 rounded-md bg-slate-950/70 border border-slate-700 font-mono text-xs font-bold text-[#FFC83C] tabular-nums">
-                {card.id}
-              </span>
+              <div className="flex items-center gap-2.5">
+                <span className="px-2.5 py-1 rounded-md bg-[#341E10] border border-[#FFC83C]/80 font-mono text-xs font-bold text-[#FFC83C] tabular-nums">
+                  ID NO : {card.id}
+                </span>
+                <button
+                  type="button"
+                  disabled={downloadingPng}
+                  onClick={() => void handleDownloadPng()}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#FFC83C] hover:bg-[#ffd25d] text-[#1A1008] font-silkscreen text-[10px] uppercase disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {downloadingPng ? 'Saving...' : 'PNG'}
+                </button>
+              </div>
             </div>
 
             <div className="p-5 sm:p-8 space-y-6">
-              {/* Avatar & Primary Identity */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-                <div className="shrink-0">
-                  <img
-                    src={`https://mc-heads.net/avatar/${encodeURIComponent(card.uuid || card.name)}/128`}
-                    alt={`${card.name} Minecraft avatar`}
-                    className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border-2 border-[#FFC83C]/70 bg-slate-900 shadow-lg"
-                  />
+              {/* 3x3 Framed Avatar & Key-Value Details */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-6">
+                <div className="shrink-0 mx-auto sm:mx-0 p-2 rounded-2xl bg-[#341E10] border-2 border-[#684022] shadow-lg">
+                  <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-xl overflow-hidden border-2 border-[#FFC83C] bg-slate-900">
+                    {!avatarFailed ? (
+                      <img
+                        src={`https://mc-heads.net/avatar/${encodeURIComponent(card.uuid || card.name)}/128`}
+                        alt={`${card.name} Minecraft avatar`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center font-silkscreen text-4xl text-[#FFC83C]">
+                        {(card.name[0] || 'P').toUpperCase()}
+                      </div>
+                    )}
+                    {/* Subtle 3x3 in-game map grid overlay */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3"
+                    >
+                      {Array.from({ length: 9 }).map((_, idx) => (
+                        <div key={idx} className="border border-[#FFC83C]/15" />
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h2 className="font-silkscreen text-2xl sm:text-3xl text-white truncate">
+                <div className="min-w-0 flex-1 space-y-2.5 font-mono text-sm">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-silkscreen text-xs text-[#FFC83C] w-28 shrink-0">
+                      name :
+                    </span>
+                    <h2 className="font-silkscreen text-xl sm:text-2xl text-white truncate">
                       {card.name}
                     </h2>
-                    <span className="px-2.5 py-1 rounded-lg bg-[#684022] border border-[#FFC83C]/40 text-[#FFC83C] text-[11px] font-bold uppercase tracking-wider">
-                      {card.rank}
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-silkscreen text-xs text-[#FFC83C] w-28 shrink-0">
+                      rank :
+                    </span>
+                    <span className="text-slate-100 font-bold">{card.rank}</span>
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-silkscreen text-xs text-[#FFC83C] w-28 shrink-0">
+                      joined :
+                    </span>
+                    <span className="text-slate-200">{card.joined}</span>
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-silkscreen text-xs text-[#FFC83C] w-28 shrink-0">
+                      playtime :
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-slate-200 tabular-nums">
+                      <Clock className="w-3.5 h-3.5 text-[#FFC83C]" />
+                      {card.playtime}
                     </span>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300 font-mono">
-                    <span>Joined {card.joined}</span>
-                    <span className="text-slate-600">·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-[#FFC83C]" />
-                      Playtime {card.playtime}
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-silkscreen text-xs text-[#FFC83C] w-28 shrink-0">
+                      ID NO :
                     </span>
+                    <span className="text-[#FFC83C] font-bold tabular-nums">{card.id}</span>
                   </div>
 
                   {(card.discordLinked || card.supporter) && (
-                    <div className="flex flex-wrap gap-2 pt-1">
+                    <div className="flex flex-wrap gap-3 pt-2 text-xs font-bold">
                       {card.discordLinked && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold uppercase">
-                          <ShieldCheck className="w-3.5 h-3.5 text-indigo-300" />
+                        <span className="inline-flex items-center gap-1.5 text-indigo-300">
+                          <ShieldCheck className="w-4 h-4" />
                           Discord Linked
                         </span>
                       )}
+                      {card.discordLinked && card.supporter && (
+                        <span className="text-slate-600" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
                       {card.supporter && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FFC83C]/15 border border-[#FFC83C]/50 text-[#FFC83C] text-[11px] font-bold uppercase">
-                          <Award className="w-3.5 h-3.5" />
+                        <span className="inline-flex items-center gap-1.5 text-[#FFC83C]">
+                          <Award className="w-4 h-4" />
                           Supporter
                         </span>
                       )}
@@ -300,8 +385,8 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
 
               {/* Player Stats or Hidden State */}
               {card.stats ? (
-                <div className="space-y-3">
-                  <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400 flex items-center gap-1.5">
+                <div className="space-y-3 pt-2 border-t border-slate-800">
+                  <h3 className="font-silkscreen text-[11px] uppercase tracking-[0.12em] text-slate-400 flex items-center gap-1.5">
                     <Swords className="w-3.5 h-3.5 text-[#FFC83C]" />
                     Survival Statistics
                   </h3>
@@ -347,7 +432,7 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
               {/* Public Player Warps */}
               {card.warps.length > 0 && (
                 <div className="space-y-2.5 pt-2 border-t border-slate-800">
-                  <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400 flex items-center gap-1.5">
+                  <h3 className="font-silkscreen text-[11px] uppercase tracking-[0.12em] text-slate-400 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-[#FFC83C]" />
                     Public Player Warps
                   </h3>
@@ -370,7 +455,7 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
               {/* Social Links (HTTPS only) */}
               {safeSocials.length > 0 && (
                 <div className="space-y-2.5 pt-2 border-t border-slate-800">
-                  <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                  <h3 className="font-silkscreen text-[11px] uppercase tracking-[0.12em] text-slate-400">
                     Social Links
                   </h3>
                   <div className="flex flex-wrap gap-2">
@@ -396,3 +481,4 @@ export const PlayerCardPage: React.FC<PlayerCardPageProps> = ({
     </div>
   );
 };
+

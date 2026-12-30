@@ -239,7 +239,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
             )}
             {pubCfg.showCardNav && (
               <button type="button" onClick={() => handleNav('card')} className={navLinkClass('card')}>
-                CARD
+                PLAYERS
               </button>
             )}
             {isAdmin && onOpenAdmin && (
@@ -397,7 +397,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                   onClick={() => handleNav('card')}
                   className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'card' ? 'site-on-dark-accent' : ''}`}
                 >
-                  PLAYER CARD
+                  PLAYERS
                 </button>
               )}
               {isAdmin && onOpenAdmin && (
@@ -606,7 +606,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       onClick={() => handleNav('card')}
                       className="cursor-pointer uppercase hover:text-white"
                     >
-                      CARD
+                      PLAYERS
                     </button>
                   )}
                 </div>

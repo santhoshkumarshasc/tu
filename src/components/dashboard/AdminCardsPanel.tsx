@@ -6,6 +6,8 @@ import {
   Download,
   ExternalLink,
   EyeOff,
+  FileJson,
+  ImageDown,
   MapPin,
   RefreshCw,
   RotateCcw,
@@ -16,6 +18,7 @@ import {
   UserX,
 } from 'lucide-react';
 import { auth } from '../../firebase';
+import { downloadPlayerCardPng } from '../../utils/playerCardPng';
 
 export interface AdminPlayerCard {
   uuid: string;
@@ -90,6 +93,7 @@ export const AdminCardsPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busyUuid, setBusyUuid] = useState<string | null>(null);
+  const [busyPngUuid, setBusyPngUuid] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Search & filter state
@@ -245,6 +249,64 @@ export const AdminCardsPanel: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleExportJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      count: cards.length,
+      cards: cards.map((c) => ({
+        uuid: c.uuid,
+        cardId: c.cardId || c.id,
+        name: c.name,
+        rank: c.rank,
+        joined: c.joined,
+        playtime: c.playtime,
+        discordLinked: c.discordLinked,
+        supporter: c.supporter,
+        stats: c.stats,
+        statsHidden: c.statsHidden,
+        profileHidden: c.profileHidden,
+        revoked: c.revoked,
+        warps: c.warps,
+        social: c.social,
+        updatedAt: c.updatedAt,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `tamil-ulagam-player-cards-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPng = async (card: AdminPlayerCard) => {
+    setBusyPngUuid(card.uuid);
+    setNotice(null);
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+      const authHeaders: Record<string, string> | undefined = token
+        ? { Authorization: `Bearer ${token}` }
+        : undefined;
+      await downloadPlayerCardPng(card, {
+        serverTitle: 'TAMIL ULAGAM SMP',
+        avatarEndpoint: `/api/admin/tu/cards/${encodeURIComponent(card.uuid)}/avatar`,
+        authHeaders,
+      });
+    } catch {
+      setNotice({
+        kind: 'err',
+        text: `Failed to export PNG image for ${card.name} (${card.cardId || card.id}).`,
+      });
+    } finally {
+      setBusyPngUuid(null);
+    }
+  };
+
   const metrics = useMemo(() => {
     let publicActive = 0;
     let hiddenCount = 0;
@@ -327,6 +389,15 @@ export const AdminCardsPanel: React.FC = () => {
             >
               <Download className="w-3.5 h-3.5" />
               Export CSV ({cards.length})
+            </button>
+            <button
+              type="button"
+              disabled={cards.length === 0}
+              onClick={handleExportJson}
+              className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 dark:border-zinc-700 text-xs font-bold uppercase hover:bg-neutral-100 dark:hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              <FileJson className="w-3.5 h-3.5" />
+              Export JSON ({cards.length})
             </button>
             <button
               type="button"
@@ -433,7 +504,7 @@ export const AdminCardsPanel: React.FC = () => {
           </p>
           <p className="text-xs opacity-75 max-w-md mx-auto">
             {totalCount === 0
-              ? 'TamilUlagamLive automatically pushes player ID cards to POST /api/plugin/cards on join, quit, profile edits, and 10s background sync.'
+              ? 'TamilUlagamLive automatically pushes player ID cards to POST /api/plugin/cards on join, quit, profile edits, revoke/restore, and fast 5s periodic sync.'
               : 'Adjust or clear your active search filters to see other synced player cards.'}
           </p>
         </div>
@@ -457,6 +528,7 @@ export const AdminCardsPanel: React.FC = () => {
                     <img
                       src={`https://mc-heads.net/avatar/${encodeURIComponent(card.uuid || card.name)}/64`}
                       alt={card.name}
+                      referrerPolicy="no-referrer"
                       className="w-12 h-12 rounded-xl border border-neutral-300 dark:border-zinc-700 bg-neutral-100 shrink-0"
                     />
                     <div className="min-w-0 space-y-1">
@@ -512,6 +584,16 @@ export const AdminCardsPanel: React.FC = () => {
 
                   {/* Row Actions */}
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyPngUuid === card.uuid}
+                      onClick={() => void handleDownloadPng(card)}
+                      className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#24386E] hover:bg-[#2d468a] text-white text-[11px] font-bold uppercase disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <ImageDown className="w-3 h-3 text-[#FFC83C]" />
+                      {busyPngUuid === card.uuid ? 'Saving...' : 'Download PNG'}
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => void copyValue(`id:${card.uuid}`, card.cardId || card.id)}

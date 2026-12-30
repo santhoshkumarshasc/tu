@@ -1471,25 +1471,20 @@ export class TuPluginStore {
     return this.data.cards.find((c) => c.uuid.toLowerCase() === target) || null;
   }
 
-  getPublicPlayerCard(nameOrCardId: string):
-    | {
-        name: string;
-        uuid: string;
-        id: string;
-        rank: string;
-        joined: string;
-        playtime: string;
-        stats: TuCardStats | null;
-        warps: TuCardWarp[];
-        discordLinked: boolean;
-        supporter: boolean;
-        social: TuCardSocial[];
-      }
-    | null {
-    const card = this.findCardByNameOrCardId(nameOrCardId);
-    if (!card || card.profileHidden || card.revoked) {
-      return null;
-    }
+  private toPublicPlayerCard(card: TuPlayerCardRecord): {
+    name: string;
+    uuid: string;
+    id: string;
+    rank: string;
+    joined: string;
+    playtime: string;
+    stats: TuCardStats | null;
+    warps: TuCardWarp[];
+    discordLinked: boolean;
+    supporter: boolean;
+    social: TuCardSocial[];
+    updatedAt: string;
+  } {
     return {
       name: card.name,
       uuid: card.uuid,
@@ -1507,6 +1502,73 @@ export class TuPluginStore {
           return url ? { platform: s.platform, url } : null;
         })
         .filter((s): s is TuCardSocial => s !== null),
+      updatedAt: card.updatedAt,
+    };
+  }
+
+  getPublicPlayerCard(nameOrCardId: string): ReturnType<TuPluginStore['toPublicPlayerCard']> | null {
+    const card = this.findCardByNameOrCardId(nameOrCardId);
+    if (!card || card.profileHidden || card.revoked) {
+      return null;
+    }
+    return this.toPublicPlayerCard(card);
+  }
+
+  listPublicPlayerCards(params?: {
+    page?: number;
+    limit?: number;
+    query?: string;
+    rank?: string;
+    supporter?: string;
+  }): {
+    players: Array<ReturnType<TuPluginStore['toPublicPlayerCard']>>;
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    ranks: string[];
+  } {
+    const visibleCards = this.data.cards
+      .filter((c) => !c.profileHidden && !c.revoked)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    const ranks = Array.from(
+      new Set(visibleCards.map((c) => c.rank.trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+
+    const q = (params?.query || '').trim().toLowerCase();
+    const rankFilter = (params?.rank || '').trim().toLowerCase();
+    const supporterFilter = (params?.supporter || '').trim().toLowerCase();
+
+    const filtered = visibleCards.filter((c) => {
+      if (q) {
+        const hit =
+          c.name.toLowerCase().includes(q) ||
+          c.id.toLowerCase().includes(q) ||
+          c.rank.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      if (rankFilter && rankFilter !== 'all' && c.rank.toLowerCase() !== rankFilter) {
+        return false;
+      }
+      if (supporterFilter === 'true' && !c.supporter) return false;
+      if (supporterFilter === 'false' && c.supporter) return false;
+      return true;
+    });
+
+    const limit = Math.min(Math.max(1, Math.floor(params?.limit || 24)), 100);
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.min(Math.max(1, Math.floor(params?.page || 1)), totalPages);
+    const start = (page - 1) * limit;
+
+    return {
+      players: filtered.slice(start, start + limit).map((c) => this.toPublicPlayerCard(c)),
+      page,
+      limit,
+      total,
+      totalPages,
+      ranks,
     };
   }
 

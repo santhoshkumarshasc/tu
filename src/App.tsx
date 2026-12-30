@@ -55,6 +55,7 @@ import { VerifyPage } from './components/pages/VerifyPage';
 import { VotePage } from './components/pages/VotePage';
 import { StorePage } from './components/pages/StorePage';
 import { PlayerCardPage } from './components/pages/PlayerCardPage';
+import { PlayersDirectoryPage } from './components/pages/PlayersDirectoryPage';
 
 type RouteView = PublicPage | 'player_card' | 'admin' | 'privacy' | 'terms' | 'not_found';
 
@@ -156,9 +157,9 @@ function routeToPath(view: RouteView, playerName?: string | null, adminTab?: 'ca
     case 'store':
       return '/store';
     case 'card':
-      return '/card';
+      return '/players';
     case 'player_card':
-      return playerName ? `/players/${encodeURIComponent(playerName)}` : '/card';
+      return playerName ? `/players/${encodeURIComponent(playerName)}` : '/players';
     case 'vote':
       return '/vote';
     case 'admin':
@@ -354,8 +355,8 @@ function PortalApp() {
         indexable: true,
       },
       card: {
-        title: `Public Player Card – ${siteName}`,
-        description: `Look up public ${siteName} player cards, ranks, playtime, and public warps.`,
+        title: `Player ID Cards – ${siteName}`,
+        description: `Browse auto-synced public ${siteName} player ID cards, ranks, playtime, and public warps.`,
         indexable: true,
       },
       player_card: {
@@ -743,11 +744,18 @@ function PortalApp() {
       )}
       {activePage === 'verify' && <VerifyPage config={config} />}
       {activePage === 'store' && <StorePage config={config} />}
-      {activePage === 'card' && (
+      {route.view === 'card' && (
+        <PlayersDirectoryPage
+          config={config}
+          onSelectPlayer={handleNavigateToPlayer}
+        />
+      )}
+      {route.view === 'player_card' && (
         <PlayerCardPage
           config={config}
           initialPlayerName={route.playerName || ''}
           onNavigateToPlayer={handleNavigateToPlayer}
+          onBackToDirectory={() => navigate('card')}
         />
       )}
       {activePage === 'vote' && (

@@ -391,6 +391,22 @@ test('auto-synced player cards enforce privacy, https-only socials, case-insensi
     assert.equal(store.getPublicPlayerCard('RevokedPlayer'), null);
     assert.equal(store.getPublicPlayerCard('PrivateProfile'), null);
 
+    // Public directory excludes hidden & revoked, supports pagination and filters
+    const dirAll = store.listPublicPlayerCards({ page: 1, limit: 1 });
+    assert.equal(dirAll.total, 2);
+    assert.equal(dirAll.totalPages, 2);
+    assert.equal(dirAll.players.length, 1);
+    assert.equal(
+      dirAll.players.some((p) => p.name === 'RevokedPlayer' || p.name === 'PrivateProfile'),
+      false
+    );
+    const dirSupporters = store.listPublicPlayerCards({ supporter: 'true' });
+    assert.equal(dirSupporters.total, 2);
+    const dirSearch = store.listPublicPlayerCards({ query: 'tu-006006' });
+    assert.equal(dirSearch.total, 1);
+    assert.equal(dirSearch.players[0].name, 'VisibleHero');
+    assert.ok(dirSearch.players[0].updatedAt);
+
     // Admin list returns ALL cards including hidden & revoked and supports filters
     const allAdmin = store.listAdminCards();
     assert.equal(allAdmin.totalCount, 4);
