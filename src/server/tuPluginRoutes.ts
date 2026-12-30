@@ -148,6 +148,9 @@ const playerCheckSchema = z.object({
   username: z.string().trim().min(2).max(32).regex(/^[A-Za-z0-9_.]+$/, 'Invalid Minecraft username.'),
 });
 
+const SAFE_QR_IMAGE_RE =
+  /^(?:https:\/\/[^\s]+|data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+)$/i;
+
 const adminConfigUpdateSchema = z.object({
   settings: z
     .object({
@@ -155,9 +158,20 @@ const adminConfigUpdateSchema = z.object({
       defaultCurrency: z.string().trim().min(3).max(8).optional(),
       cosmeticNoticeText: z.string().trim().min(1).max(500).optional(),
       paymentProvider: z
-        .enum(['none', 'razorpay', 'stripe', 'paypal', 'cashfree', 'custom_hmac'])
+        .enum(['tu_pay', 'none', 'razorpay', 'stripe', 'paypal', 'cashfree', 'custom_hmac'])
         .optional(),
       allowOrdersWhenCheckoutPending: z.boolean().optional(),
+      gatewayDisplayName: z.string().trim().min(1).max(80).optional(),
+      gatewayUpiId: z.string().trim().max(100).optional(),
+      gatewayPayeeName: z.string().trim().max(80).optional(),
+      gatewayQrImageUrl: z
+        .string()
+        .trim()
+        .max(400_000)
+        .refine((v) => !v || SAFE_QR_IMAGE_RE.test(v), 'QR code must be an https:// URL or PNG/JPG/WEBP image.')
+        .optional(),
+      gatewayInstructions: z.string().trim().max(500).optional(),
+      gatewaySupportNote: z.string().trim().max(240).optional(),
       baseApiUrl: z.string().trim().min(8).max(200).optional(),
       livePollSeconds: z.number().int().min(3).max(60).optional(),
       liveStaleSeconds: z.number().int().min(10).max(300).optional(),
@@ -182,6 +196,11 @@ const adminConfigUpdateSchema = z.object({
       paymentWebhookSecret: z.string().trim().max(240).optional(),
     })
     .optional(),
+});
+
+const submitPaymentProofSchema = z.object({
+  transactionRef: z.string().trim().min(6).max(64),
+  payerNote: z.string().trim().max(160).optional(),
 });
 
 const generateSecretSchema = z.object({
@@ -522,6 +541,14 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       checkoutConfigured: pub.checkoutConfigured,
       allowOrdersWhenCheckoutPending: pub.allowOrdersWhenCheckoutPending,
       storePageTitle: pub.storePageTitle,
+      gateway: {
+        displayName: pub.gatewayDisplayName,
+        upiId: pub.gatewayUpiId,
+        payeeName: pub.gatewayPayeeName,
+        qrImageUrl: pub.gatewayQrImageUrl,
+        instructions: pub.gatewayInstructions,
+        supportNote: pub.gatewaySupportNote,
+      },
       ranks: pub.storeEnabled ? store.listActiveStoreRanks() : [],
     });
   });
@@ -653,6 +680,41 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
     res.json({ ok: true, duplicate: result.duplicate, status: result.order.status });
   });
 
+  app.post('/api/store/orders/:id/submit-payment', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    const rate = storeOrderLimiter.consume(`proof:${ip}`);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({ error: 'Too many payment submissions. Please wait a few minutes.' });
+      return;
+    }
+    const parsed = submitPaymentProofSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a valid UTR / Transaction Reference ID (6–64 characters).' });
+      return;
+    }
+    const result = store.submitOwnGatewayProof({
+      orderId: req.params.id,
+      transactionRef: parsed.data.transactionRef,
+      payerNote: parsed.data.payerNote,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      order: {
+        id: result.order.id,
+        status: result.order.status,
+        paymentReviewStatus: result.order.paymentReviewStatus || 'none',
+        paymentProofRef: result.order.paymentProofRef || null,
+        paymentSubmittedAt: result.order.paymentSubmittedAt || null,
+      },
+    });
+  });
+
   app.get('/api/store/orders/:id', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const order = store.getOrderById(req.params.id);
@@ -667,6 +729,9 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       amount: order.amount,
       currency: order.currency,
       status: order.status,
+      paymentReviewStatus: order.paymentReviewStatus || 'none',
+      paymentProofRef: order.paymentProofRef || null,
+      paymentReviewReason: order.paymentReviewReason || null,
       createdAt: order.createdAt,
     });
   });
@@ -914,6 +979,35 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
     const query = typeof req.query.q === 'string' ? req.query.q : '';
     const status = typeof req.query.status === 'string' ? req.query.status : 'all';
     res.json({ orders: store.listAdminOrders({ query, status }) });
+  });
+
+  app.post('/api/admin/tu/orders/:id/approve-payment', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const result = store.adminApproveOrderPayment(req.params.id, auth.actor);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, order: result.order });
+  });
+
+  app.post('/api/admin/tu/orders/:id/reject-payment', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    const result = store.adminRejectOrderPayment(req.params.id, auth.actor, reason);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, order: result.order });
   });
 
   app.post('/api/admin/tu/orders/:id/revoke', async (req, res) => {

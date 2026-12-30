@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   Eye,
   EyeOff,
   History,
@@ -41,6 +42,11 @@ interface AdminOrder {
   amount: number;
   currency: string;
   status: 'pending' | 'paid' | 'delivered' | 'failed' | 'revoked';
+  paymentReviewStatus?: 'none' | 'awaiting_verification' | 'approved' | 'rejected';
+  paymentProofRef?: string | null;
+  payerNote?: string | null;
+  paymentSubmittedAt?: string | null;
+  paymentReviewReason?: string | null;
   failureCount: number;
   lastFailureReason: string | null;
   createdAt: string;
@@ -111,6 +117,9 @@ export const TuStoreAdminPanel: React.FC = () => {
   const [orderStatus, setOrderStatus] = useState('all');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [rejectingOrderId, setRejectingOrderId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   // Rank editor form state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -270,25 +279,96 @@ export const TuStoreAdminPanel: React.FC = () => {
   };
 
   const handleRevokeOrder = async (orderId: string) => {
-    const res = await adminFetch(`/api/admin/tu/orders/${encodeURIComponent(orderId)}/revoke`, {
-      method: 'POST',
-      body: JSON.stringify({ reason: 'Revoked by admin' }),
-    });
-    if (res.ok) {
-      setNotice({ kind: 'ok', text: `Order ${orderId} marked revoked.` });
-      await loadAll();
+    setBusyOrderId(orderId);
+    try {
+      const res = await adminFetch(`/api/admin/tu/orders/${encodeURIComponent(orderId)}/revoke`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Revoked by admin' }),
+      });
+      if (res.ok) {
+        setNotice({ kind: 'ok', text: `Order ${orderId} marked revoked.` });
+        await loadAll();
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice({ kind: 'err', text: d.error || 'Could not revoke order.' });
+      }
+    } finally {
+      setBusyOrderId(null);
     }
   };
 
   const handleRequeueOrder = async (orderId: string) => {
-    const res = await adminFetch(`/api/admin/tu/orders/${encodeURIComponent(orderId)}/requeue`, {
-      method: 'POST',
-    });
-    if (res.ok) {
-      setNotice({ kind: 'ok', text: `Order ${orderId} requeued for plugin delivery.` });
-      await loadAll();
+    setBusyOrderId(orderId);
+    try {
+      const res = await adminFetch(`/api/admin/tu/orders/${encodeURIComponent(orderId)}/requeue`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        setNotice({ kind: 'ok', text: `Order ${orderId} requeued for plugin delivery.` });
+        await loadAll();
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice({ kind: 'err', text: d.error || 'Could not requeue order.' });
+      }
+    } finally {
+      setBusyOrderId(null);
     }
   };
+
+  const handleApprovePayment = async (orderId: string) => {
+    setBusyOrderId(orderId);
+    setNotice(null);
+    try {
+      const res = await adminFetch(
+        `/api/admin/tu/orders/${encodeURIComponent(orderId)}/approve-payment`,
+        { method: 'POST' }
+      );
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setNotice({ kind: 'err', text: data.error || 'Could not approve payment.' });
+        return;
+      }
+      setNotice({
+        kind: 'ok',
+        text: `Payment approved for ${orderId}. Order queued for automatic plugin delivery.`,
+      });
+      await loadAll();
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleRejectPayment = async (orderId: string) => {
+    setBusyOrderId(orderId);
+    setNotice(null);
+    try {
+      const res = await adminFetch(
+        `/api/admin/tu/orders/${encodeURIComponent(orderId)}/reject-payment`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            reason:
+              rejectReason.trim() || 'Payment reference could not be verified. Please check your UTR and retry.',
+          }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setNotice({ kind: 'err', text: data.error || 'Could not reject payment.' });
+        return;
+      }
+      setRejectingOrderId(null);
+      setRejectReason('');
+      setNotice({ kind: 'ok', text: `Payment proof rejected for ${orderId}. Buyer can resubmit.` });
+      await loadAll();
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const awaitingReviewCount = orders.filter(
+    (o) => o.status === 'pending' && o.paymentReviewStatus === 'awaiting_verification'
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -317,7 +397,7 @@ export const TuStoreAdminPanel: React.FC = () => {
             className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-xl p-4"
           >
             <p className="text-[11px] font-bold uppercase opacity-70">{item.label}</p>
-            <p className="font-silkscreen text-xl mt-1 tabular-nums">{item.value}</p>
+            <p className="font-poster text-2xl mt-1 tabular-nums tracking-wide">{item.value}</p>
           </div>
         ))}
       </div>
@@ -328,7 +408,12 @@ export const TuStoreAdminPanel: React.FC = () => {
           {[
             { id: 'config' as const, label: 'Configuration', icon: <Settings className="w-4 h-4" /> },
             { id: 'ranks' as const, label: 'Ranks', icon: <ShoppingBag className="w-4 h-4" /> },
-            { id: 'orders' as const, label: 'Orders', icon: <Search className="w-4 h-4" /> },
+            {
+              id: 'orders' as const,
+              label:
+                awaitingReviewCount > 0 ? `Orders (${awaitingReviewCount} Review)` : 'Orders',
+              icon: <Search className="w-4 h-4" />,
+            },
             { id: 'audit' as const, label: 'Audit Log', icon: <History className="w-4 h-4" /> },
           ].map((tab) => (
             <button
@@ -337,7 +422,7 @@ export const TuStoreAdminPanel: React.FC = () => {
               onClick={() => setSubTab(tab.id)}
               className={`cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg border-2 text-xs font-bold uppercase transition-colors ${
                 subTab === tab.id
-                  ? 'site-accent-bg text-white border-[#341E10]'
+                  ? 'site-accent-bg text-white site-ink-border'
                   : 'bg-white dark:bg-[#1B1317] site-ink-border dark:border-zinc-700 hover:opacity-90'
               }`}
             >
@@ -380,8 +465,8 @@ export const TuStoreAdminPanel: React.FC = () => {
             onSubmit={(e) => void handleSaveRank(e)}
             className="lg:col-span-5 bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4"
           >
-            <h3 className="font-silkscreen text-sm uppercase flex items-center gap-2">
-              <Plus className="w-4 h-4" />
+            <h3 className="font-poster text-lg tracking-wide uppercase flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[#15803D] dark:text-emerald-400" />
               {editingId ? 'Edit Cosmetic Rank' : 'Add Cosmetic Rank'}
             </h3>
 
@@ -489,7 +574,7 @@ export const TuStoreAdminPanel: React.FC = () => {
               <button
                 type="submit"
                 disabled={saving}
-                className="tu-gold-btn flex-1 cursor-pointer py-2.5 rounded-lg font-silkscreen text-xs uppercase disabled:opacity-60"
+                className="site-deep-btn flex-1 cursor-pointer py-2.5 rounded-lg font-poster text-base tracking-wide uppercase disabled:opacity-60"
               >
                 {saving ? 'Saving...' : editingId ? 'Update Rank' : 'Create Rank'}
               </button>
@@ -518,7 +603,9 @@ export const TuStoreAdminPanel: React.FC = () => {
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-silkscreen text-sm uppercase">{rank.name}</span>
+                      <span className="font-poster text-lg tracking-wide uppercase">
+                        {rank.name}
+                      </span>
                       <span className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-[10px] font-mono">
                         {rank.icon}
                       </span>
@@ -600,7 +687,7 @@ export const TuStoreAdminPanel: React.FC = () => {
               type="text"
               value={orderSearch}
               onChange={(e) => setOrderSearch(e.target.value)}
-              placeholder="Search order ID, username, rank..."
+              placeholder="Search order ID, username, rank, or UTR..."
               className="flex-1 min-w-[200px] rounded-lg border-2 border-zinc-400 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-sm"
             />
             <select
@@ -609,6 +696,7 @@ export const TuStoreAdminPanel: React.FC = () => {
               className="rounded-lg border-2 border-zinc-400 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-sm"
             >
               <option value="all">All Statuses</option>
+              <option value="awaiting_verification">Awaiting Review</option>
               <option value="pending">Pending</option>
               <option value="paid">Paid</option>
               <option value="delivered">Delivered</option>
@@ -625,6 +713,7 @@ export const TuStoreAdminPanel: React.FC = () => {
                   <th className="p-3">Player</th>
                   <th className="p-3">Rank</th>
                   <th className="p-3">Amount</th>
+                  <th className="p-3">Payment Proof / UTR</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Actions</th>
                 </tr>
@@ -632,56 +721,154 @@ export const TuStoreAdminPanel: React.FC = () => {
               <tbody>
                 {orders.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-6 text-center opacity-70">
+                    <td colSpan={7} className="p-6 text-center opacity-70">
                       No matching orders found.
                     </td>
                   </tr>
                 ) : (
-                  orders.map((ord) => (
-                    <tr
-                      key={ord.id}
-                      className="border-b border-zinc-200 dark:border-zinc-800 last:border-0"
-                    >
-                      <td className="p-3 font-mono">{ord.id}</td>
-                      <td className="p-3 font-bold">{ord.username}</td>
-                      <td className="p-3 font-mono">{ord.rankId}</td>
-                      <td className="p-3 font-mono tabular-nums">
-                        {ord.currency} {ord.amount}
-                      </td>
-                      <td className="p-3">
-                        <span className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 font-bold uppercase text-[10px]">
-                          {ord.status}
-                        </span>
-                        {ord.failureCount > 0 && (
-                          <span className="ml-1.5 text-[10px] text-red-600">
-                            ({ord.failureCount}/5 fails)
-                          </span>
+                  orders.map((ord) => {
+                    const isRejecting = rejectingOrderId === ord.id;
+                    const busy = busyOrderId === ord.id;
+                    return (
+                      <React.Fragment key={ord.id}>
+                        <tr className="border-b border-zinc-200 dark:border-zinc-800 last:border-0">
+                          <td className="p-3 font-mono whitespace-nowrap">{ord.id}</td>
+                          <td className="p-3 font-bold">{ord.username}</td>
+                          <td className="p-3 font-mono">{ord.rankId}</td>
+                          <td className="p-3 font-mono tabular-nums whitespace-nowrap">
+                            {ord.currency} {ord.amount}
+                          </td>
+                          <td className="p-3">
+                            {ord.paymentProofRef ? (
+                              <div className="space-y-0.5">
+                                <span className="font-mono font-bold block">
+                                  {ord.paymentProofRef}
+                                </span>
+                                {ord.payerNote && (
+                                  <span className="text-[11px] opacity-70 block max-w-[200px] truncate">
+                                    {ord.payerNote}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="opacity-45">—</span>
+                            )}
+                          </td>
+                          <td className="p-3 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
+                                ord.status === 'delivered' || ord.status === 'paid'
+                                  ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  : ord.status === 'failed' || ord.status === 'revoked'
+                                    ? 'bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-300'
+                                    : ord.paymentReviewStatus === 'awaiting_verification'
+                                      ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-300'
+                                      : 'bg-zinc-200 dark:bg-zinc-800'
+                              }`}
+                            >
+                              {ord.paymentReviewStatus === 'awaiting_verification' &&
+                              ord.status === 'pending'
+                                ? 'Review Payment'
+                                : ord.status}
+                            </span>
+                            {ord.paymentReviewStatus === 'rejected' &&
+                              ord.status === 'pending' && (
+                                <span className="ml-1.5 text-[10px] text-red-600 font-bold uppercase">
+                                  Rejected
+                                </span>
+                              )}
+                            {ord.failureCount > 0 && (
+                              <span className="ml-1.5 text-[10px] text-red-600">
+                                ({ord.failureCount}/5 fails)
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                            {ord.status === 'pending' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleApprovePayment(ord.id)}
+                                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#15803D] text-white text-[10px] font-bold uppercase disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setRejectingOrderId(isRejecting ? null : ord.id);
+                                    setRejectReason('');
+                                  }}
+                                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-600 text-amber-800 dark:text-amber-300 text-[10px] font-bold uppercase disabled:opacity-50"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {ord.status === 'failed' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleRequeueOrder(ord.id)}
+                                className="site-deep-btn cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-bold uppercase disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Requeue
+                              </button>
+                            )}
+                            {ord.status !== 'revoked' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleRevokeOrder(ord.id)}
+                                className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-700 text-white text-[10px] font-bold uppercase disabled:opacity-50"
+                              >
+                                <XCircle className="w-3 h-3" />
+                                Revoke
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                        {isRejecting && (
+                          <tr className="bg-amber-50/70 dark:bg-amber-950/20 border-b border-zinc-200 dark:border-zinc-800">
+                            <td colSpan={7} className="p-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  maxLength={180}
+                                  value={rejectReason}
+                                  onChange={(e) => setRejectReason(e.target.value)}
+                                  placeholder="Reason shown to buyer (e.g., UTR not found in statement)..."
+                                  className="flex-1 min-w-[220px] rounded-lg border border-amber-500 bg-white dark:bg-[#1B1317] px-3 py-1.5 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleRejectPayment(ord.id)}
+                                  className="cursor-pointer px-3 py-1.5 rounded-lg bg-red-700 text-white text-[11px] font-bold uppercase disabled:opacity-50"
+                                >
+                                  Confirm Reject
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectingOrderId(null);
+                                    setRejectReason('');
+                                  }}
+                                  className="cursor-pointer px-3 py-1.5 rounded-lg border border-zinc-400 text-[11px] font-bold uppercase"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                      <td className="p-3 text-right space-x-2 whitespace-nowrap">
-                        {ord.status === 'failed' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRequeueOrder(ord.id)}
-                            className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#24386E] text-white text-[10px] font-bold uppercase"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            Requeue
-                          </button>
-                        )}
-                        {ord.status !== 'revoked' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRevokeOrder(ord.id)}
-                            className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-700 text-white text-[10px] font-bold uppercase"
-                          >
-                            <XCircle className="w-3 h-3" />
-                            Revoke
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                      </React.Fragment>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -700,7 +887,7 @@ export const TuStoreAdminPanel: React.FC = () => {
                 <li key={entry.id} className="p-3.5 flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-0.5">
                     <p className="font-bold">
-                      <span className="font-mono text-[#24386E] dark:text-[#FFC83C]">
+                      <span className="font-mono text-[#15803D] dark:text-emerald-400">
                         {entry.action}
                       </span>{' '}
                       · {entry.actor}

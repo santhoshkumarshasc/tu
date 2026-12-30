@@ -14,6 +14,7 @@ import {
 } from './tuPluginCrypto.js';
 
 export type TuPaymentProvider =
+  | 'tu_pay'
   | 'none'
   | 'razorpay'
   | 'stripe'
@@ -27,6 +28,12 @@ export interface TuRuntimeSettings {
   cosmeticNoticeText: string;
   paymentProvider: TuPaymentProvider;
   allowOrdersWhenCheckoutPending: boolean;
+  gatewayDisplayName: string;
+  gatewayUpiId: string;
+  gatewayPayeeName: string;
+  gatewayQrImageUrl: string;
+  gatewayInstructions: string;
+  gatewaySupportNote: string;
   baseApiUrl: string;
   livePollSeconds: number;
   liveStaleSeconds: number;
@@ -63,6 +70,12 @@ export interface TuPublicConfig {
   paymentProvider: TuPaymentProvider;
   checkoutConfigured: boolean;
   allowOrdersWhenCheckoutPending: boolean;
+  gatewayDisplayName: string;
+  gatewayUpiId: string;
+  gatewayPayeeName: string;
+  gatewayQrImageUrl: string;
+  gatewayInstructions: string;
+  gatewaySupportNote: string;
   livePollSeconds: number;
   liveStaleSeconds: number;
   storePageTitle: string;
@@ -79,8 +92,15 @@ export const DEFAULT_TU_RUNTIME_SETTINGS: TuRuntimeSettings = {
   defaultCurrency: 'INR',
   cosmeticNoticeText:
     'All ranks are strictly cosmetic (chat prefixes, supporter badge, and card flair). No gameplay advantages are sold. Prices are enforced strictly by the server.',
-  paymentProvider: 'none',
+  paymentProvider: 'tu_pay',
   allowOrdersWhenCheckoutPending: true,
+  gatewayDisplayName: 'Tamil Ulagam Direct Pay',
+  gatewayUpiId: '',
+  gatewayPayeeName: 'Tamil Ulagam SMP',
+  gatewayQrImageUrl: '',
+  gatewayInstructions:
+    'Scan the QR code or pay using the UPI ID with the exact amount shown. Enter your 12-digit UTR / Transaction ID below so staff can verify and activate your cosmetic rank.',
+  gatewaySupportNote: 'Need help with a payment? Share your Order ID with staff on Discord.',
   baseApiUrl: 'https://tamilulagamsmp.fun',
   livePollSeconds: 10,
   liveStaleSeconds: 30,
@@ -97,6 +117,7 @@ export const DEFAULT_TU_RUNTIME_SETTINGS: TuRuntimeSettings = {
 };
 
 export type TuOrderStatus = 'pending' | 'paid' | 'delivered' | 'failed' | 'revoked';
+export type TuPaymentReviewStatus = 'none' | 'awaiting_verification' | 'approved' | 'rejected';
 
 export interface TuRankRecord {
   id: string;
@@ -137,6 +158,11 @@ export interface TuOrderRecord {
   currency: string;
   status: TuOrderStatus;
   providerRef: string | null;
+  paymentReviewStatus?: TuPaymentReviewStatus;
+  paymentProofRef?: string | null;
+  payerNote?: string | null;
+  paymentSubmittedAt?: string | null;
+  paymentReviewReason?: string | null;
   webhookEvents: string[];
   failureCount: number;
   lastFailureReason: string | null;
@@ -358,8 +384,12 @@ export class TuPluginStore {
   }
 
   isCheckoutConfigured(): boolean {
+    const s = this.getSettings();
+    if (s.paymentProvider === 'tu_pay') {
+      return Boolean(s.gatewayUpiId.trim() || s.gatewayQrImageUrl.trim());
+    }
     return (
-      this.data.settings.paymentProvider !== 'none' &&
+      s.paymentProvider !== 'none' &&
       this.getEffectivePaymentWebhookSecret().length >= 12
     );
   }
@@ -373,6 +403,12 @@ export class TuPluginStore {
       paymentProvider: s.paymentProvider,
       checkoutConfigured: this.isCheckoutConfigured(),
       allowOrdersWhenCheckoutPending: s.allowOrdersWhenCheckoutPending,
+      gatewayDisplayName: s.gatewayDisplayName,
+      gatewayUpiId: s.gatewayUpiId,
+      gatewayPayeeName: s.gatewayPayeeName,
+      gatewayQrImageUrl: s.gatewayQrImageUrl,
+      gatewayInstructions: s.gatewayInstructions,
+      gatewaySupportNote: s.gatewaySupportNote,
       livePollSeconds: s.livePollSeconds,
       liveStaleSeconds: s.liveStaleSeconds,
       storePageTitle: s.storePageTitle,
@@ -798,6 +834,11 @@ export class TuPluginStore {
       currency: rank.currency,
       status: 'pending',
       providerRef: null,
+      paymentReviewStatus: 'none',
+      paymentProofRef: null,
+      payerNote: null,
+      paymentSubmittedAt: null,
+      paymentReviewReason: null,
       webhookEvents: [],
       failureCount: 0,
       lastFailureReason: null,
@@ -810,6 +851,111 @@ export class TuPluginStore {
     this.data.orders.unshift(order);
     this.save();
     return { ok: true, order, rank };
+  }
+
+  /**
+   * Self-hosted Tamil Ulagam Payment Gateway proof submission.
+   * Rejects duplicate UTR/transaction references and never marks orders paid directly.
+   */
+  submitOwnGatewayProof(params: {
+    orderId: string;
+    transactionRef: string;
+    payerNote?: string;
+  }): { ok: true; order: TuOrderRecord } | { ok: false; status: number; error: string } {
+    const order = this.getOrderById(params.orderId);
+    if (!order) return { ok: false, status: 404, error: 'Order not found.' };
+    if (order.status !== 'pending') {
+      return {
+        ok: false,
+        status: 409,
+        error: `Cannot submit payment proof for order in status "${order.status}".`,
+      };
+    }
+    const cleanRef = params.transactionRef.trim().replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9._-]{6,64}$/.test(cleanRef)) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Enter a valid UTR / Transaction ID (6–64 letters or digits).',
+      };
+    }
+    const duplicate = this.data.orders.find(
+      (o) =>
+        o.id !== order.id &&
+        o.paymentProofRef &&
+        o.paymentProofRef.toLowerCase() === cleanRef.toLowerCase() &&
+        o.paymentReviewStatus !== 'rejected'
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'This Transaction ID has already been submitted on another order.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    order.paymentProofRef = cleanRef;
+    order.payerNote = (params.payerNote || '').trim().slice(0, 160) || null;
+    order.paymentReviewStatus = 'awaiting_verification';
+    order.paymentReviewReason = null;
+    order.paymentSubmittedAt = nowIso;
+    order.updatedAt = nowIso;
+    this.save();
+    return { ok: true, order };
+  }
+
+  adminApproveOrderPayment(
+    orderId: string,
+    actor: string
+  ): { ok: true; order: TuOrderRecord } | { ok: false; status: number; error: string } {
+    const order = this.getOrderById(orderId);
+    if (!order) return { ok: false, status: 404, error: 'Order not found.' };
+    if (order.status !== 'pending') {
+      return { ok: false, status: 409, error: `Order is already "${order.status}".` };
+    }
+    const eventId = `tu_pay_approve_${order.id}_${Date.now()}`;
+    const applied = this.applyVerifiedWebhookEvent({
+      eventId,
+      orderId: order.id,
+      type: 'payment.paid',
+      providerRef: order.paymentProofRef || `manual_${actor.slice(0, 24)}`,
+      amountMatchesServer: true,
+    });
+    if (!applied.ok) return applied;
+    applied.order.paymentReviewStatus = 'approved';
+    applied.order.paymentReviewReason = null;
+    this.appendAudit({
+      actor,
+      action: 'order.payment_approved',
+      targetType: 'order',
+      targetId: order.id,
+      detail: `Approved payment for ${order.username} (${order.currency} ${order.amount}, ref=${order.paymentProofRef || 'manual'})`,
+    });
+    return { ok: true, order: applied.order };
+  }
+
+  adminRejectOrderPayment(
+    orderId: string,
+    actor: string,
+    reason?: string
+  ): { ok: true; order: TuOrderRecord } | { ok: false; status: number; error: string } {
+    const order = this.getOrderById(orderId);
+    if (!order) return { ok: false, status: 404, error: 'Order not found.' };
+    if (order.status !== 'pending') {
+      return { ok: false, status: 409, error: `Cannot reject payment for order in status "${order.status}".` };
+    }
+    order.paymentReviewStatus = 'rejected';
+    order.paymentReviewReason = (reason || 'Payment reference could not be verified.').trim().slice(0, 180);
+    order.updatedAt = new Date().toISOString();
+    this.appendAudit({
+      actor,
+      action: 'order.payment_rejected',
+      targetType: 'order',
+      targetId: order.id,
+      detail: `Rejected payment for ${order.username}: ${order.paymentReviewReason}`,
+    });
+    return { ok: true, order };
   }
 
   getOrderById(orderId: string): TuOrderRecord | null {
@@ -983,13 +1129,20 @@ export class TuPluginStore {
     const st = (params.status || '').trim().toLowerCase();
     return this.data.orders
       .filter((o) => {
-        if (st && st !== 'all' && o.status !== st) return false;
+        if (st && st !== 'all') {
+          if (st === 'awaiting_verification') {
+            if (o.paymentReviewStatus !== 'awaiting_verification') return false;
+          } else if (o.status !== st) {
+            return false;
+          }
+        }
         if (q) {
           return (
             o.id.toLowerCase().includes(q) ||
             o.username.toLowerCase().includes(q) ||
             o.rankId.toLowerCase().includes(q) ||
-            o.minecraftUuid.toLowerCase().includes(q)
+            o.minecraftUuid.toLowerCase().includes(q) ||
+            (o.paymentProofRef || '').toLowerCase().includes(q)
           );
         }
         return true;

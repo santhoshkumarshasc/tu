@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Crown, Heart, Server, Users, Activity } from 'lucide-react';
+import { Activity, Crown, Heart, Server, Users } from 'lucide-react';
 import { useTuPublicConfig } from '../hooks/useTuPublicConfig';
 
 interface LiveTopEntry {
@@ -50,11 +50,9 @@ export const LiveServerStatusStrip: React.FC<{
         const res = await fetch('/api/live', { cache: 'no-store' });
         if (!res.ok) return;
         const json = (await res.json()) as LiveSnapshotResponse;
-        if (active) {
-          setData(json);
-        }
+        if (active) setData(json);
       } catch {
-        // Leave last known snapshot; staleness check flips UI to Offline after threshold
+        // Keep last known snapshot; staleness check flips UI to Offline after threshold
       } finally {
         if (active) setLoading(false);
       }
@@ -77,138 +75,136 @@ export const LiveServerStatusStrip: React.FC<{
   const updatedAtMs = data?.updatedAt ? Date.parse(data.updatedAt) : NaN;
   const isLive = Number.isFinite(updatedAtMs) && nowMs - updatedAtMs <= staleMs;
 
-  // Order strictly 2 - 1 - 3 as requested
-  const top3Ordered = [2, 1, 3].map((pos) => {
-    const found = data?.top3?.find((entry) => entry.position === pos) || null;
-    return { pos, entry: found };
-  });
+  // Top 3 ordered strictly 2 - 1 - 3
+  const top3Ordered = [2, 1, 3].map((pos) => ({
+    pos,
+    entry: data?.top3?.find((entry) => entry.position === pos) || null,
+  }));
   const hasTop3 = Boolean(data?.top3 && data.top3.length > 0);
   const supporters = data?.supporters || [];
 
   return (
-    <section
-      aria-label="Live Server Status"
-      className="site-container mt-10 sm:mt-14"
-    >
-      <div className="tu-panel rounded-2xl overflow-hidden">
-        {/* Wood Header Bar */}
-        <div className="tu-wood-bar px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <section aria-label="Live Server Status" className="site-container mt-12 sm:mt-16">
+      <div className="bg-white border site-ink-soft-border site-card-radius site-shadow-card overflow-hidden">
+        {/* Website Theme Header Band */}
+        <div className="site-header-bg text-white px-5 sm:px-7 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Server className="w-4 h-4 text-[#FFC83C]" />
-            <h2 className="font-silkscreen text-xs sm:text-sm tracking-wide uppercase">
+            <Server className="w-5 h-5 site-on-dark-accent" />
+            <h2 className="font-poster text-xl sm:text-2xl font-extrabold uppercase tracking-wider">
               Live Server Status
             </h2>
           </div>
 
           <div className="flex items-center gap-3">
             <span
-              className={`inline-flex items-center gap-2 px-3 py-1 rounded-md border-2 border-[#341E10] text-xs font-silkscreen ${
-                isLive
-                  ? 'bg-[#15803D] text-white'
-                  : 'bg-[#341E10] text-[#E0E4EC]'
+              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider ${
+                isLive ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/50' : 'bg-white/10 text-white/80 border border-white/20'
               }`}
             >
               <span
-                className={`w-2.5 h-2.5 rounded-full ${
-                  isLive ? 'bg-[#4ADE80]' : 'bg-zinc-400'
-                }`}
+                className={`w-2 h-2 rounded-full ${isLive ? 'bg-emerald-400' : 'bg-zinc-400'}`}
               />
-              {isLive ? 'LIVE' : 'OFFLINE'}
+              {isLive ? 'Live' : 'Offline'}
             </span>
             {data?.updatedAt && (
-              <span className="hidden sm:inline text-[11px] font-mono text-[#FFC83C]/90">
-                Updated {new Date(data.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              <span className="hidden sm:inline text-[11px] font-mono site-on-dark-muted tabular-nums">
+                Updated{' '}
+                {new Date(data.updatedAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
               </span>
             )}
           </div>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-6">
+        <div className="p-5 sm:p-7 space-y-6">
           {/* Metrics Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-            <div className="rounded-xl bg-white/80 dark:bg-[#341E10]/70 border-2 border-[#341E10] dark:border-[#FFC83C]/50 p-3 sm:p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#684022] dark:text-[#FFC83C]">
-                <Users className="w-3.5 h-3.5" />
+            <div className="site-surface-bg border site-ink-soft-border rounded-2xl p-4">
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider site-ink-muted">
+                <Users className="w-3.5 h-3.5 site-accent-text" />
                 Players Online
               </div>
-              <p className="mt-1.5 font-silkscreen text-xl sm:text-2xl tabular-nums text-[#341E10] dark:text-white">
+              <p className="mt-1 font-poster text-3xl sm:text-4xl font-extrabold tabular-nums site-ink-text leading-none">
                 {loading ? '—' : isLive ? `${data?.online ?? 0}` : '0'}
-                <span className="text-xs sm:text-sm opacity-70">
+                <span className="text-lg font-bold site-ink-muted">
                   /{data?.maxPlayers ?? 0}
                 </span>
               </p>
             </div>
 
-            <div className="rounded-xl bg-white/80 dark:bg-[#341E10]/70 border-2 border-[#341E10] dark:border-[#FFC83C]/50 p-3 sm:p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#684022] dark:text-[#FFC83C]">
-                <Activity className="w-3.5 h-3.5" />
+            <div className="site-surface-bg border site-ink-soft-border rounded-2xl p-4">
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider site-ink-muted">
+                <Activity className="w-3.5 h-3.5 site-accent-text" />
                 Server TPS
               </div>
-              <p className="mt-1.5 font-silkscreen text-xl sm:text-2xl tabular-nums text-[#24386E] dark:text-[#FFC83C]">
+              <p className="mt-1 font-poster text-3xl sm:text-4xl font-extrabold tabular-nums site-accent-text leading-none">
                 {loading || !isLive || data?.tps == null ? '—' : data.tps.toFixed(1)}
               </p>
             </div>
 
-            <div className="rounded-xl bg-white/80 dark:bg-[#341E10]/70 border-2 border-[#341E10] dark:border-[#FFC83C]/50 p-3 sm:p-4 col-span-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="site-surface-bg border site-ink-soft-border rounded-2xl p-4 col-span-2 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#684022] dark:text-[#FFC83C]">
-                  <Heart className="w-3.5 h-3.5" />
+                <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider site-ink-muted">
+                  <Heart className="w-3.5 h-3.5 site-accent-text" />
                   Supporters
                 </div>
-                <p className="mt-1 text-xs sm:text-sm font-medium text-[#341E10]/85 dark:text-[#E0E4EC]/85">
+                <p className="mt-1 text-sm font-semibold site-ink-text">
                   {supporters.length > 0
                     ? `${supporters.length} active supporter${supporters.length === 1 ? '' : 's'}`
-                    : 'No supporter snapshot received yet'}
+                    : 'No supporter snapshot synced yet'}
                 </p>
               </div>
-              {onOpenStore && (
+              {onOpenStore && pubCfg.storeEnabled && (
                 <button
                   type="button"
                   onClick={onOpenStore}
-                  className="tu-gold-btn cursor-pointer px-4 py-2 rounded-lg font-silkscreen text-[11px] uppercase transition-transform"
+                  className="site-deep-btn cursor-pointer px-5 py-2.5 rounded-full text-xs font-extrabold uppercase tracking-wider transition-all"
                 >
-                  Rank Store
+                  Open Rank Store
                 </button>
               )}
             </div>
           </div>
 
-          {/* Top 3 Podium (Strict Order: 2 - 1 - 3) */}
+          {/* Top 3 Podium (2 - 1 - 3 order) */}
           {hasTop3 && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-silkscreen text-xs sm:text-sm uppercase text-[#684022] dark:text-[#FFC83C] flex items-center gap-2">
-                  <Crown className="w-4 h-4" />
+                <h3 className="font-poster text-xl sm:text-2xl font-extrabold uppercase tracking-wide site-ink-text flex items-center gap-2">
+                  <Crown className="w-5 h-5 text-amber-500" />
                   Top 3 Players
                 </h3>
                 {onOpenLeaderboard && (
                   <button
                     type="button"
                     onClick={onOpenLeaderboard}
-                    className="cursor-pointer text-xs font-bold uppercase text-[#24386E] dark:text-[#FFC83C] hover:underline"
+                    className="cursor-pointer text-xs font-extrabold uppercase tracking-wider site-accent-text hover:underline"
                   >
                     Full Leaderboard →
                   </button>
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-2 sm:gap-4 items-end">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-4 items-end">
                 {top3Ordered.map(({ pos, entry }) => {
                   const isFirst = pos === 1;
-                  const pedestalBg =
+                  const pedestalClass =
                     pos === 1
-                      ? 'bg-[#FFC83C] text-[#341E10]'
+                      ? 'lb-pedestal-1 text-amber-950'
                       : pos === 2
-                      ? 'bg-white text-[#341E10]'
-                      : 'bg-[#684022] text-[#FFF8EC]';
+                      ? 'lb-pedestal-2 site-ink-text'
+                      : 'lb-pedestal-3 text-orange-950';
                   return (
                     <div
                       key={pos}
-                      className={`rounded-xl border-2 border-[#341E10] dark:border-[#FFC83C]/60 p-2.5 sm:p-4 text-center flex flex-col items-center justify-end ${pedestalBg} ${
-                        isFirst ? 'min-h-[152px] sm:min-h-[176px]' : 'min-h-[124px] sm:min-h-[144px]'
+                      className={`rounded-2xl border site-ink-soft-border p-3 sm:p-4 text-center flex flex-col items-center justify-end ${pedestalClass} ${
+                        isFirst ? 'min-h-[156px] sm:min-h-[180px]' : 'min-h-[126px] sm:min-h-[146px]'
                       }`}
                     >
-                      <span className="font-silkscreen text-[10px] sm:text-xs opacity-85">
+                      <span className="text-[11px] font-extrabold uppercase tracking-widest opacity-80">
                         #{pos}
                       </span>
                       {entry ? (
@@ -216,16 +212,16 @@ export const LiveServerStatusStrip: React.FC<{
                           <img
                             src={mcHeadUrl(entry.uuid, entry.name)}
                             alt={entry.name}
-                            className={`mt-1.5 rounded-lg border-2 border-[#341E10] bg-black/10 ${
+                            className={`mt-1.5 rounded-xl border-2 border-black/15 bg-white shadow-sm ${
                               isFirst ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-9 h-9 sm:w-11 sm:h-11'
                             }`}
                             loading="lazy"
                           />
-                          <p className="mt-1.5 font-bold text-[11px] sm:text-sm truncate max-w-full">
+                          <p className="mt-1.5 font-extrabold text-xs sm:text-sm truncate max-w-full">
                             {entry.name}
                           </p>
                           {entry.value !== null && entry.value !== undefined && (
-                            <p className="font-mono text-[10px] sm:text-xs opacity-85 tabular-nums">
+                            <p className="font-mono text-[11px] sm:text-xs font-semibold opacity-80 tabular-nums">
                               {entry.value}
                             </p>
                           )}
@@ -243,14 +239,14 @@ export const LiveServerStatusStrip: React.FC<{
           {/* Supporters Chips */}
           {supporters.length > 0 && (
             <div className="space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#684022] dark:text-[#FFC83C]">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider site-ink-muted">
                 Community Supporters
               </p>
               <div className="flex flex-wrap gap-2">
                 {supporters.map((sup, idx) => (
                   <span
                     key={`${sup.name}-${idx}`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/90 dark:bg-[#341E10] border-2 border-[#341E10] dark:border-[#FFC83C]/50 text-xs font-bold"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full site-surface-bg border site-ink-soft-border text-xs font-bold site-ink-text"
                   >
                     <img
                       src={mcHeadUrl(sup.uuid, sup.name)}

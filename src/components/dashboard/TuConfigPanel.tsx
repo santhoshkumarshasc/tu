@@ -8,11 +8,13 @@ import {
   ShieldCheck,
   Sliders,
   Trash2,
+  Upload,
   Wallet,
 } from 'lucide-react';
 import { auth } from '../../firebase';
 
 type PaymentProvider =
+  | 'tu_pay'
   | 'none'
   | 'razorpay'
   | 'stripe'
@@ -45,6 +47,12 @@ interface RuntimeSettings {
   cosmeticNoticeText: string;
   paymentProvider: PaymentProvider;
   allowOrdersWhenCheckoutPending: boolean;
+  gatewayDisplayName: string;
+  gatewayUpiId: string;
+  gatewayPayeeName: string;
+  gatewayQrImageUrl: string;
+  gatewayInstructions: string;
+  gatewaySupportNote: string;
   baseApiUrl: string;
   livePollSeconds: number;
   liveStaleSeconds: number;
@@ -170,6 +178,32 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
     } catch {
       // Clipboard unavailable
     }
+  };
+
+  const handleQrFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !settings) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setNotice({ kind: 'err', text: 'QR code image must be a PNG, JPG, or WEBP file.' });
+      return;
+    }
+    if (file.size > 250 * 1024) {
+      setNotice({ kind: 'err', text: 'QR code image must be smaller than 250 KB.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (result.startsWith('data:image/')) {
+        setSettings((prev) => (prev ? { ...prev, gatewayQrImageUrl: result } : prev));
+        setNotice({ kind: 'ok', text: 'QR code loaded. Click "Save All Configuration" to publish it.' });
+      }
+    };
+    reader.onerror = () => {
+      setNotice({ kind: 'err', text: 'Could not read the selected QR image file.' });
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSaveSettingsAndSecrets = async (e: React.FormEvent) => {
@@ -306,9 +340,9 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
       )}
 
       {revealedOnce && (
-        <div className="rounded-xl border-2 border-[#FFC83C] bg-[#341E10] text-white p-4 space-y-2">
+        <div className="rounded-xl border-2 site-ink-border site-header-bg text-white p-4 space-y-2 shadow-sm">
           <div className="flex items-center justify-between gap-2">
-            <p className="font-silkscreen text-xs text-[#FFC83C] uppercase">
+            <p className="font-poster text-sm tracking-wide uppercase">
               Copy New {revealedOnce.label} (Shown Once)
             </p>
             <button
@@ -320,13 +354,13 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="flex-1 min-w-[200px] rounded bg-black/40 px-3 py-2 text-xs font-mono break-all select-all">
+            <code className="flex-1 min-w-[200px] rounded-lg bg-black/30 px-3 py-2 text-xs font-mono break-all select-all">
               {revealedOnce.value}
             </code>
             <button
               type="button"
               onClick={() => void copyText('revealed', revealedOnce.value)}
-              className="tu-gold-btn cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase"
+              className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white text-[#052E16] text-xs font-extrabold uppercase hover:opacity-90"
             >
               {copiedKey === 'revealed' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {copiedKey === 'revealed' ? 'Copied' : 'Copy'}
@@ -338,14 +372,14 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
       {/* SECTION 1: SECRETS & SECURITY KEYS */}
       <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-silkscreen text-sm uppercase flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-[#684022] dark:text-[#FFC83C]" />
+          <h3 className="font-poster text-lg tracking-wide uppercase flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#15803D] dark:text-emerald-400" />
             Plugin, ID &amp; Security Secrets
           </h3>
           <button
             type="button"
             onClick={() => void loadConfig()}
-            className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-400 text-[11px] font-bold uppercase"
+            className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-400 dark:border-zinc-600 text-[11px] font-bold uppercase"
           >
             <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -401,7 +435,7 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
                       type="button"
                       disabled={busyKey === meta.generatable}
                       onClick={() => void handleGenerate(meta.generatable!, meta.label)}
-                      className="cursor-pointer px-3 py-2 rounded-lg bg-[#24386E] text-white text-[11px] font-bold uppercase disabled:opacity-60"
+                      className="site-deep-btn cursor-pointer px-3.5 py-2 rounded-lg text-[11px] font-bold uppercase disabled:opacity-60"
                     >
                       Generate
                     </button>
@@ -425,20 +459,26 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
       </section>
 
       {/* SECTION 2: PAYMENT PROVIDER & STORE CONFIG */}
-      <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4">
+      <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-silkscreen text-sm uppercase flex items-center gap-2">
-            <Wallet className="w-4 h-4 text-[#684022] dark:text-[#FFC83C]" />
-            Store &amp; Payment Provider
+          <h3 className="font-poster text-lg tracking-wide uppercase flex items-center gap-2">
+            <Wallet className="w-4 h-4 text-[#15803D] dark:text-emerald-400" />
+            Store &amp; Payment Gateway
           </h3>
           <span
-            className={`px-2.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
               checkoutConfigured
-                ? 'bg-emerald-100 text-emerald-900'
+                ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-300'
                 : 'bg-zinc-200 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200'
             }`}
           >
-            {checkoutConfigured ? 'Webhook Ready' : 'Reserve Mode'}
+            {checkoutConfigured
+              ? settings.paymentProvider === 'tu_pay'
+                ? 'Direct Pay Ready'
+                : 'Webhook Ready'
+              : settings.paymentProvider === 'tu_pay'
+                ? 'Add UPI ID or QR'
+                : 'Reserve Mode'}
           </span>
         </div>
 
@@ -452,6 +492,7 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
               }
               className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#271C21] px-3 py-2 text-sm"
             >
+              <option value="tu_pay">Tamil Ulagam Direct Pay (Own Gateway)</option>
               <option value="none">None (Reserve Orders Only)</option>
               <option value="razorpay">Razorpay</option>
               <option value="stripe">Stripe</option>
@@ -483,27 +524,184 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
               className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
             />
           </div>
+        </div>
 
-          <div className="sm:col-span-2 lg:col-span-3">
-            <label className="block text-[11px] font-bold uppercase mb-1">
-              Verified Webhook Endpoint
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <code className="flex-1 min-w-[220px] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono break-all">
-                {webhookUrl}
-              </code>
-              <button
-                type="button"
-                onClick={() => void copyText('webhook', webhookUrl)}
-                className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-400 text-[11px] font-bold uppercase"
-              >
-                {copiedKey === 'webhook' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedKey === 'webhook' ? 'Copied' : 'Copy URL'}
-              </button>
+        {/* Own Payment Gateway (tu_pay) Setup */}
+        <div className="rounded-xl border-2 border-emerald-700/25 dark:border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold uppercase text-[#052E16] dark:text-emerald-300">
+                Tamil Ulagam Direct Pay Settings
+              </p>
+              <p className="text-[11px] opacity-75">
+                Buyers pay via your UPI ID or QR code and submit their UTR / Transaction ID for
+                staff approval in the Orders tab. Orders are never marked paid automatically by the
+                buyer.
+              </p>
             </div>
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold uppercase mb-1">Gateway Name</label>
+              <input
+                type="text"
+                maxLength={60}
+                value={settings.gatewayDisplayName}
+                onChange={(e) =>
+                  setSettings({ ...settings, gatewayDisplayName: e.target.value })
+                }
+                placeholder="Tamil Ulagam Direct Pay"
+                className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase mb-1">UPI ID</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={settings.gatewayUpiId}
+                onChange={(e) => setSettings({ ...settings, gatewayUpiId: e.target.value })}
+                placeholder="tamilulagam@upi"
+                className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-sm font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase mb-1">Payee Name</label>
+              <input
+                type="text"
+                maxLength={80}
+                value={settings.gatewayPayeeName}
+                onChange={(e) => setSettings({ ...settings, gatewayPayeeName: e.target.value })}
+                placeholder="Tamil Ulagam SMP"
+                className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-8 space-y-2">
+              <label className="block text-[11px] font-bold uppercase">
+                QR Code Image (HTTPS URL or Upload PNG/JPG/WEBP under 250 KB)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={
+                    settings.gatewayQrImageUrl.startsWith('data:image/')
+                      ? ''
+                      : settings.gatewayQrImageUrl
+                  }
+                  onChange={(e) =>
+                    setSettings({ ...settings, gatewayQrImageUrl: e.target.value.trim() })
+                  }
+                  placeholder={
+                    settings.gatewayQrImageUrl.startsWith('data:image/')
+                      ? 'Uploaded image stored — paste HTTPS URL to replace'
+                      : 'https://example.com/upi-qr.png'
+                  }
+                  className="flex-1 min-w-[200px] rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-xs font-mono"
+                />
+                <label className="site-deep-btn cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[11px] font-bold uppercase">
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload QR
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleQrFileUpload}
+                    className="sr-only"
+                  />
+                </label>
+                {settings.gatewayQrImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setSettings({ ...settings, gatewayQrImageUrl: '' })}
+                    className="cursor-pointer inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-red-400 text-red-700 dark:text-red-400 text-[11px] font-bold uppercase"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] opacity-70">
+                Even without a QR image, entering your UPI ID enables instant copy &amp; mobile UPI
+                deep-link checkout.
+              </p>
+            </div>
+
+            <div className="lg:col-span-4 flex items-center justify-center">
+              {settings.gatewayQrImageUrl ? (
+                <div className="bg-white border-2 border-zinc-300 rounded-xl p-2 shadow-sm">
+                  <img
+                    src={settings.gatewayQrImageUrl}
+                    alt="Payment QR preview"
+                    className="w-28 h-28 object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-28 h-28 rounded-xl border-2 border-dashed border-zinc-400 dark:border-zinc-600 flex items-center justify-center text-[10px] font-bold uppercase opacity-60 text-center px-2">
+                  No QR Uploaded
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold uppercase mb-1">
+                Payment Instructions
+              </label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={settings.gatewayInstructions}
+                onChange={(e) =>
+                  setSettings({ ...settings, gatewayInstructions: e.target.value })
+                }
+                className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase mb-1">Support Note</label>
+              <textarea
+                rows={2}
+                maxLength={240}
+                value={settings.gatewaySupportNote}
+                onChange={(e) =>
+                  setSettings({ ...settings, gatewaySupportNote: e.target.value })
+                }
+                className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#1B1317] px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4">
+          {settings.paymentProvider !== 'tu_pay' && (
+            <div>
+              <label className="block text-[11px] font-bold uppercase mb-1">
+                Verified Webhook Endpoint
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <code className="flex-1 min-w-[220px] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono break-all">
+                  {webhookUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyText('webhook', webhookUrl)}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-400 text-[11px] font-bold uppercase"
+                >
+                  {copiedKey === 'webhook' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedKey === 'webhook' ? 'Copied' : 'Copy URL'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div>
             <label className="block text-[11px] font-bold uppercase mb-1">
               Cosmetic-Only Notice Text
             </label>
@@ -540,8 +738,8 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
 
       {/* SECTION 3: LIVE STATUS, RATE LIMITS & NAV TOGGLES */}
       <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4">
-        <h3 className="font-silkscreen text-sm uppercase flex items-center gap-2">
-          <Sliders className="w-4 h-4 text-[#684022] dark:text-[#FFC83C]" />
+        <h3 className="font-poster text-lg tracking-wide uppercase flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-[#15803D] dark:text-emerald-400" />
           Live Status, Limits &amp; Page Controls
         </h3>
 
@@ -696,7 +894,7 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
         <button
           type="submit"
           disabled={saving}
-          className="tu-gold-btn cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-xl font-silkscreen text-xs uppercase disabled:opacity-60 transition-transform"
+          className="site-deep-btn cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-xl font-poster text-base tracking-wide uppercase disabled:opacity-60 transition-transform"
         >
           <Save className="w-4 h-4" />
           {saving ? 'Saving...' : 'Save All Configuration'}

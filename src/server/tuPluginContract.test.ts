@@ -459,3 +459,120 @@ test('admin panel config persists settings, masks secrets, hashes passwords, and
     cleanup();
   }
 });
+
+test('own payment gateway (tu_pay) enforces proof review, blocks duplicate UTRs, and queues approved orders', () => {
+  const { store, cleanup } = createTempStore();
+  try {
+    assert.equal(store.getPublicConfig().paymentProvider, 'tu_pay');
+    assert.equal(store.isCheckoutConfigured(), false);
+
+    // Configuring UPI ID enables direct pay checkout
+    store.updateAdminConfig(
+      {
+        settings: {
+          paymentProvider: 'tu_pay',
+          gatewayDisplayName: 'Tamil Ulagam Direct Pay',
+          gatewayUpiId: 'tamilulagam@upi',
+          gatewayPayeeName: 'Tamil Ulagam SMP',
+        },
+      },
+      'admin@example.com'
+    );
+    assert.equal(store.isCheckoutConfigured(), true);
+    assert.equal(store.getPublicConfig().gatewayUpiId, 'tamilulagam@upi');
+
+    store.upsertRank(
+      {
+        id: 'hero',
+        name: 'Hero Cosmetic',
+        price: 299,
+        currency: 'INR',
+        perks: ['Cosmetic tag'],
+        icon: 'tu:rank_2',
+        luckpermsGroup: 'tu_hero',
+        prefix: '[HERO]',
+        active: true,
+      },
+      'admin'
+    );
+    store.upsertCards(
+      [
+        {
+          uuid: '55555555-5555-4555-8555-555555555555',
+          name: 'DirectBuyer',
+          id: 'TU-5005',
+          rank: 'Member',
+          joined: '30 Dec 2026',
+          playtime: '8h 20m',
+          discordLinked: true,
+          supporter: false,
+          stats: { kills: 2, deaths: 1, kd: 2, blocks: 900, mobs: 15, balance: 150, lastSeen: 'now' },
+          statsHidden: false,
+          profileHidden: false,
+          revoked: false,
+          warps: [],
+          social: [],
+        },
+      ],
+      TEST_PEPPER
+    );
+
+    const o1 = store.createPendingOrder({ username: 'DirectBuyer', rankId: 'hero' });
+    const o2 = store.createPendingOrder({ username: 'DirectBuyer', rankId: 'hero' });
+    assert.equal(o1.ok && o2.ok, true);
+    if (!o1.ok || !o2.ok) return;
+
+    // Invalid short UTR rejected
+    const badProof = store.submitOwnGatewayProof({ orderId: o1.order.id, transactionRef: '123' });
+    assert.equal(badProof.ok, false);
+    if (!badProof.ok) assert.equal(badProof.status, 400);
+
+    // Valid proof keeps order pending (buyer cannot mark paid)
+    const goodProof = store.submitOwnGatewayProof({
+      orderId: o1.order.id,
+      transactionRef: '412345678901',
+      payerNote: 'Paid via GPay',
+    });
+    assert.equal(goodProof.ok, true);
+    if (!goodProof.ok) return;
+    assert.equal(goodProof.order.status, 'pending');
+    assert.equal(goodProof.order.paymentReviewStatus, 'awaiting_verification');
+    assert.equal(store.listPluginOrders(['paid']).length, 0);
+
+    // Duplicate UTR on another order rejected with 409
+    const dupProof = store.submitOwnGatewayProof({
+      orderId: o2.order.id,
+      transactionRef: '412345678901',
+    });
+    assert.equal(dupProof.ok, false);
+    if (!dupProof.ok) assert.equal(dupProof.status, 409);
+
+    // Admin rejection marks rejected and frees the UTR
+    const rejected = store.adminRejectOrderPayment(o1.order.id, 'admin', 'UTR mismatch');
+    assert.equal(rejected.ok, true);
+    if (rejected.ok) {
+      assert.equal(rejected.order.status, 'pending');
+      assert.equal(rejected.order.paymentReviewStatus, 'rejected');
+    }
+    const retryProof = store.submitOwnGatewayProof({
+      orderId: o1.order.id,
+      transactionRef: '412345678909',
+    });
+    assert.equal(retryProof.ok, true);
+
+    // Admin approval marks paid and queues for plugin delivery
+    const approved = store.adminApproveOrderPayment(o1.order.id, 'admin@example.com');
+    assert.equal(approved.ok, true);
+    if (approved.ok) {
+      assert.equal(approved.order.status, 'paid');
+      assert.equal(approved.order.paymentReviewStatus, 'approved');
+    }
+    assert.equal(store.listPluginOrders(['paid']).length, 1);
+    assert.equal(
+      store.listAuditLogs().some((l) => l.action === 'order.payment_approved'),
+      true
+    );
+  } finally {
+    cleanup();
+  }
+});
