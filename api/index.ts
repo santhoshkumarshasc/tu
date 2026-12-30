@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes.js';
 import { registerVotingRoutes } from '../src/server/votingRoutes.js';
+import { registerTuPluginRoutes } from '../src/server/tuPluginRoutes.js';
 import { getVotingStoreSnapshotForExport } from '../src/server/votingStore.js';
 import {
   discordBotPresence,
@@ -2978,22 +2979,52 @@ export function createApiApp(): express.Express {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
+  const isProduction = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    const scriptSrc = isProduction
+      ? "'self' https://apis.google.com https://www.gstatic.com"
+      : "'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com";
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        `script-src ${scriptSrc}`,
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        "img-src 'self' data: blob: https://mc-heads.net https://*.googleusercontent.com https://cdn.discordapp.com https://crafatar.com https://minotar.net https:",
+        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://mc-heads.net https://discord.com",
+        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+        "object-src 'none'",
+        "base-uri 'self'",
+      ].join('; ')
+    );
     next();
   });
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(
+    express.json({
+      limit: '4mb',
+      verify: (req, _res, buf) => {
+        const url = (req as express.Request).originalUrl || '';
+        if (url.startsWith('/api/plugin/') || url.startsWith('/api/store/webhook')) {
+          (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+        }
+      },
+    })
+  );
   app.use(cookieParser());
 
   const generalApiLimiter = createRateLimiter(120, 60_000);
   const pluginApiLimiter = createRateLimiter(1200, 60_000);
   const publicEmailLimiter = createRateLimiter(10, 15 * 60_000);
   app.use('/api/minecraft/', pluginApiLimiter);
+  app.use('/api/plugin/', pluginApiLimiter);
   app.use('/api/', (req, res, next) => {
-    if (req.path.startsWith('/minecraft/')) {
+    if (req.path.startsWith('/minecraft/') || req.path.startsWith('/plugin/')) {
       next();
       return;
     }
@@ -4871,6 +4902,10 @@ export function createApiApp(): express.Express {
     firestoreDatabaseId: firebaseConfig.firestoreDatabaseId || '(default)',
     createRateLimiter,
     verifyGoogleIdToken: verifyGoogleIdTokenHelper,
+    verifyAdminWithPermission,
+  });
+
+  registerTuPluginRoutes(app, {
     verifyAdminWithPermission,
   });
 

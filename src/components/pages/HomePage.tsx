@@ -19,6 +19,7 @@ import { resolveBrandTokens, type PublicPage } from '../SiteLayout';
 import { LaunchCountdown } from '../LaunchCountdown';
 import { getSeasonalScheduleStatus, resolveFestivalConfig } from '../../utils/festivalUtils';
 import { getCountdownBreakdown } from '../../utils/smpFeatures';
+import { LiveServerStatusStrip } from '../LiveServerStatusStrip';
 
 interface HomePageProps {
   config: RecruitmentConfig;
@@ -305,6 +306,12 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </section>
       )}
+
+      {/* LIVE SERVER STATUS FROM GET /api/live (10s poll, Offline >30s, 2-1-3 top 3) */}
+      <LiveServerStatusStrip
+        onOpenLeaderboard={() => onNavigate('leaderboard')}
+        onOpenStore={() => onNavigate('store')}
+      />
 
       {/* THE LINEUP -> EXPLORE THE REALMS */}
       {showRealmsSection && (

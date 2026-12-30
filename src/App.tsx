@@ -53,6 +53,9 @@ import { AboutPage } from './components/pages/AboutPage';
 import { RequirementsPage } from './components/pages/RequirementsPage';
 import { VerifyPage } from './components/pages/VerifyPage';
 import { VotePage } from './components/pages/VotePage';
+import { StorePage } from './components/pages/StorePage';
+import { IdVerifyPage } from './components/pages/IdVerifyPage';
+import { PlayerCardPage } from './components/pages/PlayerCardPage';
 
 type RouteView = PublicPage | 'admin' | 'privacy' | 'terms' | 'not_found';
 
@@ -102,6 +105,9 @@ function parseCurrentRoute(pathname: string, search: string): ParsedRoute {
     return { view: 'requirements', inviteToken };
   }
   if (cleanPath === '/verify') return { view: 'verify', inviteToken };
+  if (cleanPath === '/store') return { view: 'store', inviteToken };
+  if (cleanPath === '/id') return { view: 'id', inviteToken };
+  if (cleanPath === '/card') return { view: 'card', inviteToken };
   if (cleanPath === '/vote' || cleanPath === '/voting') return { view: 'vote', inviteToken };
   if (cleanPath === '/admin' || cleanPath === '/dashboard') {
     return { view: 'admin', inviteToken };
@@ -127,6 +133,12 @@ function routeToPath(view: RouteView): string {
       return '/rules';
     case 'verify':
       return '/verify';
+    case 'store':
+      return '/store';
+    case 'id':
+      return '/id';
+    case 'card':
+      return '/card';
     case 'vote':
       return '/vote';
     case 'admin':
@@ -303,6 +315,21 @@ function PortalApp() {
       verify: {
         title: `Player Verification – ${siteName}`,
         description: `Connect your Discord or Google account with your in-game Minecraft code to verify and publish your ${siteName} player profile.`,
+        indexable: true,
+      },
+      store: {
+        title: `Cosmetic Rank Store – ${siteName}`,
+        description: `Browse cosmetic-only ranks and supporter badges for ${siteName}.`,
+        indexable: true,
+      },
+      id: {
+        title: `Player ID Verification – ${siteName}`,
+        description: `Verify a ${siteName} player ID card using its card ID and secret code.`,
+        indexable: true,
+      },
+      card: {
+        title: `Public Player Card – ${siteName}`,
+        description: `Look up public ${siteName} player cards, ranks, playtime, and public warps.`,
         indexable: true,
       },
       admin: {
@@ -675,6 +702,9 @@ function PortalApp() {
         <RequirementsPage config={config} onNavigate={handlePublicNavigate} />
       )}
       {activePage === 'verify' && <VerifyPage config={config} />}
+      {activePage === 'store' && <StorePage config={config} />}
+      {activePage === 'id' && <IdVerifyPage config={config} />}
+      {activePage === 'card' && <PlayerCardPage config={config} />}
       {activePage === 'vote' && (
         <VotePage
           config={config}

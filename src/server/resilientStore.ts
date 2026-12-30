@@ -287,6 +287,17 @@ const KNOWN_STORES: readonly StoreDescriptor[] = [
     fileName: 'discord-relay.json',
     summarize: () => 'Cached delivery metadata',
   },
+  {
+    id: 'tu-plugin-store',
+    label: 'Store Ranks, Orders & ID Cards',
+    fileName: 'tu-plugin-store.json',
+    summarize: (d) => {
+      const ranks = Array.isArray(d.ranks) ? d.ranks.length : 0;
+      const orders = Array.isArray(d.orders) ? d.orders.length : 0;
+      const cards = Array.isArray(d.cards) ? d.cards.length : 0;
+      return `${ranks} rank${ranks === 1 ? '' : 's'} · ${orders} order${orders === 1 ? '' : 's'} · ${cards} card${cards === 1 ? '' : 's'}`;
+    },
+  },
 ];
 
 function readFileModeOctal(filePath: string): string {

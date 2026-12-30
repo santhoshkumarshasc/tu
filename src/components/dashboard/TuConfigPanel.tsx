@@ -1,0 +1,707 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  KeyRound,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
+import { auth } from '../../firebase';
+
+type PaymentProvider =
+  | 'none'
+  | 'razorpay'
+  | 'stripe'
+  | 'paypal'
+  | 'cashfree'
+  | 'custom_hmac';
+
+type SecretKeyName =
+  | 'pluginSigningSecret'
+  | 'idCodePepper'
+  | 'adminPasswordHash'
+  | 'adminSessionSecret'
+  | 'paymentWebhookSecret';
+
+type GeneratableSecretKey =
+  | 'pluginSigningSecret'
+  | 'idCodePepper'
+  | 'adminSessionSecret'
+  | 'paymentWebhookSecret';
+
+interface SecretStatus {
+  configured: boolean;
+  source: 'admin_panel' | 'env' | 'unset';
+  preview: string;
+}
+
+interface RuntimeSettings {
+  storeEnabled: boolean;
+  defaultCurrency: string;
+  cosmeticNoticeText: string;
+  paymentProvider: PaymentProvider;
+  allowOrdersWhenCheckoutPending: boolean;
+  baseApiUrl: string;
+  livePollSeconds: number;
+  liveStaleSeconds: number;
+  idVerifyRateLimitPerMin: number;
+  playerCardRateLimitPerMin: number;
+  maxFailureAttempts: number;
+  storePageTitle: string;
+  idPageTitle: string;
+  cardPageTitle: string;
+  showStoreNav: boolean;
+  showCardNav: boolean;
+  showIdNav: boolean;
+  showLiveStripOnHome: boolean;
+}
+
+interface AdminConfigPayload {
+  settings: RuntimeSettings;
+  checkoutConfigured: boolean;
+  secrets: Record<SecretKeyName, SecretStatus>;
+}
+
+const SECRET_META: Array<{
+  key: SecretKeyName;
+  inputField: 'pluginSigningSecret' | 'idCodePepper' | 'adminPassword' | 'adminSessionSecret' | 'paymentWebhookSecret';
+  label: string;
+  description: string;
+  generatable?: GeneratableSecretKey;
+  placeholder: string;
+}> = [
+  {
+    key: 'pluginSigningSecret',
+    inputField: 'pluginSigningSecret',
+    label: 'Plugin HMAC Signing Secret',
+    description: 'Shared secret authenticating all /api/plugin/* requests from the Paper plugin.',
+    generatable: 'pluginSigningSecret',
+    placeholder: 'Paste or generate (min 16 chars)',
+  },
+  {
+    key: 'idCodePepper',
+    inputField: 'idCodePepper',
+    label: 'ID Code Verification Pepper',
+    description: 'Server-side HMAC-SHA256 pepper used to hash player verification codes.',
+    generatable: 'idCodePepper',
+    placeholder: 'Paste or generate (min 16 chars)',
+  },
+  {
+    key: 'paymentWebhookSecret',
+    inputField: 'paymentWebhookSecret',
+    label: 'Payment Webhook Signing Secret',
+    description: 'HMAC secret verifying paid and refund webhooks at /api/store/webhook/:provider.',
+    generatable: 'paymentWebhookSecret',
+    placeholder: 'Paste or generate webhook secret',
+  },
+  {
+    key: 'adminSessionSecret',
+    inputField: 'adminSessionSecret',
+    label: 'Admin Session Cookie Secret',
+    description: 'Signs HttpOnly session cookies for optional password-based admin logins.',
+    generatable: 'adminSessionSecret',
+    placeholder: 'Paste or generate (min 16 chars)',
+  },
+  {
+    key: 'adminPasswordHash',
+    inputField: 'adminPassword',
+    label: 'Backup Admin Password (scrypt hashed)',
+    description: 'Plaintext is immediately hashed with scrypt and never stored or shown again.',
+    placeholder: 'Enter new backup password (min 8 chars)',
+  },
+];
+
+async function adminFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+  const headers = new Headers(init.headers);
+  if (!headers.has('Content-Type') && init.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  return fetch(url, { ...init, headers, credentials: 'include' });
+}
+
+export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) => {
+  const [settings, setSettings] = useState<RuntimeSettings | null>(null);
+  const [secrets, setSecrets] = useState<Record<SecretKeyName, SecretStatus> | null>(null);
+  const [checkoutConfigured, setCheckoutConfigured] = useState(false);
+  const [secretInputs, setSecretInputs] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [revealedOnce, setRevealedOnce] = useState<{ label: string; value: string } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const loadConfig = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await adminFetch('/api/admin/tu/config');
+      const data = (await res.json()) as AdminConfigPayload & { error?: string };
+      if (!res.ok) {
+        setNotice({ kind: 'err', text: data.error || 'Failed to load configuration.' });
+        return;
+      }
+      setSettings(data.settings);
+      setSecrets(data.secrets);
+      setCheckoutConfigured(Boolean(data.checkoutConfigured));
+    } catch {
+      setNotice({ kind: 'err', text: 'Network error loading configuration.' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
+
+  const copyText = async (id: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(id);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const handleSaveSettingsAndSecrets = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    setSaving(true);
+    setNotice(null);
+
+    const secretUpdates: Record<string, string> = {};
+    for (const meta of SECRET_META) {
+      const raw = (secretInputs[meta.inputField] || '').trim();
+      if (raw) {
+        secretUpdates[meta.inputField] = raw;
+      }
+    }
+
+    try {
+      const res = await adminFetch('/api/admin/tu/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          settings,
+          secrets: Object.keys(secretUpdates).length > 0 ? secretUpdates : undefined,
+        }),
+      });
+      const data = (await res.json()) as AdminConfigPayload & { error?: string };
+      if (!res.ok) {
+        setNotice({ kind: 'err', text: data.error || 'Failed to save configuration.' });
+        return;
+      }
+      setSettings(data.settings);
+      setSecrets(data.secrets);
+      setCheckoutConfigured(Boolean(data.checkoutConfigured));
+      setSecretInputs({});
+      setNotice({
+        kind: 'ok',
+        text: 'All settings saved and applied live immediately (no server restart needed).',
+      });
+      onSaved?.();
+    } catch {
+      setNotice({ kind: 'err', text: 'Network error while saving configuration.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleGenerate = async (key: GeneratableSecretKey, label: string) => {
+    setBusyKey(key);
+    setNotice(null);
+    setRevealedOnce(null);
+    try {
+      const res = await adminFetch('/api/admin/tu/config/generate-secret', {
+        method: 'POST',
+        body: JSON.stringify({ key }),
+      });
+      const data = (await res.json()) as AdminConfigPayload & { secret?: string; error?: string };
+      if (!res.ok || !data.secret) {
+        setNotice({ kind: 'err', text: data.error || 'Could not generate secret.' });
+        return;
+      }
+      setSettings(data.settings);
+      setSecrets(data.secrets);
+      setCheckoutConfigured(Boolean(data.checkoutConfigured));
+      setRevealedOnce({ label, value: data.secret });
+      setNotice({
+        kind: 'ok',
+        text: `Generated new ${label}. Copy it now — it will not be shown again.`,
+      });
+      onSaved?.();
+    } catch {
+      setNotice({ kind: 'err', text: 'Network error generating secret.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleClear = async (key: SecretKeyName, label: string) => {
+    setBusyKey(`clear:${key}`);
+    setNotice(null);
+    try {
+      const res = await adminFetch('/api/admin/tu/config/clear-secret', {
+        method: 'POST',
+        body: JSON.stringify({ key }),
+      });
+      const data = (await res.json()) as AdminConfigPayload & { error?: string };
+      if (!res.ok) {
+        setNotice({ kind: 'err', text: data.error || 'Could not clear secret.' });
+        return;
+      }
+      setSettings(data.settings);
+      setSecrets(data.secrets);
+      setCheckoutConfigured(Boolean(data.checkoutConfigured));
+      setNotice({ kind: 'ok', text: `Cleared Admin Panel override for ${label}.` });
+      onSaved?.();
+    } catch {
+      setNotice({ kind: 'err', text: 'Network error clearing secret.' });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  if (loading && !settings) {
+    return (
+      <div className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-8 text-center text-sm font-bold">
+        Loading configuration...
+      </div>
+    );
+  }
+
+  if (!settings || !secrets) {
+    return (
+      <div className="bg-white dark:bg-[#1B1317] border-2 border-red-700 rounded-2xl p-6 text-sm text-red-700 dark:text-red-300">
+        {notice?.text || 'Unable to load configuration.'}
+      </div>
+    );
+  }
+
+  const webhookUrl = `${settings.baseApiUrl.replace(/\/+$/, '')}/api/store/webhook/${
+    settings.paymentProvider === 'none' ? '<provider>' : settings.paymentProvider
+  }`;
+
+  return (
+    <form onSubmit={(e) => void handleSaveSettingsAndSecrets(e)} className="space-y-6">
+      {notice && (
+        <div
+          role="alert"
+          className={`rounded-xl border-2 px-4 py-3 text-xs font-bold ${
+            notice.kind === 'ok'
+              ? 'bg-[#DCFCE7] border-[#052E16] text-[#052E16]'
+              : 'bg-red-100 border-red-800 text-red-900'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {revealedOnce && (
+        <div className="rounded-xl border-2 border-[#FFC83C] bg-[#341E10] text-white p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-silkscreen text-xs text-[#FFC83C] uppercase">
+              Copy New {revealedOnce.label} (Shown Once)
+            </p>
+            <button
+              type="button"
+              onClick={() => setRevealedOnce(null)}
+              className="cursor-pointer text-[11px] font-bold uppercase text-white/80 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="flex-1 min-w-[200px] rounded bg-black/40 px-3 py-2 text-xs font-mono break-all select-all">
+              {revealedOnce.value}
+            </code>
+            <button
+              type="button"
+              onClick={() => void copyText('revealed', revealedOnce.value)}
+              className="tu-gold-btn cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase"
+            >
+              {copiedKey === 'revealed' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedKey === 'revealed' ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 1: SECRETS & SECURITY KEYS */}
+      <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-silkscreen text-sm uppercase flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#684022] dark:text-[#FFC83C]" />
+            Plugin, ID &amp; Security Secrets
+          </h3>
+          <button
+            type="button"
+            onClick={() => void loadConfig()}
+            className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-400 text-[11px] font-bold uppercase"
+          >
+            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+
+        <p className="text-xs opacity-80">
+          Secrets configured here are stored securely server-side with restricted permissions and
+          masked previews. Leave any box blank to keep its current value.
+        </p>
+
+        <div className="space-y-4">
+          {SECRET_META.map((meta) => {
+            const st = secrets[meta.key];
+            return (
+              <div
+                key={meta.key}
+                className="rounded-xl border border-zinc-300 dark:border-zinc-700 p-4 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold uppercase">{meta.label}</p>
+                    <p className="text-[11px] opacity-75">{meta.description}</p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      st.configured
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {st.configured
+                      ? st.source === 'admin_panel'
+                        ? `Set (${st.preview})`
+                        : `Host Env (${st.preview})`
+                      : 'Not Set'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={secretInputs[meta.inputField] || ''}
+                    onChange={(e) =>
+                      setSecretInputs((prev) => ({ ...prev, [meta.inputField]: e.target.value }))
+                    }
+                    placeholder={meta.placeholder}
+                    className="flex-1 min-w-[200px] rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-xs font-mono"
+                  />
+                  {meta.generatable && (
+                    <button
+                      type="button"
+                      disabled={busyKey === meta.generatable}
+                      onClick={() => void handleGenerate(meta.generatable!, meta.label)}
+                      className="cursor-pointer px-3 py-2 rounded-lg bg-[#24386E] text-white text-[11px] font-bold uppercase disabled:opacity-60"
+                    >
+                      Generate
+                    </button>
+                  )}
+                  {st.source === 'admin_panel' && (
+                    <button
+                      type="button"
+                      disabled={busyKey === `clear:${meta.key}`}
+                      onClick={() => void handleClear(meta.key, meta.label)}
+                      title="Clear Admin Panel override"
+                      className="cursor-pointer px-2.5 py-2 rounded-lg border border-red-400 text-red-700 dark:text-red-400 text-[11px] font-bold uppercase"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* SECTION 2: PAYMENT PROVIDER & STORE CONFIG */}
+      <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-silkscreen text-sm uppercase flex items-center gap-2">
+            <Wallet className="w-4 h-4 text-[#684022] dark:text-[#FFC83C]" />
+            Store &amp; Payment Provider
+          </h3>
+          <span
+            className={`px-2.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+              checkoutConfigured
+                ? 'bg-emerald-100 text-emerald-900'
+                : 'bg-zinc-200 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200'
+            }`}
+          >
+            {checkoutConfigured ? 'Webhook Ready' : 'Reserve Mode'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Payment Provider</label>
+            <select
+              value={settings.paymentProvider}
+              onChange={(e) =>
+                setSettings({ ...settings, paymentProvider: e.target.value as PaymentProvider })
+              }
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-white dark:bg-[#271C21] px-3 py-2 text-sm"
+            >
+              <option value="none">None (Reserve Orders Only)</option>
+              <option value="razorpay">Razorpay</option>
+              <option value="stripe">Stripe</option>
+              <option value="paypal">PayPal</option>
+              <option value="cashfree">Cashfree</option>
+              <option value="custom_hmac">Custom HMAC Gateway</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Default Currency</label>
+            <input
+              type="text"
+              maxLength={8}
+              value={settings.defaultCurrency}
+              onChange={(e) =>
+                setSettings({ ...settings, defaultCurrency: e.target.value.toUpperCase() })
+              }
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono uppercase"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Public Base URL</label>
+            <input
+              type="url"
+              value={settings.baseApiUrl}
+              onChange={(e) => setSettings({ ...settings, baseApiUrl: e.target.value })}
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
+            />
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label className="block text-[11px] font-bold uppercase mb-1">
+              Verified Webhook Endpoint
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <code className="flex-1 min-w-[220px] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-3 py-2 text-xs font-mono break-all">
+                {webhookUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyText('webhook', webhookUrl)}
+                className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-400 text-[11px] font-bold uppercase"
+              >
+                {copiedKey === 'webhook' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedKey === 'webhook' ? 'Copied' : 'Copy URL'}
+              </button>
+            </div>
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label className="block text-[11px] font-bold uppercase mb-1">
+              Cosmetic-Only Notice Text
+            </label>
+            <textarea
+              rows={2}
+              value={settings.cosmeticNoticeText}
+              onChange={(e) => setSettings({ ...settings, cosmeticNoticeText: e.target.value })}
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-5 text-xs font-bold">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.storeEnabled}
+              onChange={(e) => setSettings({ ...settings, storeEnabled: e.target.checked })}
+            />
+            Store Enabled
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.allowOrdersWhenCheckoutPending}
+              onChange={(e) =>
+                setSettings({ ...settings, allowOrdersWhenCheckoutPending: e.target.checked })
+              }
+            />
+            Allow Reserve Orders Before Payment Gateway Is Active
+          </label>
+        </div>
+      </section>
+
+      {/* SECTION 3: LIVE STATUS, RATE LIMITS & NAV TOGGLES */}
+      <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4">
+        <h3 className="font-silkscreen text-sm uppercase flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-[#684022] dark:text-[#FFC83C]" />
+          Live Status, Limits &amp; Page Controls
+        </h3>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Live Poll (sec)</label>
+            <input
+              type="number"
+              min={3}
+              max={60}
+              value={settings.livePollSeconds}
+              onChange={(e) =>
+                setSettings({ ...settings, livePollSeconds: Number(e.target.value) || 10 })
+              }
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Offline After (sec)</label>
+            <input
+              type="number"
+              min={10}
+              max={300}
+              value={settings.liveStaleSeconds}
+              onChange={(e) =>
+                setSettings({ ...settings, liveStaleSeconds: Number(e.target.value) || 30 })
+              }
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">ID Limit (/min)</label>
+            <input
+              type="number"
+              min={3}
+              max={120}
+              value={settings.idVerifyRateLimitPerMin}
+              onChange={(e) =>
+                setSettings({ ...settings, idVerifyRateLimitPerMin: Number(e.target.value) || 15 })
+              }
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Card Limit (/min)</label>
+            <input
+              type="number"
+              min={5}
+              max={300}
+              value={settings.playerCardRateLimitPerMin}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  playerCardRateLimitPerMin: Number(e.target.value) || 30,
+                })
+              }
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Fail Threshold</label>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={settings.maxFailureAttempts}
+              onChange={(e) =>
+                setSettings({ ...settings, maxFailureAttempts: Number(e.target.value) || 5 })
+              }
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Store Page Title</label>
+            <input
+              type="text"
+              value={settings.storePageTitle}
+              onChange={(e) => setSettings({ ...settings, storePageTitle: e.target.value })}
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">ID Verify Title</label>
+            <input
+              type="text"
+              value={settings.idPageTitle}
+              onChange={(e) => setSettings({ ...settings, idPageTitle: e.target.value })}
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase mb-1">Player Card Title</label>
+            <input
+              type="text"
+              value={settings.cardPageTitle}
+              onChange={(e) => setSettings({ ...settings, cardPageTitle: e.target.value })}
+              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-5 text-xs font-bold">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.showLiveStripOnHome}
+              onChange={(e) =>
+                setSettings({ ...settings, showLiveStripOnHome: e.target.checked })
+              }
+            />
+            Show Live Status Strip on Home
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.showStoreNav}
+              onChange={(e) => setSettings({ ...settings, showStoreNav: e.target.checked })}
+            />
+            Show Store Link in Nav
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.showCardNav}
+              onChange={(e) => setSettings({ ...settings, showCardNav: e.target.checked })}
+            />
+            Show Card Link in Nav
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.showIdNav}
+              onChange={(e) => setSettings({ ...settings, showIdNav: e.target.checked })}
+            />
+            Show ID Verify Link in Nav
+          </label>
+        </div>
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[11px] opacity-75 flex items-center gap-1.5">
+          <ShieldCheck className="w-4 h-4 text-[#15803D]" />
+          All changes are logged in the Audit Log without recording secret values.
+        </p>
+        <button
+          type="submit"
+          disabled={saving}
+          className="tu-gold-btn cursor-pointer inline-flex items-center gap-2 px-6 py-3 rounded-xl font-silkscreen text-xs uppercase disabled:opacity-60 transition-transform"
+        >
+          <Save className="w-4 h-4" />
+          {saving ? 'Saving...' : 'Save All Configuration'}
+        </button>
+      </div>
+    </form>
+  );
+};

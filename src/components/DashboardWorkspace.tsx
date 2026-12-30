@@ -20,6 +20,7 @@ import {
   QrCode,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
   Sun,
   Users,
   Vote,
@@ -56,9 +57,11 @@ import { AdvancedConfigPanel } from './dashboard/AdvancedConfigPanel';
 import { QrAndVerifyPanel } from './dashboard/QrAndVerifyPanel';
 import { LoginUsersPanel } from './dashboard/LoginUsersPanel';
 import { VotingManagerPanel } from './dashboard/VotingManagerPanel';
+import { TuStoreAdminPanel } from './dashboard/TuStoreAdminPanel';
 
 export type AdminTab =
   | 'customizer'
+  | 'store_ranks'
   | 'voting'
   | 'qr_verify'
   | 'login_users'
@@ -100,6 +103,12 @@ const TAB_META: Record<
     title: 'PUBLIC SITE CUSTOMIZER',
     subtitle:
       'Customize light green theme colors, hero poster layout, Season 1 launch countdown, Leaderboard entries, Team members, and SMP details in real time.',
+  },
+  store_ranks: {
+    eyebrow: 'Cosmetic Ranks, Orders & Audit Log',
+    title: 'STORE & RANKS',
+    subtitle:
+      'Manage cosmetic ranks (refusing staff/default LuckPerms groups), inspect or requeue player orders, and review store audit history.',
   },
   voting: {
     eyebrow: 'Discord & Google Authenticated Voting',
@@ -260,6 +269,12 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       label: 'Site & SMP',
       icon: <Paintbrush className="w-4 h-4 shrink-0" />,
       allowed: permissions.customizeSite,
+    },
+    {
+      id: 'store_ranks',
+      label: 'Store & Ranks',
+      icon: <ShoppingBag className="w-4 h-4 shrink-0" />,
+      allowed: permissions.customizeSite || permissions.manageTeam || permissions.managePrograms,
     },
     {
       id: 'voting',
@@ -830,6 +845,10 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               {activeTab === 'customizer' && permissions.customizeSite && (
                 <SiteCustomizerPanel config={config} />
               )}
+              {activeTab === 'store_ranks' &&
+                (permissions.customizeSite || permissions.manageTeam || permissions.managePrograms) && (
+                  <TuStoreAdminPanel />
+                )}
               {activeTab === 'voting' &&
                 (permissions.customizeSite || permissions.managePrograms) && (
                   <VotingManagerPanel config={config} campaigns={votingCampaigns} />

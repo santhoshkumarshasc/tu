@@ -1,0 +1,957 @@
+import crypto from 'crypto';
+import type express from 'express';
+import { z } from 'zod';
+import {
+  ALLOWED_RANK_ICONS,
+  SlidingKeyRateLimiter,
+  getClientIp,
+  hmacSha256Hex,
+  timingSafeHexEqual,
+  verifyAdminPasswordScrypt,
+  verifyPluginSignature,
+  verifyWebhookHmacSignature,
+} from './tuPluginCrypto.js';
+import {
+  getTuPluginStore,
+  type TuPluginStore,
+  type TuStoredSecrets,
+} from './tuPluginStore.js';
+
+export interface TuPluginRoutesDeps {
+  store?: TuPluginStore;
+  verifyAdminWithPermission: (
+    req: express.Request,
+    perms?: Array<
+      | 'reviewApplications'
+      | 'deleteApplications'
+      | 'customizeSite'
+      | 'managePrograms'
+      | 'manageDiscord'
+      | 'manageEmails'
+      | 'manageTeam'
+    >
+  ) => Promise<
+    | { ok: true; caller: { uid: string; email: string; idToken?: string } }
+    | { ok: false; status: 401 | 403; error: string }
+  >;
+}
+
+const ADMIN_SESSION_COOKIE = 'tu_admin_session';
+const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+
+interface AdminCookieSession {
+  actor: string;
+  expiresAt: number;
+}
+
+const failedReasonSchema = z.object({
+  reason: z.string().trim().min(1).max(240),
+});
+
+const snapshotSchema = z.object({
+  sentAt: z.string().trim().min(1).max(64),
+  online: z.number().int().min(0).max(100_000),
+  maxPlayers: z.number().int().min(0).max(100_000),
+  tps: z.number().min(0).max(25),
+  top3: z
+    .array(
+      z.object({
+        position: z.number().int().min(1).max(3),
+        name: z.string().trim().min(1).max(32),
+        uuid: z.string().trim().max(64).nullable(),
+        value: z.union([z.number(), z.string().max(64), z.null()]),
+      })
+    )
+    .max(3),
+  supporters: z
+    .array(
+      z.object({
+        name: z.string().trim().max(32).min(1),
+        uuid: z.string().trim().max(64).nullable(),
+      })
+    )
+    .max(50),
+});
+
+const cardSchema = z.object({
+  uuid: z.string().trim().min(8).max(64),
+  name: z.string().trim().min(1).max(32),
+  id: z.string().trim().min(1).max(48),
+  rank: z.string().trim().min(1).max(48),
+  joined: z.string().trim().min(1).max(40),
+  playtime: z.string().trim().min(1).max(40),
+  discordLinked: z.boolean(),
+  supporter: z.boolean(),
+  stats: z.object({
+    kills: z.number().min(0),
+    deaths: z.number().min(0),
+    kd: z.number().min(0),
+    blocks: z.number().min(0),
+    mobs: z.number().min(0),
+    balance: z.number(),
+    lastSeen: z.string().max(48),
+  }),
+  statsHidden: z.boolean(),
+  profileHidden: z.boolean(),
+  revoked: z.boolean(),
+  warps: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(48),
+        visits: z.number().min(0),
+      })
+    )
+    .max(30),
+  social: z
+    .array(
+      z.object({
+        platform: z.string().trim().min(1).max(32),
+        url: z.string().trim().min(1).max(300),
+      })
+    )
+    .max(12),
+  code: z.string().trim().min(4).max(64).optional(),
+});
+
+const cardsBatchSchema = z.object({
+  cards: z.array(cardSchema).max(100, 'A maximum of 100 cards can be upserted per batch.'),
+});
+
+const verifyIdBodySchema = z.object({
+  id: z.string().trim().min(1).max(48),
+  code: z.string().trim().min(1).max(64),
+});
+
+const rankInputSchema = z.object({
+  id: z.string().trim().max(48).optional(),
+  name: z.string().trim().min(1).max(60),
+  price: z.number().min(0).max(1_000_000),
+  currency: z.string().trim().min(3).max(8).default('INR'),
+  perks: z.array(z.string().trim().max(140)).max(20).default([]),
+  icon: z.enum(ALLOWED_RANK_ICONS),
+  luckpermsGroup: z.string().trim().min(1).max(48),
+  prefix: z.string().trim().max(64).default(''),
+  sortOrder: z.number().int().min(0).max(10_000).optional(),
+  active: z.boolean().default(true),
+});
+
+const reorderSchema = z.object({
+  orderedIds: z.array(z.string().trim().min(1).max(48)).min(1).max(100),
+});
+
+const storeOrderSchema = z.object({
+  username: z.string().trim().min(2).max(32).regex(/^[A-Za-z0-9_.]+$/, 'Invalid Minecraft username.'),
+  rankId: z.string().trim().min(1).max(48),
+});
+
+const playerCheckSchema = z.object({
+  username: z.string().trim().min(2).max(32).regex(/^[A-Za-z0-9_.]+$/, 'Invalid Minecraft username.'),
+});
+
+const adminConfigUpdateSchema = z.object({
+  settings: z
+    .object({
+      storeEnabled: z.boolean().optional(),
+      defaultCurrency: z.string().trim().min(3).max(8).optional(),
+      cosmeticNoticeText: z.string().trim().min(1).max(500).optional(),
+      paymentProvider: z
+        .enum(['none', 'razorpay', 'stripe', 'paypal', 'cashfree', 'custom_hmac'])
+        .optional(),
+      allowOrdersWhenCheckoutPending: z.boolean().optional(),
+      baseApiUrl: z.string().trim().min(8).max(200).optional(),
+      livePollSeconds: z.number().int().min(3).max(60).optional(),
+      liveStaleSeconds: z.number().int().min(10).max(300).optional(),
+      idVerifyRateLimitPerMin: z.number().int().min(3).max(120).optional(),
+      playerCardRateLimitPerMin: z.number().int().min(5).max(300).optional(),
+      maxFailureAttempts: z.number().int().min(1).max(20).optional(),
+      storePageTitle: z.string().trim().min(1).max(80).optional(),
+      idPageTitle: z.string().trim().min(1).max(80).optional(),
+      cardPageTitle: z.string().trim().min(1).max(80).optional(),
+      showStoreNav: z.boolean().optional(),
+      showCardNav: z.boolean().optional(),
+      showIdNav: z.boolean().optional(),
+      showLiveStripOnHome: z.boolean().optional(),
+    })
+    .optional(),
+  secrets: z
+    .object({
+      pluginSigningSecret: z.string().trim().max(200).optional(),
+      idCodePepper: z.string().trim().max(200).optional(),
+      adminPassword: z.string().max(200).optional(),
+      adminSessionSecret: z.string().trim().max(200).optional(),
+      paymentWebhookSecret: z.string().trim().max(240).optional(),
+    })
+    .optional(),
+});
+
+const generateSecretSchema = z.object({
+  key: z.enum([
+    'pluginSigningSecret',
+    'idCodePepper',
+    'adminSessionSecret',
+    'paymentWebhookSecret',
+  ]),
+});
+
+const clearSecretSchema = z.object({
+  key: z.enum([
+    'pluginSigningSecret',
+    'idCodePepper',
+    'adminPasswordHash',
+    'adminSessionSecret',
+    'paymentWebhookSecret',
+  ]),
+});
+
+const webhookEventSchema = z.object({
+  eventId: z.string().trim().min(1).max(120),
+  orderId: z.string().trim().min(1).max(80),
+  type: z.enum(['payment.paid', 'payment.refunded']),
+  amount: z.number().min(0).optional(),
+  providerRef: z.string().trim().max(120).optional(),
+});
+
+function getRawBody(req: express.Request): Buffer {
+  const maybeRaw = (req as express.Request & { rawBody?: Buffer }).rawBody;
+  if (Buffer.isBuffer(maybeRaw)) return maybeRaw;
+  if (req.method === 'GET' || req.method === 'HEAD') return Buffer.alloc(0);
+  if (req.body && Object.keys(req.body).length > 0) {
+    return Buffer.from(JSON.stringify(req.body), 'utf8');
+  }
+  return Buffer.alloc(0);
+}
+
+function signSessionToken(session: AdminCookieSession, secret: string): string {
+  const payloadB64 = Buffer.from(JSON.stringify(session), 'utf8').toString('base64url');
+  const sig = hmacSha256Hex(secret, payloadB64);
+  return `${payloadB64}.${sig}`;
+}
+
+function verifySessionToken(token: string | undefined, secret: string): AdminCookieSession | null {
+  if (!token || !secret) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  const expected = hmacSha256Hex(secret, payloadB64);
+  if (!timingSafeHexEqual(expected, sig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as AdminCookieSession;
+    if (!parsed || typeof parsed.actor !== 'string' || typeof parsed.expiresAt !== 'number') {
+      return null;
+    }
+    if (Date.now() > parsed.expiresAt) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function verifySameOriginCsrf(req: express.Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin) {
+    // Allow non-browser Bearer token API requests; cookie-auth mutations require matching Origin
+    return Boolean(req.headers.authorization?.startsWith('Bearer '));
+  }
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const requestHost = (req.headers['x-forwarded-host'] || req.headers.host || '')
+      .toString()
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    return Boolean(originHost && requestHost && originHost === requestHost);
+  } catch {
+    return false;
+  }
+}
+
+export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoutesDeps): void {
+  const store = deps.store || getTuPluginStore();
+  const ephemeralSessionSecret = crypto.randomBytes(32).toString('hex');
+  const getSessionSecret = () =>
+    store.getEffectiveAdminSessionSecret() ||
+    store.getEffectivePluginSigningSecret() ||
+    ephemeralSessionSecret;
+
+  let verifyIpLimit = store.getSettings().idVerifyRateLimitPerMin;
+  let verifyIpLimiter = new SlidingKeyRateLimiter(verifyIpLimit, 60_000);
+  const getVerifyIpLimiter = () => {
+    const desired = store.getSettings().idVerifyRateLimitPerMin;
+    if (desired !== verifyIpLimit) {
+      verifyIpLimit = desired;
+      verifyIpLimiter = new SlidingKeyRateLimiter(desired, 60_000);
+    }
+    return verifyIpLimiter;
+  };
+
+  let playerCardLimit = store.getSettings().playerCardRateLimitPerMin;
+  let playerCardLimiter = new SlidingKeyRateLimiter(playerCardLimit, 60_000);
+  const getPlayerCardLimiter = () => {
+    const desired = store.getSettings().playerCardRateLimitPerMin;
+    if (desired !== playerCardLimit) {
+      playerCardLimit = desired;
+      playerCardLimiter = new SlidingKeyRateLimiter(desired, 60_000);
+    }
+    return playerCardLimiter;
+  };
+
+  const verifyIdLimiter = new SlidingKeyRateLimiter(8, 60_000);
+  const adminLoginLimiter = new SlidingKeyRateLimiter(6, 15 * 60_000);
+  const storeOrderLimiter = new SlidingKeyRateLimiter(10, 10 * 60_000);
+
+  // Middleware: enforce HMAC-SHA256 signing + 60s clock skew + nonce replay check on all /api/plugin/*
+  const requirePluginSignature: express.RequestHandler = (req, res, next) => {
+    const result = verifyPluginSignature({
+      secret: store.getEffectivePluginSigningSecret(),
+      method: req.method,
+      pathAndQuery: req.originalUrl,
+      timestampHeader: req.header('X-TU-Timestamp'),
+      nonceHeader: req.header('X-TU-Nonce'),
+      signatureHeader: req.header('X-TU-Signature'),
+      rawBody: getRawBody(req),
+      hasSeenNonce: (nonce, nowMs) => store.hasSeenNonce(nonce, nowMs),
+      recordNonce: (nonce, nowMs) => store.recordNonce(nonce, nowMs),
+    });
+
+    if (!result.ok) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    next();
+  };
+
+  async function resolveAdminActor(
+    req: express.Request
+  ): Promise<{ ok: true; actor: string } | { ok: false; status: 401 | 403; error: string }> {
+    const cookieToken = (req.cookies as Record<string, string | undefined> | undefined)?.[
+      ADMIN_SESSION_COOKIE
+    ];
+    const cookieSession = verifySessionToken(cookieToken, getSessionSecret());
+    if (cookieSession) {
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !verifySameOriginCsrf(req)) {
+        return { ok: false, status: 403, error: 'Invalid CSRF origin header.' };
+      }
+      return { ok: true, actor: cookieSession.actor };
+    }
+
+    const fbAuth = await deps.verifyAdminWithPermission(req, [
+      'customizeSite',
+      'manageTeam',
+      'managePrograms',
+    ]);
+    if (!fbAuth.ok) return fbAuth;
+    return { ok: true, actor: fbAuth.caller.email || fbAuth.caller.uid };
+  }
+
+  // ==================== PLUGIN ENDPOINTS (/api/plugin/*) ====================
+
+  app.get('/api/plugin/ranks', requirePluginSignature, (req, res) => {
+    const { ranks, etag } = store.listPluginRanks();
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    if (req.header('If-None-Match') === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.json({ ranks });
+  });
+
+  app.get('/api/plugin/orders', requirePluginSignature, (req, res) => {
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status : 'paid,revoked';
+    const statuses = rawStatus
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s): s is 'paid' | 'revoked' => s === 'paid' || s === 'revoked');
+
+    const effective = statuses.length > 0 ? statuses : (['paid', 'revoked'] as Array<'paid' | 'revoked'>);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ orders: store.listPluginOrders(effective) });
+  });
+
+  app.post('/api/plugin/orders/:id/delivered', requirePluginSignature, (req, res) => {
+    const result = store.markOrderDelivered(req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, id: result.order.id, status: result.order.status, idempotent: result.idempotent });
+  });
+
+  app.post('/api/plugin/orders/:id/revoked', requirePluginSignature, (req, res) => {
+    const result = store.markOrderRevokedConfirmed(req.params.id);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, id: result.order.id, status: result.order.status, idempotent: result.idempotent });
+  });
+
+  app.post('/api/plugin/orders/:id/failed', requirePluginSignature, (req, res) => {
+    const parsed = failedReasonSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'A failure reason string is required.' });
+      return;
+    }
+    const result = store.markOrderFailedAttempt(req.params.id, parsed.data.reason);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      id: result.order.id,
+      status: result.order.status,
+      failureCount: result.order.failureCount,
+      idempotent: result.idempotent,
+    });
+  });
+
+  app.post('/api/plugin/snapshot', requirePluginSignature, (req, res) => {
+    const parsed = snapshotSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid snapshot payload.' });
+      return;
+    }
+    const saved = store.saveSnapshot(parsed.data);
+    res.json({ ok: true, updatedAt: saved.updatedAt });
+  });
+
+  app.post('/api/plugin/cards', requirePluginSignature, (req, res) => {
+    const parsed = cardsBatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid cards batch payload (max 100 cards).' });
+      return;
+    }
+    const hasNewCode = parsed.data.cards.some((c) => typeof c.code === 'string' && c.code.length > 0);
+    const pepper = store.getEffectiveIdCodePepper();
+    if (hasNewCode && pepper.length < 16) {
+      res.status(503).json({ error: 'ID Code Pepper is not configured yet. Set it in Admin Panel → Store & Ranks → Configuration.' });
+      return;
+    }
+
+    try {
+      const result = store.upsertCards(parsed.data.cards, pepper);
+      res.json({ ok: true, upserted: result.upserted });
+    } catch {
+      res.status(400).json({ error: 'Failed to process cards batch.' });
+    }
+  });
+
+  // ==================== PUBLIC LIVE, ID VERIFY, PLAYER CARD ====================
+
+  app.get('/api/public/tu-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(store.getPublicConfig());
+  });
+
+  app.get('/api/live', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(store.getLiveSnapshot());
+  });
+
+  app.post('/api/id/verify', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    const ipCheck = getVerifyIpLimiter().consume(`ip:${ip}`);
+    if (!ipCheck.allowed) {
+      res.setHeader('Retry-After', String(ipCheck.retryAfterSeconds));
+      res.status(429).json({ error: 'Too many verification attempts. Please wait and try again.' });
+      return;
+    }
+
+    const parsed = verifyIdBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ status: 'not_found' });
+      return;
+    }
+
+    const idCheck = verifyIdLimiter.consume(`id:${parsed.data.id.toLowerCase()}`);
+    if (!idCheck.allowed) {
+      res.setHeader('Retry-After', String(idCheck.retryAfterSeconds));
+      res.status(429).json({ error: 'Too many verification attempts for this ID. Please try again shortly.' });
+      return;
+    }
+
+    const pepper = store.getEffectiveIdCodePepper();
+    if (pepper.length < 16) {
+      res.status(503).json({ error: 'Card verification service is not configured yet.' });
+      return;
+    }
+
+    // IMPORTANT: Never log parsed.data.code
+    const result = store.verifyCardByIdAndCode(parsed.data.id, parsed.data.code, pepper);
+    res.json(result);
+  });
+
+  app.get('/api/players/:name', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    const rate = getPlayerCardLimiter().consume(`card:${ip}`);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({ error: 'Rate limit exceeded. Please try again in a minute.' });
+      return;
+    }
+
+    const rawName = (req.params.name || '').trim();
+    if (!/^[A-Za-z0-9_.]{2,32}$/.test(rawName)) {
+      res.status(404).json({ error: 'Player card not found.' });
+      return;
+    }
+
+    const card = store.getPublicPlayerCard(rawName);
+    if (!card) {
+      res.status(404).json({ error: 'Player card not found.' });
+      return;
+    }
+    res.json(card);
+  });
+
+  // ==================== PUBLIC STORE ENDPOINTS ====================
+
+  app.get('/api/store/ranks', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const pub = store.getPublicConfig();
+    res.json({
+      cosmeticOnly: true,
+      storeEnabled: pub.storeEnabled,
+      cosmeticNoticeText: pub.cosmeticNoticeText,
+      defaultCurrency: pub.defaultCurrency,
+      paymentProvider: pub.paymentProvider,
+      checkoutConfigured: pub.checkoutConfigured,
+      allowOrdersWhenCheckoutPending: pub.allowOrdersWhenCheckoutPending,
+      storePageTitle: pub.storePageTitle,
+      ranks: pub.storeEnabled ? store.listActiveStoreRanks() : [],
+    });
+  });
+
+  app.post('/api/store/player-check', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const parsed = playerCheckSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ found: false, error: 'Enter a valid Minecraft username.' });
+      return;
+    }
+    const card = store.findCardByName(parsed.data.username);
+    if (!card || card.revoked) {
+      res.json({
+        found: false,
+        error: 'No synced card found for that player. Join the server first to appear in the store.',
+      });
+      return;
+    }
+    res.json({
+      found: true,
+      username: card.name,
+      uuid: card.uuid,
+    });
+  });
+
+  app.post('/api/store/orders', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const settings = store.getSettings();
+    const checkoutConfigured = store.isCheckoutConfigured();
+    if (!settings.storeEnabled) {
+      res.status(403).json({ error: 'The store is currently paused by server staff.' });
+      return;
+    }
+    if (!checkoutConfigured && !settings.allowOrdersWhenCheckoutPending) {
+      res.status(503).json({ error: 'Online checkout is not configured yet.' });
+      return;
+    }
+
+    const ip = getClientIp(req);
+    const rate = storeOrderLimiter.consume(`order:${ip}`);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({ error: 'Too many orders started. Please wait before trying again.' });
+      return;
+    }
+
+    const parsed = storeOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please enter a valid Minecraft username and select a rank.' });
+      return;
+    }
+
+    const result = store.createPendingOrder(parsed.data);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.status(201).json({
+      ok: true,
+      checkoutConfigured,
+      message: checkoutConfigured
+        ? 'Order created at the server price.'
+        : 'Order reserved at the server price. Configure your payment provider & webhook secret in Admin Panel to activate automated checkout.',
+      order: {
+        id: result.order.id,
+        minecraftUuid: result.order.minecraftUuid,
+        username: result.order.username,
+        rankId: result.order.rankId,
+        luckpermsGroup: result.order.luckpermsGroup,
+        amount: result.order.amount,
+        currency: result.order.currency,
+        status: result.order.status,
+        createdAt: result.order.createdAt,
+      },
+    });
+  });
+
+  // Signature-verified payment webhook (idempotent). Secret is configured in Admin Panel.
+  app.post('/api/store/webhook/:provider', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const configuredProvider = store.getSettings().paymentProvider;
+    const requestedProvider = (req.params.provider || '').trim().toLowerCase();
+    const secret = store.getEffectivePaymentWebhookSecret();
+    if (configuredProvider === 'none' || !secret || secret.length < 12) {
+      res.status(503).json({ error: 'Payment webhook is not configured.' });
+      return;
+    }
+    if (requestedProvider !== configuredProvider) {
+      res.status(400).json({ error: 'Payment provider mismatch.' });
+      return;
+    }
+
+    const sigHeader =
+      req.header('X-TU-Webhook-Signature') ||
+      req.header('X-Razorpay-Signature') ||
+      req.header('X-Webhook-Signature') ||
+      '';
+    const rawBody = getRawBody(req);
+    if (!verifyWebhookHmacSignature({ secret, rawBody, providedSignatureHex: sigHeader })) {
+      res.status(401).json({ error: 'Invalid webhook signature.' });
+      return;
+    }
+
+    const parsed = webhookEventSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid webhook event payload.' });
+      return;
+    }
+    const existing = store.getOrderById(parsed.data.orderId);
+    if (!existing) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const amountMatchesServer =
+      parsed.data.amount === undefined ? true : Math.abs(parsed.data.amount - existing.amount) < 0.01;
+    const result = store.applyVerifiedWebhookEvent({
+      eventId: parsed.data.eventId,
+      orderId: parsed.data.orderId,
+      type: parsed.data.type,
+      providerRef: parsed.data.providerRef || null,
+      amountMatchesServer,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, duplicate: result.duplicate, status: result.order.status });
+  });
+
+  app.get('/api/store/orders/:id', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const order = store.getOrderById(req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    res.json({
+      id: order.id,
+      username: order.username,
+      rankId: order.rankId,
+      amount: order.amount,
+      currency: order.currency,
+      status: order.status,
+      createdAt: order.createdAt,
+    });
+  });
+
+  // ==================== OPTIONAL SCRYPT PASSWORD ADMIN AUTH ====================
+
+  app.get('/api/admin/tu/auth/session', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cookieToken = (req.cookies as Record<string, string | undefined> | undefined)?.[
+      ADMIN_SESSION_COOKIE
+    ];
+    const session = verifySessionToken(cookieToken, getSessionSecret());
+    res.json({
+      passwordLoginEnabled: Boolean(store.getEffectiveAdminPasswordHash()),
+      authenticated: Boolean(session),
+      actor: session?.actor || null,
+    });
+  });
+
+  app.post('/api/admin/tu/auth/login', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const hash = store.getEffectiveAdminPasswordHash();
+    if (!hash) {
+      res.status(503).json({ error: 'Password admin login is not configured.' });
+      return;
+    }
+    const ip = getClientIp(req);
+    const rate = adminLoginLimiter.consume(`admin-login:${ip}`);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes.' });
+      return;
+    }
+    if (!verifySameOriginCsrf(req)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+
+    const body = z.object({ password: z.string().min(1).max(200) }).safeParse(req.body);
+    if (!body.success || !verifyAdminPasswordScrypt(body.data.password, hash)) {
+      res.status(401).json({ error: 'Invalid credentials.' });
+      return;
+    }
+
+    const session: AdminCookieSession = {
+      actor: 'admin-password',
+      expiresAt: Date.now() + ADMIN_SESSION_TTL_MS,
+    };
+    const token = signSessionToken(session, getSessionSecret());
+    const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+    res.cookie(ADMIN_SESSION_COOKIE, token, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: isProd ? 'lax' : 'lax',
+      maxAge: ADMIN_SESSION_TTL_MS,
+      path: '/',
+    });
+    store.appendAudit({
+      actor: session.actor,
+      action: 'auth.login',
+      targetType: 'auth',
+      targetId: 'admin',
+      detail: 'Password admin session created',
+    });
+    res.json({ ok: true, actor: session.actor });
+  });
+
+  app.post('/api/admin/tu/auth/logout', (_req, res) => {
+    res.clearCookie(ADMIN_SESSION_COOKIE, { path: '/' });
+    res.json({ ok: true });
+  });
+
+  // ==================== ADMIN STORE / RANKS / ORDERS / AUDIT ====================
+
+  app.get('/api/admin/tu/summary', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      summary: store.getSummaryStats(),
+      pluginSigningConfigured: store.getEffectivePluginSigningSecret().length >= 16,
+      idPepperConfigured: store.getEffectiveIdCodePepper().length >= 16,
+      checkoutConfigured: store.isCheckoutConfigured(),
+    });
+  });
+
+  app.get('/api/admin/tu/config', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    res.json({ ok: true, ...store.getAdminConfigView() });
+  });
+
+  app.put('/api/admin/tu/config', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const parsed = adminConfigUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid configuration payload.' });
+      return;
+    }
+    if (parsed.data.secrets?.pluginSigningSecret && parsed.data.secrets.pluginSigningSecret.length < 16) {
+      res.status(400).json({ error: 'Plugin signing secret must be at least 16 characters.' });
+      return;
+    }
+    if (parsed.data.secrets?.idCodePepper && parsed.data.secrets.idCodePepper.length < 16) {
+      res.status(400).json({ error: 'ID code pepper must be at least 16 characters.' });
+      return;
+    }
+    if (parsed.data.secrets?.adminPassword && parsed.data.secrets.adminPassword.length < 8) {
+      res.status(400).json({ error: 'Admin password must be at least 8 characters.' });
+      return;
+    }
+    const view = store.updateAdminConfig(parsed.data, auth.actor);
+    res.json({ ok: true, ...view });
+  });
+
+  app.post('/api/admin/tu/config/generate-secret', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const parsed = generateSecretSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid secret key identifier.' });
+      return;
+    }
+    const generated = store.generateAndStoreSecret(parsed.data.key, auth.actor);
+    res.json({ ok: true, key: parsed.data.key, secret: generated.secret, ...generated.config });
+  });
+
+  app.post('/api/admin/tu/config/clear-secret', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const parsed = clearSecretSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid secret key identifier.' });
+      return;
+    }
+    const view = store.clearStoredSecret(parsed.data.key as keyof TuStoredSecrets, auth.actor);
+    res.json({ ok: true, ...view });
+  });
+
+  app.get('/api/admin/tu/ranks', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    res.json({ ranks: store.listAdminRanks() });
+  });
+
+  app.post('/api/admin/tu/ranks', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const parsed = rankInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid rank payload.' });
+      return;
+    }
+    const result = store.upsertRank(parsed.data, auth.actor);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, rank: result.rank });
+  });
+
+  app.put('/api/admin/tu/ranks/:id', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const parsed = rankInputSchema.safeParse({ ...req.body, id: req.params.id });
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid rank payload.' });
+      return;
+    }
+    const result = store.upsertRank(parsed.data, auth.actor);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, rank: result.rank });
+  });
+
+  app.post('/api/admin/tu/ranks/reorder', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const parsed = reorderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid rank order payload.' });
+      return;
+    }
+    const ranks = store.reorderRanks(parsed.data.orderedIds, auth.actor);
+    res.json({ ok: true, ranks });
+  });
+
+  app.delete('/api/admin/tu/ranks/:id', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const ok = store.deleteRank(req.params.id, auth.actor);
+    if (!ok) {
+      res.status(404).json({ error: 'Rank not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/tu/orders', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const query = typeof req.query.q === 'string' ? req.query.q : '';
+    const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+    res.json({ orders: store.listAdminOrders({ query, status }) });
+  });
+
+  app.post('/api/admin/tu/orders/:id/revoke', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    const result = store.adminRevokeOrder(req.params.id, auth.actor, reason);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, order: result.order });
+  });
+
+  app.post('/api/admin/tu/orders/:id/requeue', async (req, res) => {
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const result = store.adminRequeueOrder(req.params.id, auth.actor);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, order: result.order });
+  });
+
+  app.get('/api/admin/tu/audit', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    res.json({ logs: store.listAuditLogs(150) });
+  });
+}

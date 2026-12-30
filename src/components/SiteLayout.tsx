@@ -6,8 +6,20 @@ import { BrandLogo } from './BrandLogo';
 import { FestivalDecorations } from './FestivalDecorations';
 import { WeatherAnimationOverlay } from './WeatherAnimationOverlay';
 import { resolveFestivalConfig, shouldRenderWeatherOverlay } from '../utils/festivalUtils';
+import { useTuPublicConfig } from '../hooks/useTuPublicConfig';
 
-export type PublicPage = 'home' | 'smp' | 'leaderboard' | 'team' | 'about' | 'requirements' | 'verify' | 'vote';
+export type PublicPage =
+  | 'home'
+  | 'smp'
+  | 'leaderboard'
+  | 'team'
+  | 'about'
+  | 'requirements'
+  | 'verify'
+  | 'vote'
+  | 'store'
+  | 'id'
+  | 'card';
 
 interface SiteLayoutProps {
   activePage: PublicPage;
@@ -41,6 +53,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [copiedIp, setCopiedIp] = useState(false);
   const [festivalNowMs, setFestivalNowMs] = useState(() => Date.now());
+  const pubCfg = useTuPublicConfig();
 
   const custom = config.siteCustomization;
   const smp = { ...DEFAULT_SMP_CONFIG, ...(custom.smpConfig || {}) };
@@ -220,6 +233,21 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 {custom.navVoteLabel || 'VOTE'}
               </button>
             )}
+            {pubCfg.showStoreNav && (
+              <button type="button" onClick={() => handleNav('store')} className={navLinkClass('store')}>
+                STORE
+              </button>
+            )}
+            {pubCfg.showCardNav && (
+              <button type="button" onClick={() => handleNav('card')} className={navLinkClass('card')}>
+                CARD
+              </button>
+            )}
+            {pubCfg.showIdNav && (
+              <button type="button" onClick={() => handleNav('id')} className={navLinkClass('id')}>
+                ID
+              </button>
+            )}
             {isAdmin && onOpenAdmin && (
               <button
                 type="button"
@@ -358,6 +386,33 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                   className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'vote' ? 'site-on-dark-accent' : ''}`}
                 >
                   {custom.navVoteLabel || 'VOTE'}
+                </button>
+              )}
+              {pubCfg.showStoreNav && (
+                <button
+                  type="button"
+                  onClick={() => handleNav('store')}
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'store' ? 'site-on-dark-accent' : ''}`}
+                >
+                  STORE
+                </button>
+              )}
+              {pubCfg.showCardNav && (
+                <button
+                  type="button"
+                  onClick={() => handleNav('card')}
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'card' ? 'site-on-dark-accent' : ''}`}
+                >
+                  PLAYER CARD
+                </button>
+              )}
+              {pubCfg.showIdNav && (
+                <button
+                  type="button"
+                  onClick={() => handleNav('id')}
+                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'id' ? 'site-on-dark-accent' : ''}`}
+                >
+                  ID VERIFY
                 </button>
               )}
               {isAdmin && onOpenAdmin && (
@@ -549,6 +604,33 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       className="cursor-pointer uppercase hover:text-white"
                     >
                       {custom.navVoteLabel || 'VOTE'}
+                    </button>
+                  )}
+                  {pubCfg.showStoreNav && (
+                    <button
+                      type="button"
+                      onClick={() => handleNav('store')}
+                      className="cursor-pointer uppercase hover:text-white"
+                    >
+                      STORE
+                    </button>
+                  )}
+                  {pubCfg.showCardNav && (
+                    <button
+                      type="button"
+                      onClick={() => handleNav('card')}
+                      className="cursor-pointer uppercase hover:text-white"
+                    >
+                      CARD
+                    </button>
+                  )}
+                  {pubCfg.showIdNav && (
+                    <button
+                      type="button"
+                      onClick={() => handleNav('id')}
+                      className="cursor-pointer uppercase hover:text-white"
+                    >
+                      ID VERIFY
                     </button>
                   )}
                 </div>

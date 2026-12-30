@@ -5,6 +5,11 @@ export type AllowedEnvKey =
   | 'DISCORD_GUILD_ID'
   | 'DISCORD_WEBHOOK_URL'
   | 'MINECRAFT_PLUGIN_SECRET'
+  | 'TU_PLUGIN_SIGNING_SECRET'
+  | 'TU_ID_CODE_PEPPER'
+  | 'TU_ADMIN_PASSWORD_HASH'
+  | 'TU_ADMIN_SESSION_SECRET'
+  | 'TU_PAYMENT_WEBHOOK_SECRET'
   | 'APP_URL';
 
 export interface EnvVarDefinition {
@@ -76,6 +81,46 @@ export const ALLOWED_ENV_DEFINITIONS: readonly EnvVarDefinition[] = [
     isSecret: true,
     placeholder: 'Generate or enter a strong random secret (min 16 chars)',
     maxLength: 200,
+  },
+  {
+    key: 'TU_PLUGIN_SIGNING_SECRET',
+    label: 'TU Plugin HMAC Signing Secret',
+    description: 'HMAC-SHA256 shared secret used to sign /api/plugin/* requests from the Paper plugin.',
+    isSecret: true,
+    placeholder: 'Generate or paste a strong secret (min 16 chars)',
+    maxLength: 200,
+  },
+  {
+    key: 'TU_ID_CODE_PEPPER',
+    label: 'ID Verification Code Pepper',
+    description: 'Server-side HMAC-SHA256 pepper used to hash player ID verification codes.',
+    isSecret: true,
+    placeholder: 'Generate or paste a strong secret (min 16 chars)',
+    maxLength: 200,
+  },
+  {
+    key: 'TU_ADMIN_PASSWORD_HASH',
+    label: 'Admin Password Hash (scrypt)',
+    description: 'Optional scrypt-hashed password enabling backup password login on /admin.',
+    isSecret: true,
+    placeholder: 'scrypt$<salt>$<hash>',
+    maxLength: 260,
+  },
+  {
+    key: 'TU_ADMIN_SESSION_SECRET',
+    label: 'Admin Session Signing Secret',
+    description: 'Secret key used to sign HttpOnly admin session cookies.',
+    isSecret: true,
+    placeholder: 'Generate or paste a strong secret (min 16 chars)',
+    maxLength: 200,
+  },
+  {
+    key: 'TU_PAYMENT_WEBHOOK_SECRET',
+    label: 'Payment Webhook Secret',
+    description: 'HMAC webhook secret used to verify paid and refunded store events.',
+    isSecret: true,
+    placeholder: 'Paste your payment gateway webhook signing secret',
+    maxLength: 240,
   },
   {
     key: 'APP_URL',
@@ -201,11 +246,20 @@ export function validateEnvEntry(
       }
       break;
     case 'MINECRAFT_PLUGIN_SECRET':
+    case 'TU_PLUGIN_SIGNING_SECRET':
+    case 'TU_ID_CODE_PEPPER':
+    case 'TU_ADMIN_SESSION_SECRET':
+    case 'TU_PAYMENT_WEBHOOK_SECRET':
       if (/\s/.test(value)) {
-        return { ok: false, error: 'Plugin secret cannot contain spaces.' };
+        return { ok: false, error: `${def.label} cannot contain spaces.` };
       }
       if (value.length < 12) {
-        return { ok: false, error: 'Plugin secret must be at least 12 characters.' };
+        return { ok: false, error: `${def.label} must be at least 12 characters.` };
+      }
+      break;
+    case 'TU_ADMIN_PASSWORD_HASH':
+      if (!/^scrypt\$[a-f0-9]+\$[a-f0-9]{128}$/i.test(value)) {
+        return { ok: false, error: 'Admin password hash must be a valid scrypt hash.' };
       }
       break;
     case 'APP_URL':

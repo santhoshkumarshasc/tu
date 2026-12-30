@@ -470,3 +470,62 @@ img {
     scroll-behavior: auto !important;
   }
 }
+
+/* Tamil Ulagam SMP Store / Live / ID / Card theme palette */
+:root {
+  --tu-brown: #684022;
+  --tu-brown-dark: #341E10;
+  --tu-gold: #FFC83C;
+  --tu-blue: #24386E;
+  --tu-card: #E0E4EC;
+  --font-silkscreen: "Silkscreen", "JetBrains Mono", monospace;
+}
+
+.font-silkscreen {
+  font-family: var(--font-silkscreen);
+}
+
+.tu-panel {
+  background-color: var(--tu-card);
+  color: var(--tu-brown-dark);
+  border: 3px solid var(--tu-brown-dark);
+  box-shadow: 0 6px 0 var(--tu-brown-dark);
+}
+
+.dark .tu-panel {
+  background-color: #23160E;
+  color: #F4EFEA;
+  border-color: var(--tu-gold);
+  box-shadow: 0 6px 0 #140B06;
+}
+
+.tu-wood-bar {
+  background-color: var(--tu-brown);
+  color: #FFF8EC;
+  border-bottom: 3px solid var(--tu-brown-dark);
+}
+
+.tu-gold-btn {
+  background-color: var(--tu-gold);
+  color: var(--tu-brown-dark);
+  border: 3px solid var(--tu-brown-dark);
+  box-shadow: 0 4px 0 var(--tu-brown-dark);
+}
+
+.tu-gold-btn:hover:not(:disabled) {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+}
+
+.tu-blue-btn {
+  background-color: var(--tu-blue);
+  color: #FFFFFF;
+  border: 3px solid var(--tu-brown-dark);
+  box-shadow: 0 4px 0 var(--tu-brown-dark);
+}
+
+.tu-blue-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
