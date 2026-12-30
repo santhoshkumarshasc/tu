@@ -59,7 +59,7 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
       <>
         <div
           aria-hidden="true"
-          className="relative z-20 w-full overflow-hidden pointer-events-none select-none"
+          className="relative z-20 w-full overflow-visible pointer-events-none select-none"
         >
           {showBannerStrip && (
             <div
@@ -102,44 +102,53 @@ export const FestivalDecorations: React.FC<FestivalDecorationsProps> = ({
 
   return (
     <>
-      {/* Top Festive Ribbon + Animated 3D Garland Strip */}
-      <div aria-hidden="true" className="relative z-20 w-full overflow-hidden">
-        {showBannerStrip && (
-          <div
-            className={`text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.14em] py-1.5 px-4 text-center shadow-sm flex flex-wrap items-center justify-center gap-x-3 gap-y-1 ${
-              config.bannerBgColor ? '' : 'site-accent-bg'
-            }`}
-            style={{
-              ...(config.bannerBgColor ? { backgroundColor: config.bannerBgColor } : {}),
-              color: config.bannerTextColor || '#FFFFFF',
-            }}
-          >
-            <span>{resolvedBanner}</span>
-            {resolvedSubtext &&
-              (resolvedLinkUrl ? (
-                <a
-                  href={resolvedLinkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline underline-offset-2 font-extrabold opacity-95 hover:opacity-100"
-                >
-                  {resolvedSubtext}
-                </a>
-              ) : (
-                <span className="underline underline-offset-2 opacity-90">{resolvedSubtext}</span>
-              ))}
-          </div>
-        )}
+      {/* Top Festive Ribbon + Zero-Height Overflow 3D Garland Overlay */}
+      {(showBannerStrip || hasGarland3D) && (
+        <div
+          aria-hidden="true"
+          className={`relative z-20 w-full overflow-visible pointer-events-none ${
+            showBannerStrip ? '' : 'h-0'
+          }`}
+        >
+          {showBannerStrip && (
+            <div
+              className={`pointer-events-auto text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.14em] py-1 px-4 text-center shadow-sm flex flex-wrap items-center justify-center gap-x-3 gap-y-1 ${
+                config.bannerBgColor ? '' : 'site-accent-bg'
+              }`}
+              style={{
+                ...(config.bannerBgColor ? { backgroundColor: config.bannerBgColor } : {}),
+                color: config.bannerTextColor || '#FFFFFF',
+              }}
+            >
+              <span>{resolvedBanner}</span>
+              {resolvedSubtext &&
+                (resolvedLinkUrl ? (
+                  <a
+                    href={resolvedLinkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 font-extrabold opacity-95 hover:opacity-100"
+                  >
+                    {resolvedSubtext}
+                  </a>
+                ) : (
+                  <span className="underline underline-offset-2 opacity-90">{resolvedSubtext}</span>
+                ))}
+            </div>
+          )}
 
-        {hasGarland3D && (
-          <Garland3DCanvas
-            styleMode={effectiveGarland}
-            opacityPct={config.garlandOpacity}
-            animated={animated}
-            className="h-14 sm:h-16 -mt-px"
-          />
-        )}
-      </div>
+          {hasGarland3D && (
+            <Garland3DCanvas
+              styleMode={effectiveGarland}
+              opacityPct={config.garlandOpacity}
+              animated={animated}
+              className={`!w-full pointer-events-none absolute inset-x-0 ${
+                showBannerStrip ? 'top-full' : 'top-0'
+              } h-14 sm:h-16 -mt-px`}
+            />
+          )}
+        </div>
+      )}
 
       {/* Unified Full-Viewport 3D Corner Modules & Floating Seasonal Particles */}
       {(hasCorners3D || hasParticles3D) && (

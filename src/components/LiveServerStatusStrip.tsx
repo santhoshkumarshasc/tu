@@ -84,7 +84,7 @@ export const LiveServerStatusStrip: React.FC<{
   const supporters = data?.supporters || [];
 
   return (
-    <section aria-label="Live Server Status" className="site-container mt-12 sm:mt-16">
+    <section aria-label="Live Server Status" className="site-container mt-8 sm:mt-10">
       <div className="bg-white border site-ink-soft-border site-card-radius site-shadow-card overflow-hidden">
         {/* Website Theme Header Band */}
         <div className="site-header-bg text-white px-5 sm:px-7 py-4 flex flex-wrap items-center justify-between gap-3">

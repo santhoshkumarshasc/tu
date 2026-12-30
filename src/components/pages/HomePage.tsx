@@ -273,9 +273,9 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* CENTERED HERO CTA & TAGLINE */}
       {showHeroDock && (
-        <section className="site-container relative z-20 mt-4 sm:mt-6">
-          <div className="max-w-2xl mx-auto text-center flex flex-col items-center space-y-4 px-2">
-            <div className="mt-4 sm:mt-6 flex flex-wrap justify-center gap-3">
+        <section className="site-container relative z-20 mt-2 sm:mt-3">
+          <div className="max-w-2xl mx-auto text-center flex flex-col items-center space-y-3.5 px-2">
+            <div className="flex flex-wrap justify-center gap-3">
               <motion.button
                 type="button"
                 whileHover={{ y: -2, scale: 1.02 }}

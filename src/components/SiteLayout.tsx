@@ -132,7 +132,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
 
   return (
     <div
-      className={`min-h-screen flex flex-col site-ink-text overflow-x-hidden ${
+      className={`min-h-screen flex flex-col site-ink-text overflow-x-clip ${
         custom.showBackgroundGrid ? 'bg-poster-grid' : 'bg-poster-solid'
       }`}
     >
@@ -461,7 +461,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
         <div
           aria-hidden="true"
           onClick={() => setMobileNavOpen(false)}
-          className="lg:hidden fixed inset-0 z-20 bg-black/45 backdrop-blur-[2px]"
+          className="lg:hidden fixed inset-0 z-25 bg-black/45 backdrop-blur-[2px]"
         />
       )}
 

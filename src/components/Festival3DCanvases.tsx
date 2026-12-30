@@ -301,7 +301,7 @@ export const Garland3DCanvas: React.FC<{
   return (
     <div
       ref={mountRef}
-      className={`pointer-events-none select-none w-full overflow-hidden ${className}`}
+      className={`pointer-events-none select-none w-full overflow-visible ${className}`}
       style={{ opacity: Math.max(0.2, Math.min(1, opacityPct / 100)) }}
     />
   );
