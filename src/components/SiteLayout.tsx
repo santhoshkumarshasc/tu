@@ -18,7 +18,6 @@ export type PublicPage =
   | 'verify'
   | 'vote'
   | 'store'
-  | 'id'
   | 'card';
 
 interface SiteLayoutProps {
@@ -243,11 +242,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 CARD
               </button>
             )}
-            {pubCfg.showIdNav && (
-              <button type="button" onClick={() => handleNav('id')} className={navLinkClass('id')}>
-                ID
-              </button>
-            )}
             {isAdmin && onOpenAdmin && (
               <button
                 type="button"
@@ -404,15 +398,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                   className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'card' ? 'site-on-dark-accent' : ''}`}
                 >
                   PLAYER CARD
-                </button>
-              )}
-              {pubCfg.showIdNav && (
-                <button
-                  type="button"
-                  onClick={() => handleNav('id')}
-                  className={`w-full text-center py-2.5 uppercase cursor-pointer hover:opacity-80 transition-opacity ${activePage === 'id' ? 'site-on-dark-accent' : ''}`}
-                >
-                  ID VERIFY
                 </button>
               )}
               {isAdmin && onOpenAdmin && (
@@ -622,15 +607,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                       className="cursor-pointer uppercase hover:text-white"
                     >
                       CARD
-                    </button>
-                  )}
-                  {pubCfg.showIdNav && (
-                    <button
-                      type="button"
-                      onClick={() => handleNav('id')}
-                      className="cursor-pointer uppercase hover:text-white"
-                    >
-                      ID VERIFY
                     </button>
                   )}
                 </div>

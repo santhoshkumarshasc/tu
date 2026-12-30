@@ -7,9 +7,7 @@ import {
   NONCE_TTL_MS,
   computeRanksETag,
   hashAdminPasswordScrypt,
-  hashCardCode,
   isDisallowedLuckPermsGroup,
-  verifyCardCodeConstantTime,
   type TuRankIcon,
 } from './tuPluginCrypto.js';
 
@@ -115,7 +113,7 @@ export const DEFAULT_TU_RUNTIME_SETTINGS: TuRuntimeSettings = {
   cardPageTitle: 'Public Player Card',
   showStoreNav: true,
   showCardNav: true,
-  showIdNav: true,
+  showIdNav: false,
   showLiveStripOnHome: true,
 };
 
@@ -236,14 +234,32 @@ export interface TuPlayerCardRecord {
   playtime: string;
   discordLinked: boolean;
   supporter: boolean;
-  stats: TuCardStats;
+  stats: TuCardStats | null;
   statsHidden: boolean;
   profileHidden: boolean;
   revoked: boolean;
   warps: TuCardWarp[];
   social: TuCardSocial[];
-  /** Stored ONLY as HMAC-SHA256(TU_ID_CODE_PEPPER, code). Never plaintext. */
-  codeHash: string | null;
+  codeHash?: string | null;
+  updatedAt: string;
+}
+
+export interface TuAdminCardDto {
+  uuid: string;
+  cardId: string;
+  id: string;
+  name: string;
+  rank: string;
+  joined: string;
+  playtime: string;
+  discordLinked: boolean;
+  supporter: boolean;
+  stats: TuCardStats | null;
+  statsHidden: boolean;
+  profileHidden: boolean;
+  revoked: boolean;
+  warps: TuCardWarp[];
+  social: TuCardSocial[];
   updatedAt: string;
 }
 
@@ -251,7 +267,7 @@ export interface TuAdminAuditEntry {
   id: string;
   actor: string;
   action: string;
-  targetType: 'rank' | 'order' | 'auth' | 'webhook' | 'config';
+  targetType: 'rank' | 'order' | 'auth' | 'webhook' | 'config' | 'card';
   targetId: string;
   detail: string;
   createdAt: string;
@@ -304,10 +320,12 @@ function maskPreview(val: string | null | undefined): string {
   return `••••••${clean.slice(-4)}`;
 }
 
-function sanitizeSafeUrl(rawUrl: string): string | null {
+function sanitizeHttpsUrl(rawUrl: string): string | null {
   try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    const trimmed = rawUrl.trim();
+    if (!/^https:\/\//i.test(trimmed)) return null;
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
       return parsed.toString().slice(0, 300);
     }
     return null;
@@ -364,7 +382,12 @@ export class TuPluginStore {
   getEffectivePluginSigningSecret(): string {
     const stored = (this.data.secrets.pluginSigningSecret || '').trim();
     if (stored) return stored;
-    return (process.env.TU_PLUGIN_SIGNING_SECRET || process.env.MINECRAFT_PLUGIN_SECRET || '').trim();
+    return (
+      process.env.PLUGIN_SHARED_SECRET ||
+      process.env.TU_PLUGIN_SIGNING_SECRET ||
+      process.env.MINECRAFT_PLUGIN_SECRET ||
+      ''
+    ).trim();
   }
 
   getEffectiveIdCodePepper(): string {
@@ -455,7 +478,10 @@ export class TuPluginStore {
       secrets: {
         pluginSigningSecret: buildStatus(
           this.data.secrets.pluginSigningSecret,
-          process.env.TU_PLUGIN_SIGNING_SECRET || process.env.MINECRAFT_PLUGIN_SECRET || ''
+          process.env.PLUGIN_SHARED_SECRET ||
+            process.env.TU_PLUGIN_SIGNING_SECRET ||
+            process.env.MINECRAFT_PLUGIN_SECRET ||
+            ''
         ),
         idCodePepper: buildStatus(
           this.data.secrets.idCodePepper,
@@ -1330,52 +1356,61 @@ export class TuPluginStore {
       playtime: string;
       discordLinked: boolean;
       supporter: boolean;
-      stats: TuCardStats;
+      stats?: Partial<TuCardStats> | null;
       statsHidden: boolean;
       profileHidden: boolean;
       revoked: boolean;
-      warps: TuCardWarp[];
-      social: TuCardSocial[];
-      code?: string;
-    }>,
-    pepper: string
-  ): { upserted: number; codesHashed: number } {
+      warps?: Array<{ name: string; visits: number }>;
+      social?: Array<{ platform: string; url: string }>;
+    }>
+  ): { upserted: number; count: number } {
     if (cards.length > 100) {
       throw new Error('Maximum 100 cards per request.');
     }
     const nowIso = new Date().toISOString();
     let upserted = 0;
-    let codesHashed = 0;
 
     for (const incoming of cards) {
       const uuidKey = incoming.uuid.trim().toLowerCase();
       if (!uuidKey) continue;
 
       const existingIdx = this.data.cards.findIndex((c) => c.uuid.toLowerCase() === uuidKey);
-      const existing = existingIdx >= 0 ? this.data.cards[existingIdx] : null;
 
-      let codeHash: string | null = existing?.codeHash ?? null;
-      if (typeof incoming.code === 'string' && incoming.code.trim().length > 0) {
-        codeHash = hashCardCode(incoming.code, pepper);
-        codesHashed += 1;
-      }
-
-      const safeWarps: TuCardWarp[] = (incoming.warps || []).slice(0, 30).map((w) => ({
-        name: w.name.trim().slice(0, 48),
-        visits: Math.max(0, Math.floor(Number(w.visits) || 0)),
-      }));
+      const safeWarps: TuCardWarp[] = (incoming.warps || [])
+        .slice(0, 30)
+        .map((w) => ({
+          name: String(w.name || '').trim().slice(0, 48),
+          visits: Math.max(0, Math.floor(Number(w.visits) || 0)),
+        }))
+        .filter((w) => Boolean(w.name));
 
       const safeSocial: TuCardSocial[] = (incoming.social || [])
         .slice(0, 12)
         .map((s) => {
-          const url = sanitizeSafeUrl(s.url);
+          const url = sanitizeHttpsUrl(String(s.url || ''));
           if (!url) return null;
-          return {
-            platform: s.platform.trim().slice(0, 32),
-            url,
-          };
+          const platform = String(s.platform || '').trim().slice(0, 32);
+          if (!platform) return null;
+          return { platform, url };
         })
         .filter((s): s is TuCardSocial => s !== null);
+
+      const normalizedStats: TuCardStats | null =
+        incoming.stats && typeof incoming.stats === 'object'
+          ? {
+              kills: Math.max(0, Math.floor(Number(incoming.stats.kills) || 0)),
+              deaths: Math.max(0, Math.floor(Number(incoming.stats.deaths) || 0)),
+              kd: Number.isFinite(Number(incoming.stats.kd))
+                ? Math.round(Number(incoming.stats.kd) * 100) / 100
+                : 0,
+              blocks: Math.max(0, Math.floor(Number(incoming.stats.blocks) || 0)),
+              mobs: Math.max(0, Math.floor(Number(incoming.stats.mobs) || 0)),
+              balance: Number.isFinite(Number(incoming.stats.balance))
+                ? Math.round(Number(incoming.stats.balance) * 100) / 100
+                : 0,
+              lastSeen: String(incoming.stats.lastSeen || '').trim().slice(0, 48),
+            }
+          : null;
 
       const record: TuPlayerCardRecord = {
         uuid: incoming.uuid.trim(),
@@ -1386,25 +1421,13 @@ export class TuPluginStore {
         playtime: incoming.playtime.trim().slice(0, 40),
         discordLinked: Boolean(incoming.discordLinked),
         supporter: Boolean(incoming.supporter),
-        stats: {
-          kills: Math.max(0, Math.floor(Number(incoming.stats?.kills) || 0)),
-          deaths: Math.max(0, Math.floor(Number(incoming.stats?.deaths) || 0)),
-          kd: Number.isFinite(Number(incoming.stats?.kd))
-            ? Math.round(Number(incoming.stats.kd) * 100) / 100
-            : 0,
-          blocks: Math.max(0, Math.floor(Number(incoming.stats?.blocks) || 0)),
-          mobs: Math.max(0, Math.floor(Number(incoming.stats?.mobs) || 0)),
-          balance: Number.isFinite(Number(incoming.stats?.balance))
-            ? Math.round(Number(incoming.stats.balance) * 100) / 100
-            : 0,
-          lastSeen: String(incoming.stats?.lastSeen || '').slice(0, 48),
-        },
+        stats: incoming.statsHidden && !normalizedStats ? null : normalizedStats,
         statsHidden: Boolean(incoming.statsHidden),
         profileHidden: Boolean(incoming.profileHidden),
         revoked: Boolean(incoming.revoked),
         warps: safeWarps,
         social: safeSocial,
-        codeHash,
+        codeHash: null,
         updatedAt: nowIso,
       };
 
@@ -1417,7 +1440,7 @@ export class TuPluginStore {
     }
 
     this.save();
-    return { upserted, codesHashed };
+    return { upserted, count: upserted };
   }
 
   findCardByName(name: string): TuPlayerCardRecord | null {
@@ -1432,61 +1455,23 @@ export class TuPluginStore {
     return this.data.cards.find((c) => c.id.toLowerCase() === target) || null;
   }
 
-  verifyCardByIdAndCode(
-    cardId: string,
-    code: string,
-    pepper: string
-  ):
-    | { status: 'not_found' }
-    | { status: 'revoked' }
-    | {
-        status: 'valid';
-        id: string;
-        uuid: string;
-        name: string;
-        rank: string;
-        joined: string;
-        playtime: string;
-        discordLinked: boolean;
-        supporter: boolean;
-        updatedAt: string;
-        stats: TuCardStats | null;
-        warps: TuCardWarp[];
-        social: TuCardSocial[];
-      } {
-    const card = this.findCardById(cardId);
-    if (!card || !card.codeHash) {
-      return { status: 'not_found' };
-    }
-
-    const codeMatches = verifyCardCodeConstantTime(card.codeHash, code, pepper);
-    if (!codeMatches) {
-      // Never reveal whether a card exists or is revoked when code is wrong
-      return { status: 'not_found' };
-    }
-
-    if (card.revoked) {
-      return { status: 'revoked' };
-    }
-
-    return {
-      status: 'valid',
-      id: card.id,
-      uuid: card.uuid,
-      name: card.name,
-      rank: card.rank,
-      joined: card.joined,
-      playtime: card.playtime,
-      discordLinked: card.discordLinked,
-      supporter: card.supporter,
-      updatedAt: card.updatedAt,
-      stats: card.statsHidden ? null : { ...card.stats },
-      warps: card.warps.map((w) => ({ name: w.name, visits: w.visits })),
-      social: card.social.map((s) => ({ platform: s.platform, url: s.url })),
-    };
+  findCardByNameOrCardId(nameOrId: string): TuPlayerCardRecord | null {
+    const target = nameOrId.trim().toLowerCase();
+    if (!target) return null;
+    return (
+      this.data.cards.find(
+        (c) => c.name.toLowerCase() === target || c.id.toLowerCase() === target
+      ) || null
+    );
   }
 
-  getPublicPlayerCard(name: string):
+  findCardByUuid(uuid: string): TuPlayerCardRecord | null {
+    const target = uuid.trim().toLowerCase();
+    if (!target) return null;
+    return this.data.cards.find((c) => c.uuid.toLowerCase() === target) || null;
+  }
+
+  getPublicPlayerCard(nameOrCardId: string):
     | {
         name: string;
         uuid: string;
@@ -1494,13 +1479,14 @@ export class TuPluginStore {
         rank: string;
         joined: string;
         playtime: string;
-        stats: { kills: number; deaths: number } | null;
+        stats: TuCardStats | null;
         warps: TuCardWarp[];
         discordLinked: boolean;
         supporter: boolean;
+        social: TuCardSocial[];
       }
     | null {
-    const card = this.findCardByName(name);
+    const card = this.findCardByNameOrCardId(nameOrCardId);
     if (!card || card.profileHidden || card.revoked) {
       return null;
     }
@@ -1511,15 +1497,139 @@ export class TuPluginStore {
       rank: card.rank,
       joined: card.joined,
       playtime: card.playtime,
-      stats: card.statsHidden
-        ? null
-        : {
-            kills: card.stats.kills,
-            deaths: card.stats.deaths,
-          },
+      stats: card.statsHidden || !card.stats ? null : { ...card.stats },
       warps: card.warps.map((w) => ({ name: w.name, visits: w.visits })),
       discordLinked: card.discordLinked,
       supporter: card.supporter,
+      social: card.social
+        .map((s) => {
+          const url = sanitizeHttpsUrl(s.url);
+          return url ? { platform: s.platform, url } : null;
+        })
+        .filter((s): s is TuCardSocial => s !== null),
+    };
+  }
+
+  listAdminCards(params?: {
+    query?: string;
+    rank?: string;
+    supporter?: string;
+    discordLinked?: string;
+    hidden?: string;
+    revoked?: string;
+  }): { cards: TuAdminCardDto[]; totalCount: number; ranks: string[] } {
+    const allSorted = [...this.data.cards].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    );
+    const ranks = Array.from(
+      new Set(allSorted.map((c) => c.rank.trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+
+    const q = (params?.query || '').trim().toLowerCase();
+    const rankFilter = (params?.rank || '').trim().toLowerCase();
+    const supporterFilter = (params?.supporter || '').trim().toLowerCase();
+    const discordFilter = (params?.discordLinked || '').trim().toLowerCase();
+    const hiddenFilter = (params?.hidden || '').trim().toLowerCase();
+    const revokedFilter = (params?.revoked || '').trim().toLowerCase();
+
+    const filtered = allSorted.filter((c) => {
+      if (q) {
+        const hit =
+          c.name.toLowerCase().includes(q) ||
+          c.uuid.toLowerCase().includes(q) ||
+          c.id.toLowerCase().includes(q) ||
+          c.rank.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      if (rankFilter && rankFilter !== 'all' && c.rank.toLowerCase() !== rankFilter) {
+        return false;
+      }
+      if (supporterFilter === 'true' && !c.supporter) return false;
+      if (supporterFilter === 'false' && c.supporter) return false;
+      if (discordFilter === 'true' && !c.discordLinked) return false;
+      if (discordFilter === 'false' && c.discordLinked) return false;
+      if (hiddenFilter === 'profile_hidden' || hiddenFilter === 'true') {
+        if (!c.profileHidden) return false;
+      } else if (hiddenFilter === 'stats_hidden') {
+        if (!c.statsHidden) return false;
+      } else if (hiddenFilter === 'any_hidden') {
+        if (!c.profileHidden && !c.statsHidden) return false;
+      } else if (hiddenFilter === 'visible' || hiddenFilter === 'false') {
+        if (c.profileHidden) return false;
+      }
+      if (revokedFilter === 'true' && !c.revoked) return false;
+      if (revokedFilter === 'false' && c.revoked) return false;
+      return true;
+    });
+
+    const cards: TuAdminCardDto[] = filtered.map((c) => ({
+      uuid: c.uuid,
+      cardId: c.id,
+      id: c.id,
+      name: c.name,
+      rank: c.rank,
+      joined: c.joined,
+      playtime: c.playtime,
+      discordLinked: c.discordLinked,
+      supporter: c.supporter,
+      stats: c.stats ? { ...c.stats } : null,
+      statsHidden: c.statsHidden,
+      profileHidden: c.profileHidden,
+      revoked: c.revoked,
+      warps: c.warps.map((w) => ({ name: w.name, visits: w.visits })),
+      social: c.social
+        .map((s) => {
+          const url = sanitizeHttpsUrl(s.url);
+          return url ? { platform: s.platform, url } : null;
+        })
+        .filter((s): s is TuCardSocial => s !== null),
+      updatedAt: c.updatedAt,
+    }));
+
+    return { cards, totalCount: allSorted.length, ranks };
+  }
+
+  adminSetCardRevoked(
+    uuid: string,
+    revoked: boolean,
+    actor: string,
+    reason?: string
+  ): { ok: true; card: TuAdminCardDto } | { ok: false; status: number; error: string } {
+    const card = this.findCardByUuid(uuid);
+    if (!card) {
+      return { ok: false, status: 404, error: 'Player card not found.' };
+    }
+    card.revoked = revoked;
+    card.updatedAt = new Date().toISOString();
+    this.appendAudit({
+      actor,
+      action: revoked ? 'card.revoke' : 'card.restore',
+      targetType: 'card',
+      targetId: card.uuid,
+      detail: `${revoked ? 'Revoked' : 'Restored'} ID card ${card.id} for ${card.name}${
+        reason ? `: ${reason.slice(0, 120)}` : ''
+      }`,
+    });
+    return {
+      ok: true,
+      card: {
+        uuid: card.uuid,
+        cardId: card.id,
+        id: card.id,
+        name: card.name,
+        rank: card.rank,
+        joined: card.joined,
+        playtime: card.playtime,
+        discordLinked: card.discordLinked,
+        supporter: card.supporter,
+        stats: card.stats ? { ...card.stats } : null,
+        statsHidden: card.statsHidden,
+        profileHidden: card.profileHidden,
+        revoked: card.revoked,
+        warps: card.warps.map((w) => ({ name: w.name, visits: w.visits })),
+        social: card.social,
+        updatedAt: card.updatedAt,
+      },
     };
   }
 

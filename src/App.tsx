@@ -54,14 +54,15 @@ import { RequirementsPage } from './components/pages/RequirementsPage';
 import { VerifyPage } from './components/pages/VerifyPage';
 import { VotePage } from './components/pages/VotePage';
 import { StorePage } from './components/pages/StorePage';
-import { IdVerifyPage } from './components/pages/IdVerifyPage';
 import { PlayerCardPage } from './components/pages/PlayerCardPage';
 
-type RouteView = PublicPage | 'admin' | 'privacy' | 'terms' | 'not_found';
+type RouteView = PublicPage | 'player_card' | 'admin' | 'privacy' | 'terms' | 'not_found';
 
 interface ParsedRoute {
   view: RouteView;
   inviteToken: string | null;
+  playerName: string | null;
+  adminTab: 'cards' | null;
 }
 
 const FONT_STACK_MAP: Record<string, string> = {
@@ -95,29 +96,48 @@ function parseCurrentRoute(pathname: string, search: string): ParsedRoute {
   const inviteToken = params.get('invite')?.trim() || null;
 
   if (cleanPath === '/') {
-    return { view: inviteToken ? 'admin' : 'home', inviteToken };
+    return { view: inviteToken ? 'admin' : 'home', inviteToken, playerName: null, adminTab: null };
   }
-  if (cleanPath === '/smp') return { view: 'smp', inviteToken };
-  if (cleanPath === '/leaderboard') return { view: 'leaderboard', inviteToken };
-  if (cleanPath === '/team') return { view: 'team', inviteToken };
-  if (cleanPath === '/about') return { view: 'about', inviteToken };
+  if (cleanPath === '/smp') return { view: 'smp', inviteToken, playerName: null, adminTab: null };
+  if (cleanPath === '/leaderboard') return { view: 'leaderboard', inviteToken, playerName: null, adminTab: null };
+  if (cleanPath === '/team') return { view: 'team', inviteToken, playerName: null, adminTab: null };
+  if (cleanPath === '/about') return { view: 'about', inviteToken, playerName: null, adminTab: null };
   if (cleanPath === '/rules' || cleanPath === '/requirements') {
-    return { view: 'requirements', inviteToken };
+    return { view: 'requirements', inviteToken, playerName: null, adminTab: null };
   }
-  if (cleanPath === '/verify') return { view: 'verify', inviteToken };
-  if (cleanPath === '/store') return { view: 'store', inviteToken };
-  if (cleanPath === '/id') return { view: 'id', inviteToken };
-  if (cleanPath === '/card') return { view: 'card', inviteToken };
-  if (cleanPath === '/vote' || cleanPath === '/voting') return { view: 'vote', inviteToken };
+  if (cleanPath === '/verify') return { view: 'verify', inviteToken, playerName: null, adminTab: null };
+  if (cleanPath === '/store') return { view: 'store', inviteToken, playerName: null, adminTab: null };
+  if (cleanPath === '/card' || cleanPath === '/id' || cleanPath === '/players') {
+    return { view: 'card', inviteToken, playerName: null, adminTab: null };
+  }
+  if (cleanPath.startsWith('/players/')) {
+    const rawSegment = cleanPath.slice('/players/'.length).split('/')[0] || '';
+    let decoded = rawSegment;
+    try {
+      decoded = decodeURIComponent(rawSegment);
+    } catch {
+      decoded = rawSegment;
+    }
+    if (decoded.trim()) {
+      return { view: 'player_card', inviteToken, playerName: decoded.trim(), adminTab: null };
+    }
+    return { view: 'card', inviteToken, playerName: null, adminTab: null };
+  }
+  if (cleanPath === '/vote' || cleanPath === '/voting') {
+    return { view: 'vote', inviteToken, playerName: null, adminTab: null };
+  }
+  if (cleanPath === '/admin/cards') {
+    return { view: 'admin', inviteToken, playerName: null, adminTab: 'cards' };
+  }
   if (cleanPath === '/admin' || cleanPath === '/dashboard') {
-    return { view: 'admin', inviteToken };
+    return { view: 'admin', inviteToken, playerName: null, adminTab: null };
   }
-  if (cleanPath === '/privacy') return { view: 'privacy', inviteToken };
-  if (cleanPath === '/terms') return { view: 'terms', inviteToken };
-  return { view: 'not_found', inviteToken };
+  if (cleanPath === '/privacy') return { view: 'privacy', inviteToken, playerName: null, adminTab: null };
+  if (cleanPath === '/terms') return { view: 'terms', inviteToken, playerName: null, adminTab: null };
+  return { view: 'not_found', inviteToken, playerName: null, adminTab: null };
 }
 
-function routeToPath(view: RouteView): string {
+function routeToPath(view: RouteView, playerName?: string | null, adminTab?: 'cards' | null): string {
   switch (view) {
     case 'home':
       return '/';
@@ -135,14 +155,14 @@ function routeToPath(view: RouteView): string {
       return '/verify';
     case 'store':
       return '/store';
-    case 'id':
-      return '/id';
     case 'card':
       return '/card';
+    case 'player_card':
+      return playerName ? `/players/${encodeURIComponent(playerName)}` : '/card';
     case 'vote':
       return '/vote';
     case 'admin':
-      return '/admin';
+      return adminTab === 'cards' ? '/admin/cards' : '/admin';
     case 'privacy':
       return '/privacy';
     case 'terms':
@@ -190,7 +210,7 @@ function PortalApp() {
   const initialRoute = useMemo(
     () =>
       typeof window === 'undefined'
-        ? { view: 'home' as RouteView, inviteToken: null }
+        ? { view: 'home' as RouteView, inviteToken: null, playerName: null, adminTab: null }
         : parseCurrentRoute(window.location.pathname, window.location.search),
     []
   );
@@ -226,13 +246,17 @@ function PortalApp() {
   const [adminVotingCampaigns, setAdminVotingCampaigns] = useState<VotingCampaign[]>([]);
   const [votingLoading, setVotingLoading] = useState(true);
 
-  const navigate = useCallback((view: RouteView) => {
+  const navigate = useCallback((view: RouteView, opts?: { playerName?: string; adminTab?: 'cards' | null }) => {
+    const nextPlayer = opts?.playerName ?? null;
+    const nextAdminTab = view === 'admin' ? (opts?.adminTab ?? null) : null;
     setRoute((prev) => ({
       view,
       inviteToken: view === 'admin' ? prev.inviteToken : null,
+      playerName: nextPlayer,
+      adminTab: nextAdminTab,
     }));
     if (typeof window !== 'undefined') {
-      const nextPath = routeToPath(view);
+      const nextPath = routeToPath(view, nextPlayer, nextAdminTab);
       if (window.location.pathname !== nextPath) {
         window.history.pushState({}, '', nextPath);
       }
@@ -243,6 +267,13 @@ function PortalApp() {
   const handlePublicNavigate = useCallback(
     (page: PublicPage) => {
       navigate(page);
+    },
+    [navigate]
+  );
+
+  const handleNavigateToPlayer = useCallback(
+    (name: string) => {
+      navigate('player_card', { playerName: name });
     },
     [navigate]
   );
@@ -322,14 +353,14 @@ function PortalApp() {
         description: `Browse cosmetic-only ranks and supporter badges for ${siteName}.`,
         indexable: true,
       },
-      id: {
-        title: `Player ID Verification – ${siteName}`,
-        description: `Verify a ${siteName} player ID card using its card ID and secret code.`,
-        indexable: true,
-      },
       card: {
         title: `Public Player Card – ${siteName}`,
         description: `Look up public ${siteName} player cards, ranks, playtime, and public warps.`,
+        indexable: true,
+      },
+      player_card: {
+        title: `${route.playerName ? `${route.playerName} – ` : ''}Player Card – ${siteName}`,
+        description: `View ${route.playerName || 'player'}'s public ${siteName} ID card, rank, stats, warps, and social links.`,
         indexable: true,
       },
       admin: {
@@ -643,6 +674,14 @@ function PortalApp() {
           adminInvites={adminInvites}
           votingCampaigns={adminVotingCampaigns}
           inviteToken={route.inviteToken}
+          initialTab={route.adminTab === 'cards' ? 'cards' : undefined}
+          onTabChange={(tab) => {
+            if (typeof window === 'undefined') return;
+            const target = tab === 'cards' ? '/admin/cards' : '/admin';
+            if (window.location.pathname !== target) {
+              window.history.pushState({}, '', target);
+            }
+          }}
           onClearInviteToken={() => setRoute((prev) => ({ ...prev, inviteToken: null }))}
           onAdminPromoted={() => refreshAdminSession(auth.currentUser)}
         />
@@ -662,7 +701,8 @@ function PortalApp() {
     );
   }
 
-  const activePage: PublicPage = route.view;
+  const activePage: PublicPage =
+    route.view === 'player_card' ? 'card' : route.view;
 
   return (
     <SiteLayout
@@ -703,8 +743,13 @@ function PortalApp() {
       )}
       {activePage === 'verify' && <VerifyPage config={config} />}
       {activePage === 'store' && <StorePage config={config} />}
-      {activePage === 'id' && <IdVerifyPage config={config} />}
-      {activePage === 'card' && <PlayerCardPage config={config} />}
+      {activePage === 'card' && (
+        <PlayerCardPage
+          config={config}
+          initialPlayerName={route.playerName || ''}
+          onNavigateToPlayer={handleNavigateToPlayer}
+        />
+      )}
       {activePage === 'vote' && (
         <VotePage
           config={config}

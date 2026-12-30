@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  BadgeCheck,
   Bell,
   CheckCircle2,
   ClipboardList,
@@ -58,10 +59,12 @@ import { QrAndVerifyPanel } from './dashboard/QrAndVerifyPanel';
 import { LoginUsersPanel } from './dashboard/LoginUsersPanel';
 import { VotingManagerPanel } from './dashboard/VotingManagerPanel';
 import { TuStoreAdminPanel } from './dashboard/TuStoreAdminPanel';
+import { AdminCardsPanel } from './dashboard/AdminCardsPanel';
 
 export type AdminTab =
   | 'customizer'
   | 'store_ranks'
+  | 'cards'
   | 'voting'
   | 'qr_verify'
   | 'login_users'
@@ -90,6 +93,8 @@ interface DashboardWorkspaceProps {
   adminInvites: AdminInviteRecord[];
   votingCampaigns?: VotingCampaign[];
   inviteToken: string | null;
+  initialTab?: AdminTab;
+  onTabChange?: (tab: AdminTab) => void;
   onClearInviteToken: () => void;
   onAdminPromoted: () => Promise<void>;
 }
@@ -109,6 +114,12 @@ const TAB_META: Record<
     title: 'STORE & RANKS',
     subtitle:
       'Manage cosmetic ranks (refusing staff/default LuckPerms groups), inspect or requeue player orders, and review store audit history.',
+  },
+  cards: {
+    eyebrow: 'TamilUlagamLive Auto-Synced Cards',
+    title: 'ID CARDS MANAGER',
+    subtitle:
+      'Inspect all synced player ID cards (including hidden and revoked), review stats, warps, and social links, revoke/restore cards, and export CSV.',
   },
   voting: {
     eyebrow: 'Discord & Google Authenticated Voting',
@@ -169,11 +180,25 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   adminInvites,
   votingCampaigns = [],
   inviteToken,
+  initialTab,
+  onTabChange,
   onClearInviteToken,
   onAdminPromoted,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('customizer');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'customizer');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  const selectTab = (tab: AdminTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    onTabChange?.(tab);
+  };
 
   // Invite redemption states when !isAdmin && inviteToken
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -274,6 +299,12 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       id: 'store_ranks',
       label: 'Store & Ranks',
       icon: <ShoppingBag className="w-4 h-4 shrink-0" />,
+      allowed: permissions.customizeSite || permissions.manageTeam || permissions.managePrograms,
+    },
+    {
+      id: 'cards',
+      label: 'ID Cards',
+      icon: <BadgeCheck className="w-4 h-4 shrink-0" />,
       allowed: permissions.customizeSite || permissions.manageTeam || permissions.managePrograms,
     },
     {
@@ -650,10 +681,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMenuOpen(false);
-                }}
+                onClick={() => selectTab(item.id)}
                 className={navLinkClass(item.id)}
               >
                 {item.label}
@@ -695,10 +723,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
+                  onClick={() => selectTab(item.id)}
                   className={`text-left py-1.5 uppercase tracking-wider flex items-center justify-between ${
                     activeTab === item.id ? 'site-accent-text' : ''
                   }`}
@@ -848,6 +873,10 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               {activeTab === 'store_ranks' &&
                 (permissions.customizeSite || permissions.manageTeam || permissions.managePrograms) && (
                   <TuStoreAdminPanel />
+                )}
+              {activeTab === 'cards' &&
+                (permissions.customizeSite || permissions.manageTeam || permissions.managePrograms) && (
+                  <AdminCardsPanel />
                 )}
               {activeTab === 'voting' &&
                 (permissions.customizeSite || permissions.managePrograms) && (

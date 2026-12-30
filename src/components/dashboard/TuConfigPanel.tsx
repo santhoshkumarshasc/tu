@@ -91,17 +91,9 @@ const SECRET_META: Array<{
   {
     key: 'pluginSigningSecret',
     inputField: 'pluginSigningSecret',
-    label: 'Plugin HMAC Signing Secret',
-    description: 'Shared secret authenticating all /api/plugin/* requests from the Paper plugin.',
+    label: 'Plugin Shared Signing Secret (PLUGIN_SHARED_SECRET)',
+    description: 'Shared secret authenticating all /api/plugin/* requests from TamilUlagamLive.',
     generatable: 'pluginSigningSecret',
-    placeholder: 'Paste or generate (min 16 chars)',
-  },
-  {
-    key: 'idCodePepper',
-    inputField: 'idCodePepper',
-    label: 'ID Code Verification Pepper',
-    description: 'Server-side HMAC-SHA256 pepper used to hash player verification codes.',
-    generatable: 'idCodePepper',
     placeholder: 'Paste or generate (min 16 chars)',
   },
   {
@@ -557,10 +549,10 @@ public static String[] sign(String secret, String method, String pathAndQuery, S
     ...(settings.externalCheckoutUrl
       ? [{ label: 'Ranks Checkout URL', method: 'EXT', url: settings.externalCheckoutUrl }]
       : []),
-    { label: 'ID Verification Page', method: 'PAGE', url: `${cleanBaseUrl}/id` },
-    { label: 'Public Player Card', method: 'PAGE', url: `${cleanBaseUrl}/card` },
+    { label: 'Public Player Card', method: 'PAGE', url: `${cleanBaseUrl}/players/<name>` },
+    { label: 'Player Directory / Search', method: 'PAGE', url: `${cleanBaseUrl}/card` },
+    { label: 'Admin ID Cards Manager', method: 'ADMIN', url: `${cleanBaseUrl}/admin/cards` },
     { label: 'Live Status (Public)', method: 'GET', url: `${cleanBaseUrl}/api/live` },
-    { label: 'Verify ID (Public)', method: 'POST', url: `${cleanBaseUrl}/api/id/verify` },
     { label: 'Player Card API', method: 'GET', url: `${cleanBaseUrl}/api/players/<name>` },
     { label: 'Plugin Ranks (Signed)', method: 'GET', url: `${cleanBaseUrl}/api/plugin/ranks` },
     {
@@ -569,7 +561,7 @@ public static String[] sign(String secret, String method, String pathAndQuery, S
       url: `${cleanBaseUrl}/api/plugin/orders?status=paid,revoked`,
     },
     { label: 'Plugin Snapshot (Signed)', method: 'POST', url: `${cleanBaseUrl}/api/plugin/snapshot` },
-    { label: 'Plugin Cards Upsert (Signed)', method: 'POST', url: `${cleanBaseUrl}/api/plugin/cards` },
+    { label: 'Plugin Cards Auto-Sync (Signed)', method: 'POST', url: `${cleanBaseUrl}/api/plugin/cards` },
   ];
 
   return (
@@ -1119,22 +1111,13 @@ public static String[] sign(String secret, String method, String pathAndQuery, S
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] font-bold uppercase mb-1">Store Page Title</label>
             <input
               type="text"
               value={settings.storePageTitle}
               onChange={(e) => setSettings({ ...settings, storePageTitle: e.target.value })}
-              className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold uppercase mb-1">ID Verify Title</label>
-            <input
-              type="text"
-              value={settings.idPageTitle}
-              onChange={(e) => setSettings({ ...settings, idPageTitle: e.target.value })}
               className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm"
             />
           </div>
@@ -1175,14 +1158,6 @@ public static String[] sign(String secret, String method, String pathAndQuery, S
               onChange={(e) => setSettings({ ...settings, showCardNav: e.target.checked })}
             />
             Show Card Link in Nav
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.showIdNav}
-              onChange={(e) => setSettings({ ...settings, showIdNav: e.target.checked })}
-            />
-            Show ID Verify Link in Nav
           </label>
         </div>
       </section>

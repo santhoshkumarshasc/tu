@@ -103,6 +103,16 @@ const snapshotSchema = z.object({
     .max(50),
 });
 
+const cardStatsSchema = z.object({
+  kills: z.number().min(0).default(0),
+  deaths: z.number().min(0).default(0),
+  kd: z.number().min(0).default(0),
+  blocks: z.number().min(0).default(0),
+  mobs: z.number().min(0).default(0),
+  balance: z.number().default(0),
+  lastSeen: z.string().max(48).optional().default(''),
+});
+
 const cardSchema = z.object({
   uuid: z.string().trim().min(8).max(64),
   name: z.string().trim().min(1).max(32),
@@ -110,46 +120,48 @@ const cardSchema = z.object({
   rank: z.string().trim().min(1).max(48),
   joined: z.string().trim().min(1).max(40),
   playtime: z.string().trim().min(1).max(40),
-  discordLinked: z.boolean(),
-  supporter: z.boolean(),
-  stats: z.object({
-    kills: z.number().min(0),
-    deaths: z.number().min(0),
-    kd: z.number().min(0),
-    blocks: z.number().min(0),
-    mobs: z.number().min(0),
-    balance: z.number(),
-    lastSeen: z.string().max(48),
-  }),
-  statsHidden: z.boolean(),
-  profileHidden: z.boolean(),
-  revoked: z.boolean(),
+  discordLinked: z.boolean().default(false),
+  supporter: z.boolean().default(false),
+  stats: cardStatsSchema.nullable().optional(),
+  statsHidden: z.boolean().default(false),
+  profileHidden: z.boolean().default(false),
+  revoked: z.boolean().default(false),
   warps: z
     .array(
       z.object({
         name: z.string().trim().min(1).max(48),
-        visits: z.number().min(0),
+        visits: z.number().min(0).default(0),
       })
     )
-    .max(30),
+    .max(30)
+    .optional()
+    .default([]),
   social: z
     .array(
       z.object({
         platform: z.string().trim().min(1).max(32),
-        url: z.string().trim().min(1).max(300),
+        url: z
+          .string()
+          .trim()
+          .min(1)
+          .max(300)
+          .refine((val) => {
+            if (!/^https:\/\//i.test(val)) return false;
+            try {
+              return new URL(val).protocol === 'https:';
+            } catch {
+              return false;
+            }
+          }, 'Social URLs must start with https://'),
       })
     )
-    .max(12),
-  code: z.string().trim().min(4).max(64).optional(),
+    .max(12)
+    .optional()
+    .default([]),
 });
 
 const cardsBatchSchema = z.object({
   cards: z.array(cardSchema).max(100, 'A maximum of 100 cards can be upserted per batch.'),
-});
-
-const verifyIdBodySchema = z.object({
-  id: z.string().trim().min(1).max(48),
-  code: z.string().trim().min(1).max(64),
 });
 
 const rankInputSchema = z.object({
@@ -340,17 +352,6 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
     store.getEffectivePluginSigningSecret() ||
     ephemeralSessionSecret;
 
-  let verifyIpLimit = store.getSettings().idVerifyRateLimitPerMin;
-  let verifyIpLimiter = new SlidingKeyRateLimiter(verifyIpLimit, 60_000);
-  const getVerifyIpLimiter = () => {
-    const desired = store.getSettings().idVerifyRateLimitPerMin;
-    if (desired !== verifyIpLimit) {
-      verifyIpLimit = desired;
-      verifyIpLimiter = new SlidingKeyRateLimiter(desired, 60_000);
-    }
-    return verifyIpLimiter;
-  };
-
   let playerCardLimit = store.getSettings().playerCardRateLimitPerMin;
   let playerCardLimiter = new SlidingKeyRateLimiter(playerCardLimit, 60_000);
   const getPlayerCardLimiter = () => {
@@ -362,7 +363,6 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
     return playerCardLimiter;
   };
 
-  const verifyIdLimiter = new SlidingKeyRateLimiter(8, 60_000);
   const adminLoginLimiter = new SlidingKeyRateLimiter(6, 15 * 60_000);
   const storeOrderLimiter = new SlidingKeyRateLimiter(10, 10 * 60_000);
 
@@ -558,25 +558,21 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
   app.post('/api/plugin/cards', requirePluginSignature, (req, res) => {
     const parsed = cardsBatchSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid cards batch payload (max 100 cards).' });
-      return;
-    }
-    const hasNewCode = parsed.data.cards.some((c) => typeof c.code === 'string' && c.code.length > 0);
-    const pepper = store.getEffectiveIdCodePepper();
-    if (hasNewCode && pepper.length < 16) {
-      res.status(503).json({ error: 'ID Code Pepper is not configured yet. Set it in Admin Panel → Store & Ranks → Configuration.' });
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid cards batch payload (max 100 cards).',
+      });
       return;
     }
 
     try {
-      const result = store.upsertCards(parsed.data.cards, pepper);
-      res.json({ ok: true, upserted: result.upserted });
+      const result = store.upsertCards(parsed.data.cards);
+      res.json({ ok: true, count: result.count });
     } catch {
       res.status(400).json({ error: 'Failed to process cards batch.' });
     }
   });
 
-  // ==================== PUBLIC LIVE, ID VERIFY, PLAYER CARD ====================
+  // ==================== PUBLIC LIVE & PLAYER CARD ====================
 
   app.get('/api/public/tu-config', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -586,40 +582,6 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
   app.get('/api/live', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(store.getLiveSnapshot());
-  });
-
-  app.post('/api/id/verify', (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const ip = getClientIp(req);
-    const ipCheck = getVerifyIpLimiter().consume(`ip:${ip}`);
-    if (!ipCheck.allowed) {
-      res.setHeader('Retry-After', String(ipCheck.retryAfterSeconds));
-      res.status(429).json({ error: 'Too many verification attempts. Please wait and try again.' });
-      return;
-    }
-
-    const parsed = verifyIdBodySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ status: 'not_found' });
-      return;
-    }
-
-    const idCheck = verifyIdLimiter.consume(`id:${parsed.data.id.toLowerCase()}`);
-    if (!idCheck.allowed) {
-      res.setHeader('Retry-After', String(idCheck.retryAfterSeconds));
-      res.status(429).json({ error: 'Too many verification attempts for this ID. Please try again shortly.' });
-      return;
-    }
-
-    const pepper = store.getEffectiveIdCodePepper();
-    if (pepper.length < 16) {
-      res.status(503).json({ error: 'Card verification service is not configured yet.' });
-      return;
-    }
-
-    // IMPORTANT: Never log parsed.data.code
-    const result = store.verifyCardByIdAndCode(parsed.data.id, parsed.data.code, pepper);
-    res.json(result);
   });
 
   app.get('/api/players/:name', (req, res) => {
@@ -633,7 +595,7 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
     }
 
     const rawName = (req.params.name || '').trim();
-    if (!/^[A-Za-z0-9_.]{2,32}$/.test(rawName)) {
+    if (!/^[A-Za-z0-9_.-]{2,48}$/.test(rawName)) {
       res.status(404).json({ error: 'Player card not found.' });
       return;
     }
@@ -1304,6 +1266,58 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       return;
     }
     res.json({ ok: true, order: result.order });
+  });
+
+  // ==================== ADMIN ID CARDS MANAGER ====================
+
+  app.get('/api/admin/tu/cards', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const result = store.listAdminCards({
+      query: typeof req.query.q === 'string' ? req.query.q : '',
+      rank: typeof req.query.rank === 'string' ? req.query.rank : 'all',
+      supporter: typeof req.query.supporter === 'string' ? req.query.supporter : 'all',
+      discordLinked: typeof req.query.discord === 'string' ? req.query.discord : 'all',
+      hidden: typeof req.query.hidden === 'string' ? req.query.hidden : 'all',
+      revoked: typeof req.query.revoked === 'string' ? req.query.revoked : 'all',
+    });
+    res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/admin/tu/cards/:uuid/revoke', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    const result = store.adminSetCardRevoked(req.params.uuid, true, auth.actor, reason);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, card: result.card });
+  });
+
+  app.post('/api/admin/tu/cards/:uuid/restore', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+    const result = store.adminSetCardRevoked(req.params.uuid, false, auth.actor, reason);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, card: result.card });
   });
 
   app.get('/api/admin/tu/audit', async (req, res) => {

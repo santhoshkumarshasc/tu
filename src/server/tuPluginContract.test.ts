@@ -29,7 +29,6 @@ function createTempStore() {
 }
 
 const TEST_SECRET = 'test-plugin-signing-secret-123456';
-const TEST_PEPPER = 'test-id-code-pepper-secret-789012';
 
 test('plugin HMAC signing accepts valid request and rejects tampering, skew, and nonce replay', () => {
   const seen = new Map<string, number>();
@@ -201,28 +200,24 @@ test('orders enforce server price, webhook idempotency, 5-failure threshold, and
       },
       'tester'
     );
-    store.upsertCards(
-      [
-        {
-          uuid: '11111111-1111-4111-8111-111111111111',
-          name: 'TamilBuilder',
-          id: 'TU-1001',
-          rank: 'Member',
-          joined: '30 Dec 2026',
-          playtime: '12h 40m',
-          discordLinked: true,
-          supporter: false,
-          stats: { kills: 5, deaths: 1, kd: 5, blocks: 2500, mobs: 40, balance: 500, lastSeen: 'now' },
-          statsHidden: false,
-          profileHidden: false,
-          revoked: false,
-          warps: [{ name: 'spawn', visits: 10 }],
-          social: [],
-          code: 'SECRET-CODE-1',
-        },
-      ],
-      TEST_PEPPER
-    );
+    store.upsertCards([
+      {
+        uuid: '11111111-1111-4111-8111-111111111111',
+        name: 'TamilBuilder',
+        id: 'TU-1001',
+        rank: 'Member',
+        joined: '30 Dec 2026',
+        playtime: '12h 40m',
+        discordLinked: true,
+        supporter: false,
+        stats: { kills: 5, deaths: 1, kd: 5, blocks: 2500, mobs: 40, balance: 500, lastSeen: 'now' },
+        statsHidden: false,
+        profileHidden: false,
+        revoked: false,
+        warps: [{ name: 'spawn', visits: 10 }],
+        social: [],
+      },
+    ]);
 
     const created = store.createPendingOrder({ username: 'TamilBuilder', rankId: 'vip' });
     assert.equal(created.ok, true);
@@ -302,96 +297,142 @@ test('orders enforce server price, webhook idempotency, 5-failure threshold, and
   }
 });
 
-test('card verification hashes codes with HMAC-SHA256 and honours privacy/revocation rules', () => {
-  const { store, filePath, cleanup } = createTempStore();
+test('auto-synced player cards enforce privacy, https-only socials, case-insensitive/TU-ID lookup, and admin revoke/restore', () => {
+  const { store, cleanup } = createTempStore();
+  const prevShared = process.env.PLUGIN_SHARED_SECRET;
   try {
-    const rawCode = 'TU-PLAIN-9988';
-    store.upsertCards(
-      [
-        {
-          uuid: '22222222-2222-4222-8222-222222222222',
-          name: 'HiddenStatsPlayer',
-          id: 'TU-2002',
-          rank: 'Member',
-          joined: '30 Dec 2026',
-          playtime: '5h 10m',
-          discordLinked: false,
-          supporter: true,
-          stats: { kills: 99, deaths: 2, kd: 49.5, blocks: 1000, mobs: 50, balance: 200, lastSeen: 'now' },
-          statsHidden: true,
-          profileHidden: false,
-          revoked: false,
-          warps: [{ name: 'market', visits: 3 }],
-          social: [{ platform: 'YouTube', url: 'https://youtube.com/@example' }],
-          code: rawCode,
-        },
-        {
-          uuid: '33333333-3333-4333-8333-333333333333',
-          name: 'RevokedPlayer',
-          id: 'TU-3003',
-          rank: 'Member',
-          joined: '30 Dec 2026',
-          playtime: '1h 0m',
-          discordLinked: false,
-          supporter: false,
-          stats: { kills: 0, deaths: 0, kd: 0, blocks: 10, mobs: 0, balance: 0, lastSeen: 'now' },
-          statsHidden: false,
-          profileHidden: false,
-          revoked: true,
-          warps: [],
-          social: [],
-          code: 'REVOKED-SECRET',
-        },
-        {
-          uuid: '44444444-4444-4444-8444-444444444444',
-          name: 'PrivateProfile',
-          id: 'TU-4004',
-          rank: 'Member',
-          joined: '30 Dec 2026',
-          playtime: '2h 0m',
-          discordLinked: false,
-          supporter: false,
-          stats: { kills: 1, deaths: 1, kd: 1, blocks: 50, mobs: 2, balance: 10, lastSeen: 'now' },
-          statsHidden: false,
-          profileHidden: true,
-          revoked: false,
-          warps: [],
-          social: [],
-        },
-      ],
-      TEST_PEPPER
-    );
+    process.env.PLUGIN_SHARED_SECRET = TEST_SECRET;
+    assert.equal(store.getEffectivePluginSigningSecret(), TEST_SECRET);
 
-    // Ensure plaintext codes are NEVER persisted to disk
-    const persistedRaw = fs.readFileSync(filePath, 'utf-8');
-    assert.equal(persistedRaw.includes(rawCode), false);
-    assert.equal(persistedRaw.includes('REVOKED-SECRET'), false);
+    const upsertRes = store.upsertCards([
+      {
+        uuid: '22222222-2222-4222-8222-222222222222',
+        name: 'HiddenStatsPlayer',
+        id: 'TU-002002',
+        rank: 'Member',
+        joined: '30 Dec 2026',
+        playtime: '5h 10m',
+        discordLinked: false,
+        supporter: true,
+        stats: null,
+        statsHidden: true,
+        profileHidden: false,
+        revoked: false,
+        warps: [{ name: 'market', visits: 3 }],
+        social: [
+          { platform: 'YouTube', url: 'https://youtube.com/@example' },
+          { platform: 'Unsafe', url: 'http://insecure.example.com' },
+        ],
+      },
+      {
+        uuid: '33333333-3333-4333-8333-333333333333',
+        name: 'RevokedPlayer',
+        id: 'TU-003003',
+        rank: 'Hero',
+        joined: '30 Dec 2026',
+        playtime: '1h 0m',
+        discordLinked: true,
+        supporter: false,
+        stats: { kills: 0, deaths: 0, kd: 0, blocks: 10, mobs: 0, balance: 0, lastSeen: '2026-12-30T10:00:00Z' },
+        statsHidden: false,
+        profileHidden: false,
+        revoked: true,
+        warps: [],
+        social: [],
+      },
+      {
+        uuid: '44444444-4444-4444-8444-444444444444',
+        name: 'PrivateProfile',
+        id: 'TU-004004',
+        rank: 'Member',
+        joined: '30 Dec 2026',
+        playtime: '2h 0m',
+        discordLinked: false,
+        supporter: false,
+        stats: { kills: 1, deaths: 1, kd: 1, blocks: 50, mobs: 2, balance: 10, lastSeen: '2026-12-30T10:00:00Z' },
+        statsHidden: false,
+        profileHidden: true,
+        revoked: false,
+        warps: [],
+        social: [],
+      },
+      {
+        uuid: '66666666-6666-4666-8666-666666666666',
+        name: 'VisibleHero',
+        id: 'TU-006006',
+        rank: 'Supporter',
+        joined: '30 Dec 2026',
+        playtime: '18h 40m',
+        discordLinked: true,
+        supporter: true,
+        stats: { kills: 14, deaths: 2, kd: 7.0, blocks: 4500, mobs: 95, balance: 1250.5, lastSeen: '2026-12-30T11:00:00Z' },
+        statsHidden: false,
+        profileHidden: false,
+        revoked: false,
+        warps: [{ name: 'shop', visits: 25 }],
+        social: [{ platform: 'discord', url: 'https://discord.gg/tamilulagam' }],
+      },
+    ]);
+    assert.equal(upsertRes.count, 4);
 
-    // Valid card with statsHidden returns stats: null
-    const valid = store.verifyCardByIdAndCode('TU-2002', rawCode, TEST_PEPPER);
-    assert.equal(valid.status, 'valid');
-    if (valid.status === 'valid') {
-      assert.equal(valid.stats, null);
-    }
+    // Public card lookup works by username (case-insensitive) AND TU-xxxxxx, and strips non-https links
+    const pubHiddenStats = store.getPublicPlayerCard('hiddenstatsplayer');
+    assert.ok(pubHiddenStats);
+    assert.equal(pubHiddenStats.stats, null);
+    assert.deepEqual(pubHiddenStats.social, [{ platform: 'YouTube', url: 'https://youtube.com/@example' }]);
 
-    // Wrong code on revoked card returns not_found (never leaks revoked status)
-    assert.deepEqual(store.verifyCardByIdAndCode('TU-3003', 'WRONG', TEST_PEPPER), {
-      status: 'not_found',
-    });
+    const pubByCardId = store.getPublicPlayerCard('tu-006006');
+    assert.ok(pubByCardId);
+    assert.equal(pubByCardId.name, 'VisibleHero');
+    assert.equal(pubByCardId.stats?.kills, 14);
+    assert.deepEqual(pubByCardId.warps, [{ name: 'shop', visits: 25 }]);
 
-    // Right code on revoked card returns revoked
-    assert.deepEqual(store.verifyCardByIdAndCode('TU-3003', 'REVOKED-SECRET', TEST_PEPPER), {
-      status: 'revoked',
-    });
-
-    // Public player card privacy checks
-    const pub = store.getPublicPlayerCard('HiddenStatsPlayer');
-    assert.ok(pub);
-    assert.equal(pub.stats, null);
-    assert.equal('codeHash' in pub, false);
+    // Hidden & revoked cards return null publicly
     assert.equal(store.getPublicPlayerCard('RevokedPlayer'), null);
     assert.equal(store.getPublicPlayerCard('PrivateProfile'), null);
+
+    // Admin list returns ALL cards including hidden & revoked and supports filters
+    const allAdmin = store.listAdminCards();
+    assert.equal(allAdmin.totalCount, 4);
+    assert.equal(allAdmin.cards.length, 4);
+    assert.equal(store.listAdminCards({ hidden: 'true' }).cards.length, 1);
+    assert.equal(store.listAdminCards({ hidden: 'any_hidden' }).cards.length, 2);
+    assert.equal(store.listAdminCards({ revoked: 'true' }).cards.length, 1);
+    assert.equal(store.listAdminCards({ supporter: 'true' }).cards.length, 2);
+    assert.equal(store.listAdminCards({ discordLinked: 'true' }).cards.length, 2);
+    assert.equal(store.listAdminCards({ query: 'tu-006006' }).cards.length, 1);
+
+    // Admin revoke & restore toggle + audit log
+    const revRes = store.adminSetCardRevoked(
+      '66666666-6666-4666-8666-666666666666',
+      true,
+      'admin@example.com',
+      'Rule review'
+    );
+    assert.equal(revRes.ok, true);
+    assert.equal(store.getPublicPlayerCard('VisibleHero'), null);
+
+    const restoreRes = store.adminSetCardRevoked(
+      '66666666-6666-4666-8666-666666666666',
+      false,
+      'admin@example.com'
+    );
+    assert.equal(restoreRes.ok, true);
+    assert.ok(store.getPublicPlayerCard('VisibleHero'));
+    assert.equal(
+      store.listAuditLogs().some((l) => l.action === 'card.revoke'),
+      true
+    );
+    assert.equal(
+      store.listAuditLogs().some((l) => l.action === 'card.restore'),
+      true
+    );
   } finally {
+    if (prevShared === undefined) {
+      delete process.env.PLUGIN_SHARED_SECRET;
+    } else {
+      process.env.PLUGIN_SHARED_SECRET = prevShared;
+    }
     cleanup();
   }
 });
@@ -425,7 +466,6 @@ test('admin panel config persists settings, masks secrets, hashes passwords, and
           storePageTitle: 'Tamil Store',
         },
         secrets: {
-          idCodePepper: 'pepper-configured-from-admin-panel-1234',
           paymentWebhookSecret: 'webhook-configured-from-admin-panel-5678',
           adminPassword: 'AdminPanelPassword!99',
         },
@@ -437,7 +477,10 @@ test('admin panel config persists settings, masks secrets, hashes passwords, and
     assert.equal(updated.checkoutConfigured, true);
     assert.equal(updated.secrets.pluginSigningSecret.source, 'admin_panel');
     assert.equal(updated.secrets.pluginSigningSecret.preview.includes(gen.secret), false);
-    assert.equal(updated.secrets.idCodePepper.preview.includes('pepper-configured'), false);
+    assert.equal(
+      updated.secrets.paymentWebhookSecret.preview.includes('webhook-configured'),
+      false
+    );
     assert.equal(updated.secrets.adminPasswordHash.preview.startsWith('scrypt$'), true);
 
     // Plaintext password is never written to disk
@@ -462,7 +505,6 @@ test('admin panel config persists settings, masks secrets, hashes passwords, and
     assert.equal(pub.checkoutConfigured, true);
     assert.equal('secrets' in pub, false);
     assert.equal('pluginSigningSecret' in pub, false);
-    assert.equal('idCodePepper' in pub, false);
     assert.equal('paymentWebhookSecret' in pub, false);
   } finally {
     cleanup();
@@ -511,27 +553,24 @@ test('own payment gateway (tu_pay) enforces proof review, blocks duplicate UTRs,
       },
       'admin'
     );
-    store.upsertCards(
-      [
-        {
-          uuid: '55555555-5555-4555-8555-555555555555',
-          name: 'DirectBuyer',
-          id: 'TU-5005',
-          rank: 'Member',
-          joined: '30 Dec 2026',
-          playtime: '8h 20m',
-          discordLinked: true,
-          supporter: false,
-          stats: { kills: 2, deaths: 1, kd: 2, blocks: 900, mobs: 15, balance: 150, lastSeen: 'now' },
-          statsHidden: false,
-          profileHidden: false,
-          revoked: false,
-          warps: [],
-          social: [],
-        },
-      ],
-      TEST_PEPPER
-    );
+    store.upsertCards([
+      {
+        uuid: '55555555-5555-4555-8555-555555555555',
+        name: 'DirectBuyer',
+        id: 'TU-5005',
+        rank: 'Member',
+        joined: '30 Dec 2026',
+        playtime: '8h 20m',
+        discordLinked: true,
+        supporter: false,
+        stats: { kills: 2, deaths: 1, kd: 2, blocks: 900, mobs: 15, balance: 150, lastSeen: 'now' },
+        statsHidden: false,
+        profileHidden: false,
+        revoked: false,
+        warps: [],
+        social: [],
+      },
+    ]);
 
     const o1 = store.createPendingOrder({ username: 'DirectBuyer', rankId: 'hero' });
     const o2 = store.createPendingOrder({ username: 'DirectBuyer', rankId: 'hero' });
