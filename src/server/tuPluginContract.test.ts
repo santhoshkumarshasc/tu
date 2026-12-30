@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,6 +16,7 @@ import {
   verifyWebhookHmacSignature,
 } from './tuPluginCrypto.js';
 import { TuPluginStore } from './tuPluginStore.js';
+import { fetchRemoteRankStoreData } from './rankStoreSync.js';
 
 function createTempStore() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tu-plugin-test-'));
@@ -446,6 +448,13 @@ test('admin panel config persists settings, masks secrets, hashes passwords, and
       true
     );
 
+    // Reveal returns active value and logs event without storing plaintext secret in audit log
+    const revealed = store.revealEffectiveSecret('pluginSigningSecret', 'admin@example.com');
+    assert.equal(revealed, gen.secret);
+    const revealEntry = store.listAuditLogs().find((l) => l.action === 'config.secret_revealed');
+    assert.ok(revealEntry);
+    assert.equal(revealEntry.detail.includes(gen.secret), false);
+
     // Public config never includes any secrets or hashes
     const pub = store.getPublicConfig() as unknown as Record<string, unknown>;
     assert.equal(pub.storePageTitle, 'Tamil Store');
@@ -464,6 +473,13 @@ test('own payment gateway (tu_pay) enforces proof review, blocks duplicate UTRs,
   const { store, cleanup } = createTempStore();
   try {
     assert.equal(store.getPublicConfig().paymentProvider, 'tu_pay');
+    assert.equal(
+      store.getPublicConfig().externalCheckoutUrl,
+      'https://tamilulagamsmpranks.vercel.app/checkout'
+    );
+    assert.equal(store.isCheckoutConfigured(), true);
+
+    store.updateAdminConfig({ settings: { externalCheckoutUrl: '' } }, 'admin@example.com');
     assert.equal(store.isCheckoutConfigured(), false);
 
     // Configuring UPI ID enables direct pay checkout
@@ -574,5 +590,86 @@ test('own payment gateway (tu_pay) enforces proof review, blocks duplicate UTRs,
     );
   } finally {
     cleanup();
+  }
+});
+
+test('remote rank store sync decodes Firestore storeConfig/storeRanks and filters disallowed staff groups', async () => {
+  const payload = {
+    updateTime: '2026-12-30T00:00:00Z',
+    fields: {
+      siteCustomization: {
+        mapValue: {
+          fields: {
+            storeConfig: {
+              mapValue: {
+                fields: {
+                  storeName: { stringValue: 'TAMIL ULAGAM RANK STORE' },
+                  currencySymbol: { stringValue: '₹' },
+                  promoCode: { stringValue: 'launch' },
+                  promoDiscountPercent: { integerValue: '2' },
+                  upiId: { stringValue: 'example@oksbi' },
+                },
+              },
+            },
+            storeRanks: {
+              arrayValue: {
+                values: [
+                  {
+                    mapValue: {
+                      fields: {
+                        id: { stringValue: 'vip' },
+                        name: { stringValue: 'VIP' },
+                        price: { integerValue: '199' },
+                        luckpermsGroup: { stringValue: 'vip' },
+                        chatPrefix: { stringValue: '[VIP]' },
+                        active: { booleanValue: true },
+                        perks: { arrayValue: { values: [{ stringValue: 'Gold tag' }] } },
+                      },
+                    },
+                  },
+                  {
+                    mapValue: {
+                      fields: {
+                        id: { stringValue: 'bad_staff' },
+                        name: { stringValue: 'FakeAdmin' },
+                        price: { integerValue: '10' },
+                        luckpermsGroup: { stringValue: 'admin' },
+                        active: { booleanValue: true },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(payload));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const fetched = await fetchRemoteRankStoreData({
+      force: true,
+      docUrl: `http://127.0.0.1:${addr.port}/doc`,
+    });
+    assert.equal(fetched.ok, true);
+    if (!fetched.ok) return;
+    assert.equal(fetched.meta.currency, 'INR');
+    assert.equal(fetched.meta.promoCode, 'LAUNCH');
+    assert.equal(fetched.meta.promoDiscountPercent, 2);
+    assert.equal(fetched.meta.upiId, 'example@oksbi');
+    assert.equal(fetched.ranks.length, 1);
+    assert.equal(fetched.ranks[0].id, 'vip');
+    assert.equal(fetched.ranks[0].price, 199);
+    assert.deepEqual(fetched.ranks[0].perks, ['Gold tag']);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Crown,
+  ExternalLink,
   QrCode,
   ShieldCheck,
   ShoppingBag,
@@ -36,6 +37,17 @@ interface GatewayConfig {
   qrImageUrl: string;
   instructions: string;
   supportNote: string;
+}
+
+interface RemoteStoreMeta {
+  storeUrl: string;
+  checkoutUrl: string;
+  storeName: string;
+  promoCode: string;
+  promoDiscountPercent: number;
+  supportDiscordUrl: string;
+  remoteRanksCount: number;
+  lastSyncedAt: string;
 }
 
 interface ActiveOrderSummary {
@@ -83,6 +95,10 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
   const [paymentProvider, setPaymentProvider] = useState<string>('tu_pay');
   const [checkoutConfigured, setCheckoutConfigured] = useState(false);
   const [allowReserve, setAllowReserve] = useState(true);
+  const [externalCheckoutUrl, setExternalCheckoutUrl] = useState(
+    'https://tamilulagamsmpranks.vercel.app/checkout'
+  );
+  const [remoteStore, setRemoteStore] = useState<RemoteStoreMeta | null>(null);
   const [gateway, setGateway] = useState<GatewayConfig>({
     displayName: 'Tamil Ulagam Direct Pay',
     upiId: '',
@@ -115,6 +131,8 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
           cosmeticNoticeText?: string;
           paymentProvider?: string;
           allowOrdersWhenCheckoutPending?: boolean;
+          externalCheckoutUrl?: string;
+          remoteStore?: RemoteStoreMeta | null;
           gateway?: GatewayConfig;
         }) => {
           if (cancelled) return;
@@ -128,6 +146,10 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
           if (typeof json.allowOrdersWhenCheckoutPending === 'boolean') {
             setAllowReserve(json.allowOrdersWhenCheckoutPending);
           }
+          if (typeof json.externalCheckoutUrl === 'string') {
+            setExternalCheckoutUrl(json.externalCheckoutUrl);
+          }
+          if (json.remoteStore) setRemoteStore(json.remoteStore);
           if (json.gateway) setGateway(json.gateway);
 
           if (preselect && list.some((r) => r.id.toLowerCase() === preselect)) {
@@ -288,6 +310,46 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
         )}&tn=${encodeURIComponent(`${config.channelName} ${activeOrder.id}`)}`
       : '';
 
+  const buildCheckoutHref = (extra?: {
+    orderId?: string;
+    rankId?: string;
+    username?: string;
+    amount?: number;
+    currency?: string;
+  }): string | null => {
+    const raw = externalCheckoutUrl.trim();
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:') return null;
+      if (extra?.orderId) u.searchParams.set('orderId', extra.orderId);
+      if (extra?.rankId) u.searchParams.set('rank', extra.rankId);
+      if (extra?.username) u.searchParams.set('username', extra.username);
+      if (typeof extra?.amount === 'number') u.searchParams.set('amount', String(extra.amount));
+      if (extra?.currency) u.searchParams.set('currency', extra.currency);
+      return u.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const heroCheckoutHref = buildCheckoutHref();
+  const selectedCheckoutHref = buildCheckoutHref({
+    rankId: selectedRank?.id,
+    username: playerCheck.state === 'found' ? playerCheck.username : username.trim() || undefined,
+    amount: selectedRank?.price,
+    currency: selectedRank?.currency,
+  });
+  const activeOrderCheckoutHref = activeOrder
+    ? buildCheckoutHref({
+        orderId: activeOrder.id,
+        rankId: activeOrder.rankId,
+        username: activeOrder.username,
+        amount: activeOrder.amount,
+        currency: activeOrder.currency,
+      })
+    : null;
+
   return (
     <div className="site-container py-10 sm:py-14 space-y-8">
       {/* Website Theme Hero Banner */}
@@ -301,9 +363,22 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
               {storePageTitle}
             </h1>
           </div>
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/20 text-xs font-bold uppercase tracking-wider">
-            <Sparkles className="w-4 h-4 site-on-dark-accent" />
-            Cosmetic Only · Fair Play
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/20 text-xs font-bold uppercase tracking-wider">
+              <Sparkles className="w-4 h-4 site-on-dark-accent" />
+              Cosmetic Only · Fair Play
+            </div>
+            {heroCheckoutHref && (
+              <a
+                href={heroCheckoutHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white text-[#052E16] text-xs font-extrabold uppercase tracking-wider shadow hover:opacity-90 transition-opacity"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Ranks Checkout
+              </a>
+            )}
           </div>
         </div>
         <div className="bg-black/20 border-t border-white/10 px-6 sm:px-9 py-3.5 text-xs sm:text-sm site-on-dark-muted flex items-start gap-2.5">
@@ -311,6 +386,32 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
           <p>{cosmeticNotice}</p>
         </div>
       </section>
+
+      {remoteStore?.promoCode && (
+        <div className="bg-white border-2 site-accent-border rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm site-ink-text">
+            <span className="px-2.5 py-0.5 rounded-full site-accent-bg text-white text-[10px] font-extrabold uppercase tracking-wider">
+              Live Promo
+            </span>
+            <span className="font-bold">
+              Use code <code className="font-mono font-extrabold px-1.5 py-0.5 rounded site-surface-bg">{remoteStore.promoCode}</code>
+              {remoteStore.promoDiscountPercent > 0 ? ` for ${remoteStore.promoDiscountPercent}% off` : ''} at checkout!
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void copyText('promo', remoteStore.promoCode)}
+            className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border site-ink-soft-border text-xs font-extrabold uppercase"
+          >
+            {copiedKey === 'promo' ? (
+              <Check className="w-3.5 h-3.5 text-emerald-700" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+            {copiedKey === 'promo' ? 'Copied' : 'Copy Code'}
+          </button>
+        </div>
+      )}
 
       {!storeEnabled ? (
         <div className="bg-white border site-ink-soft-border site-card-radius site-shadow-card p-10 text-center space-y-2">
@@ -327,14 +428,38 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
           Loading cosmetic ranks...
         </div>
       ) : ranks.length === 0 ? (
-        <div className="bg-white border site-ink-soft-border site-card-radius site-shadow-card p-10 text-center space-y-2">
+        <div className="bg-white border site-ink-soft-border site-card-radius site-shadow-card p-10 text-center space-y-5">
           <ShoppingBag className="w-9 h-9 mx-auto site-accent-text" />
-          <h2 className="font-poster text-2xl font-extrabold uppercase site-ink-text">
-            No Ranks Published Yet
-          </h2>
-          <p className="text-sm site-ink-muted">
-            Staff can add cosmetic ranks from Admin Panel → Store &amp; Ranks.
-          </p>
+          <div className="space-y-1.5">
+            <h2 className="font-poster text-3xl font-extrabold uppercase site-ink-text">
+              {remoteStore?.storeName || 'Tamil Ulagam Rank Store'}
+            </h2>
+            <p className="text-sm site-ink-muted max-w-md mx-auto">
+              Browse VIP, MVP, LEGEND, and ULAGAM+ ranks and complete checkout directly on the
+              official rank store.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {heroCheckoutHref && (
+              <a
+                href={heroCheckoutHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="site-accent-bg text-white inline-flex items-center gap-2 px-6 py-3 rounded-full text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow-md hover:opacity-95"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Checkout on Rank Store
+              </a>
+            )}
+            <a
+              href={`${remoteStore?.storeUrl || 'https://tamilulagamsmpranks.vercel.app'}/ranks`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="site-deep-btn inline-flex items-center gap-2 px-6 py-3 rounded-full text-xs sm:text-sm font-extrabold uppercase tracking-wider"
+            >
+              Browse All Ranks
+            </a>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -521,6 +646,18 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
                       ? 'Checkout Not Configured'
                       : 'Create Order'}
                   </button>
+
+                  {selectedCheckoutHref && (
+                    <a
+                      href={selectedCheckoutHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="site-deep-btn w-full inline-flex items-center justify-center gap-2 py-3 rounded-full text-xs font-extrabold uppercase tracking-wider"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      Direct Ranks Checkout
+                    </a>
+                  )}
                 </>
               ) : (
                 /* STEP 2: Self-hosted Tamil Ulagam Direct Pay Checkout */
@@ -571,6 +708,18 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
                         <div className="rounded-2xl bg-red-50 border border-red-300 text-red-900 p-3 text-xs font-semibold">
                           Previous reference rejected: {activeOrder.paymentReviewReason}
                         </div>
+                      )}
+
+                      {activeOrderCheckoutHref && (
+                        <a
+                          href={activeOrderCheckoutHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="site-accent-bg text-white w-full inline-flex items-center justify-center gap-2 py-3 rounded-full text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow hover:opacity-95"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          Pay at Ranks Checkout ({activeOrder.currency} {activeOrder.amount})
+                        </a>
                       )}
 
                       {/* Direct Pay Details (QR + UPI ID + Deep Link) */}
@@ -631,12 +780,12 @@ export const StorePage: React.FC<{ config: RecruitmentConfig }> = ({ config }) =
                             </div>
                           )}
                         </div>
-                      ) : (
+                      ) : !activeOrderCheckoutHref ? (
                         <div className="rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 p-3 text-xs">
-                          Payment details are not set yet. Staff can add UPI ID and QR code in{' '}
-                          <strong>Admin Panel → Store &amp; Ranks → Configuration</strong>.
+                          Payment details are not set yet. Staff can add UPI ID, QR code, or a Ranks
+                          Checkout URL in <strong>Admin Panel → Store &amp; Ranks → Configuration</strong>.
                         </div>
-                      )}
+                      ) : null}
 
                       {/* Submit UTR / Transaction Reference Form */}
                       <form

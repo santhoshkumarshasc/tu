@@ -16,6 +16,11 @@ import {
   type TuPluginStore,
   type TuStoredSecrets,
 } from './tuPluginStore.js';
+import {
+  fetchRemoteRankStoreData,
+  getCachedRemoteStoreMeta,
+  syncRanksFromRemoteStore,
+} from './rankStoreSync.js';
 
 export interface TuPluginRoutesDeps {
   store?: TuPluginStore;
@@ -172,6 +177,15 @@ const adminConfigUpdateSchema = z.object({
         .optional(),
       gatewayInstructions: z.string().trim().max(500).optional(),
       gatewaySupportNote: z.string().trim().max(240).optional(),
+      externalCheckoutUrl: z
+        .string()
+        .trim()
+        .max(300)
+        .refine(
+          (v) => !v || /^https:\/\/[^\s]+$/i.test(v),
+          'External checkout URL must start with https://.'
+        )
+        .optional(),
       baseApiUrl: z.string().trim().min(8).max(200).optional(),
       livePollSeconds: z.number().int().min(3).max(60).optional(),
       liveStaleSeconds: z.number().int().min(10).max(300).optional(),
@@ -529,9 +543,15 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
 
   // ==================== PUBLIC STORE ENDPOINTS ====================
 
-  app.get('/api/store/ranks', (_req, res) => {
+  app.get('/api/store/ranks', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const pub = store.getPublicConfig();
+    let remoteMeta = getCachedRemoteStoreMeta();
+    const localRanks = pub.storeEnabled ? store.listActiveStoreRanks() : [];
+    const fetched = await fetchRemoteRankStoreData();
+    if (fetched.ok) {
+      remoteMeta = fetched.meta;
+    }
     res.json({
       cosmeticOnly: true,
       storeEnabled: pub.storeEnabled,
@@ -540,7 +560,20 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       paymentProvider: pub.paymentProvider,
       checkoutConfigured: pub.checkoutConfigured,
       allowOrdersWhenCheckoutPending: pub.allowOrdersWhenCheckoutPending,
+      externalCheckoutUrl: pub.externalCheckoutUrl,
       storePageTitle: pub.storePageTitle,
+      remoteStore: remoteMeta
+        ? {
+            storeUrl: remoteMeta.storeUrl,
+            checkoutUrl: remoteMeta.checkoutUrl,
+            storeName: remoteMeta.storeName,
+            promoCode: remoteMeta.promoCode,
+            promoDiscountPercent: remoteMeta.promoDiscountPercent,
+            supportDiscordUrl: remoteMeta.supportDiscordUrl,
+            remoteRanksCount: remoteMeta.remoteRanksCount,
+            lastSyncedAt: remoteMeta.lastSyncedAt,
+          }
+        : null,
       gateway: {
         displayName: pub.gatewayDisplayName,
         upiId: pub.gatewayUpiId,
@@ -549,7 +582,7 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
         instructions: pub.gatewayInstructions,
         supportNote: pub.gatewaySupportNote,
       },
-      ranks: pub.storeEnabled ? store.listActiveStoreRanks() : [],
+      ranks: localRanks,
     });
   });
 
@@ -608,9 +641,27 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       return;
     }
 
+    let checkoutUrl: string | null = null;
+    if (settings.externalCheckoutUrl) {
+      try {
+        const u = new URL(settings.externalCheckoutUrl);
+        if (u.protocol === 'https:') {
+          u.searchParams.set('orderId', result.order.id);
+          u.searchParams.set('rank', result.order.rankId);
+          u.searchParams.set('username', result.order.username);
+          u.searchParams.set('amount', String(result.order.amount));
+          u.searchParams.set('currency', result.order.currency);
+          checkoutUrl = u.toString();
+        }
+      } catch {
+        checkoutUrl = null;
+      }
+    }
+
     res.status(201).json({
       ok: true,
       checkoutConfigured,
+      checkoutUrl,
       message: checkoutConfigured
         ? 'Order created at the server price.'
         : 'Order reserved at the server price. Configure your payment provider & webhook secret in Admin Panel to activate automated checkout.',
@@ -890,6 +941,41 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
     }
     const view = store.clearStoredSecret(parsed.data.key as keyof TuStoredSecrets, auth.actor);
     res.json({ ok: true, ...view });
+  });
+
+  app.post('/api/admin/tu/config/reveal-secret', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const parsed = generateSecretSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'This key cannot be revealed or copied.' });
+      return;
+    }
+    const secret = store.revealEffectiveSecret(parsed.data.key, auth.actor);
+    if (!secret) {
+      res.status(404).json({ error: 'Secret is not configured yet.' });
+      return;
+    }
+    res.json({ ok: true, key: parsed.data.key, secret });
+  });
+
+  app.post('/api/admin/tu/sync-remote-ranks', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await resolveAdminActor(req);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const result = await syncRanksFromRemoteStore(store, auth.actor);
+    if (!result.ok) {
+      res.status(502).json({ error: result.error });
+      return;
+    }
+    res.json(result);
   });
 
   app.get('/api/admin/tu/ranks', async (req, res) => {

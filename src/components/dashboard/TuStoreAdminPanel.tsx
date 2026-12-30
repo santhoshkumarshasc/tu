@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   CheckCircle2,
+  Copy,
   Eye,
   EyeOff,
   History,
+  Link2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -120,6 +123,29 @@ export const TuStoreAdminPanel: React.FC = () => {
   const [rejectingOrderId, setRejectingOrderId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [syncingRemote, setSyncingRemote] = useState(false);
+
+  const copyValue = async (id: string, value: string) => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1600);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
 
   // Rank editor form state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -366,6 +392,28 @@ export const TuStoreAdminPanel: React.FC = () => {
     }
   };
 
+  const handleSyncRemoteRanks = async () => {
+    setSyncingRemote(true);
+    setNotice(null);
+    try {
+      const res = await adminFetch('/api/admin/tu/sync-remote-ranks', { method: 'POST' });
+      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (!res.ok) {
+        setNotice({ kind: 'err', text: data.error || 'Could not sync from tamilulagamsmpranks.vercel.app.' });
+        return;
+      }
+      setNotice({
+        kind: 'ok',
+        text: data.message || 'Synced rank store data successfully.',
+      });
+      await loadAll();
+    } catch {
+      setNotice({ kind: 'err', text: 'Network error syncing remote rank store.' });
+    } finally {
+      setSyncingRemote(false);
+    }
+  };
+
   const awaitingReviewCount = orders.filter(
     (o) => o.status === 'pending' && o.paymentReviewStatus === 'awaiting_verification'
   ).length;
@@ -432,14 +480,25 @@ export const TuStoreAdminPanel: React.FC = () => {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadAll()}
-          className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 site-ink-border dark:border-zinc-700 bg-white dark:bg-[#1B1317] text-xs font-bold uppercase"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Reload
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={syncingRemote}
+            onClick={() => void handleSyncRemoteRanks()}
+            className="site-deep-btn cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold uppercase disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingRemote ? 'animate-spin' : ''}`} />
+            {syncingRemote ? 'Syncing...' : 'Sync Rank Store'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 site-ink-border dark:border-zinc-700 bg-white dark:bg-[#1B1317] text-xs font-bold uppercase"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Reload
+          </button>
+        </div>
       </div>
 
       {notice && (
@@ -658,6 +717,24 @@ export const TuStoreAdminPanel: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      title="Copy direct store link"
+                      onClick={() =>
+                        void copyValue(
+                          `rank:${rank.id}`,
+                          `${window.location.origin}/store?rank=${encodeURIComponent(rank.id)}`
+                        )
+                      }
+                      className="cursor-pointer inline-flex items-center gap-1 px-2 py-1.5 rounded border border-zinc-400 text-[10px] font-bold uppercase"
+                    >
+                      {copiedId === `rank:${rank.id}` ? (
+                        <Check className="w-3 h-3 text-[#15803D]" />
+                      ) : (
+                        <Link2 className="w-3 h-3" />
+                      )}
+                      {copiedId === `rank:${rank.id}` ? 'Copied' : 'Link'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => startEdit(rank)}
                       className="cursor-pointer px-2.5 py-1.5 rounded border border-zinc-400 text-[11px] font-bold uppercase"
                     >
@@ -732,7 +809,23 @@ export const TuStoreAdminPanel: React.FC = () => {
                     return (
                       <React.Fragment key={ord.id}>
                         <tr className="border-b border-zinc-200 dark:border-zinc-800 last:border-0">
-                          <td className="p-3 font-mono whitespace-nowrap">{ord.id}</td>
+                          <td className="p-3 font-mono whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span>{ord.id}</span>
+                              <button
+                                type="button"
+                                title="Copy Order ID"
+                                onClick={() => void copyValue(`ord:${ord.id}`, ord.id)}
+                                className="cursor-pointer opacity-60 hover:opacity-100"
+                              >
+                                {copiedId === `ord:${ord.id}` ? (
+                                  <Check className="w-3 h-3 text-[#15803D]" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            </span>
+                          </td>
                           <td className="p-3 font-bold">{ord.username}</td>
                           <td className="p-3 font-mono">{ord.rankId}</td>
                           <td className="p-3 font-mono tabular-nums whitespace-nowrap">
@@ -741,8 +834,22 @@ export const TuStoreAdminPanel: React.FC = () => {
                           <td className="p-3">
                             {ord.paymentProofRef ? (
                               <div className="space-y-0.5">
-                                <span className="font-mono font-bold block">
-                                  {ord.paymentProofRef}
+                                <span className="inline-flex items-center gap-1.5 font-mono font-bold">
+                                  <span>{ord.paymentProofRef}</span>
+                                  <button
+                                    type="button"
+                                    title="Copy UTR / Transaction ID"
+                                    onClick={() =>
+                                      void copyValue(`utr:${ord.id}`, ord.paymentProofRef || '')
+                                    }
+                                    className="cursor-pointer opacity-60 hover:opacity-100"
+                                  >
+                                    {copiedId === `utr:${ord.id}` ? (
+                                      <Check className="w-3 h-3 text-[#15803D]" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
                                 </span>
                                 {ord.payerNote && (
                                   <span className="text-[11px] opacity-70 block max-w-[200px] truncate">

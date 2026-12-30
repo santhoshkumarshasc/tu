@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  Code2,
   Copy,
   KeyRound,
   RefreshCw,
@@ -53,6 +54,7 @@ interface RuntimeSettings {
   gatewayQrImageUrl: string;
   gatewayInstructions: string;
   gatewaySupportNote: string;
+  externalCheckoutUrl: string;
   baseApiUrl: string;
   livePollSeconds: number;
   liveStaleSeconds: number;
@@ -146,6 +148,7 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [revealedOnce, setRevealedOnce] = useState<{ label: string; value: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [snippetTab, setSnippetTab] = useState<'yaml' | 'node' | 'java' | 'endpoints'>('yaml');
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -170,13 +173,85 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
     void loadConfig();
   }, [loadConfig]);
 
-  const copyText = async (id: string, value: string) => {
+  const copyText = async (id: string, value: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(value);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
       setCopiedKey(id);
-      window.setTimeout(() => setCopiedKey(null), 1800);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === id ? null : prev)), 1800);
+      return true;
     } catch {
-      // Clipboard unavailable
+      return false;
+    }
+  };
+
+  const handleCopySecret = async (key: GeneratableSecretKey, label: string) => {
+    setBusyKey(`copy:${key}`);
+    setNotice(null);
+    try {
+      const res = await adminFetch('/api/admin/tu/config/reveal-secret', {
+        method: 'POST',
+        body: JSON.stringify({ key }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { secret?: string; error?: string };
+      if (!res.ok || !data.secret) {
+        setNotice({ kind: 'err', text: data.error || `Could not fetch ${label}.` });
+        return;
+      }
+      const ok = await copyText(`secret:${key}`, data.secret);
+      setNotice({
+        kind: ok ? 'ok' : 'err',
+        text: ok
+          ? `Copied ${label} to clipboard.`
+          : 'Clipboard blocked. Use Generate or copy manually.',
+      });
+      if (!ok) {
+        setRevealedOnce({ label, value: data.secret });
+      }
+    } catch {
+      setNotice({ kind: 'err', text: `Network error copying ${label}.` });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCopyPluginYamlWithSecret = async (yamlTemplate: string) => {
+    setBusyKey('copy:yaml-live');
+    setNotice(null);
+    try {
+      let secretVal = 'REPLACE_WITH_PLUGIN_SIGNING_SECRET';
+      if (secrets?.pluginSigningSecret?.configured) {
+        const res = await adminFetch('/api/admin/tu/config/reveal-secret', {
+          method: 'POST',
+          body: JSON.stringify({ key: 'pluginSigningSecret' }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { secret?: string };
+        if (res.ok && data.secret) {
+          secretVal = data.secret;
+        }
+      }
+      const filled = yamlTemplate.replace('YOUR_PLUGIN_SIGNING_SECRET', secretVal);
+      const ok = await copyText('yaml-live', filled);
+      setNotice({
+        kind: ok ? 'ok' : 'err',
+        text: ok
+          ? secrets?.pluginSigningSecret?.configured
+            ? 'Copied config.yml with your active Plugin HMAC Signing Secret!'
+            : 'Copied config.yml (generate a Plugin HMAC Signing Secret first).'
+          : 'Could not copy config.yml automatically.',
+      });
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -320,9 +395,107 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
     );
   }
 
-  const webhookUrl = `${settings.baseApiUrl.replace(/\/+$/, '')}/api/store/webhook/${
-    settings.paymentProvider === 'none' ? '<provider>' : settings.paymentProvider
+  const cleanBaseUrl = settings.baseApiUrl.replace(/\/+$/, '');
+  const webhookUrl = `${cleanBaseUrl}/api/store/webhook/${
+    settings.paymentProvider === 'none' || settings.paymentProvider === 'tu_pay'
+      ? '<provider>'
+      : settings.paymentProvider
   }`;
+
+  const pluginYamlSnippet = `# Tamil Ulagam SMP - Paper Plugin config.yml
+website:
+  base-url: "${cleanBaseUrl}"
+  signing-secret: "YOUR_PLUGIN_SIGNING_SECRET"
+  snapshot-interval-seconds: ${settings.livePollSeconds}
+  max-order-failures: ${settings.maxFailureAttempts}
+  timeout-seconds: 10
+
+endpoints:
+  ranks: "/api/plugin/ranks"
+  orders: "/api/plugin/orders?status=paid,revoked"
+  snapshot: "/api/plugin/snapshot"
+  cards: "/api/plugin/cards"
+  live: "/api/live"
+
+store:
+  currency: "${settings.defaultCurrency}"
+  provider: "${settings.paymentProvider}"`;
+
+  const nodeHmacSnippet = `// Node.js / TypeScript - Sign any /api/plugin/* request
+import crypto from 'node:crypto';
+
+export function buildTuPluginHeaders(params: {
+  secret: string;
+  method: string;       // e.g. "POST" or "GET"
+  pathAndQuery: string; // e.g. "/api/plugin/orders?status=paid,revoked"
+  rawBody: string;      // "" for GET requests
+}) {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  const bodyHash = crypto.createHash('sha256').update(params.rawBody).digest('hex');
+  const canonical = [
+    params.method.toUpperCase(),
+    params.pathAndQuery,
+    timestamp,
+    nonce,
+    bodyHash,
+  ].join('\\n');
+
+  const signature = crypto
+    .createHmac('sha256', params.secret)
+    .update(canonical)
+    .digest('hex');
+
+  return {
+    'X-TU-Timestamp': timestamp,
+    'X-TU-Nonce': nonce,
+    'X-TU-Signature': signature,
+    'Content-Type': 'application/json',
+  };
+}`;
+
+  const javaHmacSnippet = `// Paper Plugin (Java 17+) - Sign any /api/plugin/* request
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.UUID;
+
+public static String[] sign(String secret, String method, String pathAndQuery, String body) throws Exception {
+    String timestamp = String.valueOf(Instant.now().getEpochSecond());
+    String nonce = UUID.randomUUID().toString();
+    String bodyHash = HexFormat.of().formatHex(
+        MessageDigest.getInstance("SHA-256").digest(body.getBytes(StandardCharsets.UTF_8))
+    );
+    String canonical = method.toUpperCase() + "\\n" + pathAndQuery + "\\n" + timestamp + "\\n" + nonce + "\\n" + bodyHash;
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    String sig = HexFormat.of().formatHex(mac.doFinal(canonical.getBytes(StandardCharsets.UTF_8)));
+    // Headers: X-TU-Timestamp, X-TU-Nonce, X-TU-Signature
+    return new String[] { timestamp, nonce, sig };
+}`;
+
+  const apiEndpoints = [
+    { label: 'Rank Store Page', method: 'PAGE', url: `${cleanBaseUrl}/store` },
+    ...(settings.externalCheckoutUrl
+      ? [{ label: 'Ranks Checkout URL', method: 'EXT', url: settings.externalCheckoutUrl }]
+      : []),
+    { label: 'ID Verification Page', method: 'PAGE', url: `${cleanBaseUrl}/id` },
+    { label: 'Public Player Card', method: 'PAGE', url: `${cleanBaseUrl}/card` },
+    { label: 'Live Status (Public)', method: 'GET', url: `${cleanBaseUrl}/api/live` },
+    { label: 'Verify ID (Public)', method: 'POST', url: `${cleanBaseUrl}/api/id/verify` },
+    { label: 'Player Card API', method: 'GET', url: `${cleanBaseUrl}/api/players/<name>` },
+    { label: 'Plugin Ranks (Signed)', method: 'GET', url: `${cleanBaseUrl}/api/plugin/ranks` },
+    {
+      label: 'Plugin Orders Queue (Signed)',
+      method: 'GET',
+      url: `${cleanBaseUrl}/api/plugin/orders?status=paid,revoked`,
+    },
+    { label: 'Plugin Snapshot (Signed)', method: 'POST', url: `${cleanBaseUrl}/api/plugin/snapshot` },
+    { label: 'Plugin Cards Upsert (Signed)', method: 'POST', url: `${cleanBaseUrl}/api/plugin/cards` },
+  ];
 
   return (
     <form onSubmit={(e) => void handleSaveSettingsAndSecrets(e)} className="space-y-6">
@@ -431,14 +604,31 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
                     className="flex-1 min-w-[200px] rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-xs font-mono"
                   />
                   {meta.generatable && (
-                    <button
-                      type="button"
-                      disabled={busyKey === meta.generatable}
-                      onClick={() => void handleGenerate(meta.generatable!, meta.label)}
-                      className="site-deep-btn cursor-pointer px-3.5 py-2 rounded-lg text-[11px] font-bold uppercase disabled:opacity-60"
-                    >
-                      Generate
-                    </button>
+                    <>
+                      {st.configured && (
+                        <button
+                          type="button"
+                          disabled={busyKey === `copy:${meta.generatable}`}
+                          onClick={() => void handleCopySecret(meta.generatable!, meta.label)}
+                          className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 site-ink-border dark:border-zinc-500 text-[11px] font-bold uppercase disabled:opacity-60 hover:opacity-85"
+                        >
+                          {copiedKey === `secret:${meta.generatable}` ? (
+                            <Check className="w-3.5 h-3.5 text-[#15803D] dark:text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedKey === `secret:${meta.generatable}` ? 'Copied' : 'Copy'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busyKey === meta.generatable}
+                        onClick={() => void handleGenerate(meta.generatable!, meta.label)}
+                        className="site-deep-btn cursor-pointer px-3.5 py-2 rounded-lg text-[11px] font-bold uppercase disabled:opacity-60"
+                      >
+                        Generate
+                      </button>
+                    </>
                   )}
                   {st.source === 'admin_panel' && (
                     <button
@@ -523,6 +713,42 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
               onChange={(e) => setSettings({ ...settings, baseApiUrl: e.target.value })}
               className="w-full rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
             />
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label className="block text-[11px] font-bold uppercase mb-1">
+              External Ranks Checkout URL (HTTPS)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="url"
+                value={settings.externalCheckoutUrl}
+                onChange={(e) =>
+                  setSettings({ ...settings, externalCheckoutUrl: e.target.value.trim() })
+                }
+                placeholder="https://tamilulagamsmpranks.vercel.app/checkout"
+                className="flex-1 min-w-[220px] rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"
+              />
+              {settings.externalCheckoutUrl && (
+                <button
+                  type="button"
+                  onClick={() => void copyText('ext-checkout', settings.externalCheckoutUrl)}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-400 dark:border-zinc-600 text-[11px] font-bold uppercase"
+                >
+                  {copiedKey === 'ext-checkout' ? (
+                    <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'ext-checkout' ? 'Copied' : 'Copy'}
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] opacity-70 mt-1">
+              Used for Ranks Checkout buttons on <code className="font-mono">/store</code> (appends{' '}
+              <code className="font-mono">?orderId=&amp;rank=&amp;username=&amp;amount=&amp;currency=</code>{' '}
+              when available).
+            </p>
           </div>
         </div>
 
@@ -884,6 +1110,155 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
             Show ID Verify Link in Nav
           </label>
         </div>
+      </section>
+
+      {/* SECTION 4: COPYABLE CODE & INTEGRATION SNIPPETS */}
+      <section className="bg-white dark:bg-[#1B1317] border-2 site-ink-border dark:border-zinc-700 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-poster text-lg tracking-wide uppercase flex items-center gap-2">
+            <Code2 className="w-4 h-4 text-[#15803D] dark:text-emerald-400" />
+            Copyable Code &amp; Endpoints
+          </h3>
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['yaml', 'config.yml'],
+                ['node', 'Node.js HMAC'],
+                ['java', 'Java HMAC'],
+                ['endpoints', 'API & Links'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSnippetTab(id)}
+                className={`cursor-pointer px-3 py-1.5 rounded-lg border-2 text-[11px] font-bold uppercase transition-colors ${
+                  snippetTab === id
+                    ? 'site-accent-bg text-white site-ink-border'
+                    : 'border-zinc-300 dark:border-zinc-700 hover:opacity-85'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {snippetTab === 'yaml' && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs opacity-75">
+                Ready-to-paste Paper plugin configuration matching your current Admin Panel URL,
+                poll interval, and retry threshold.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void copyText('yaml-template', pluginYamlSnippet)}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 site-ink-border dark:border-zinc-600 text-[11px] font-bold uppercase"
+                >
+                  {copiedKey === 'yaml-template' ? (
+                    <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'yaml-template' ? 'Copied' : 'Copy Template'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyKey === 'copy:yaml-live'}
+                  onClick={() => void handleCopyPluginYamlWithSecret(pluginYamlSnippet)}
+                  className="site-deep-btn cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase disabled:opacity-60"
+                >
+                  {copiedKey === 'yaml-live' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'yaml-live' ? 'Copied!' : 'Copy With Live Secret'}
+                </button>
+              </div>
+            </div>
+            <pre className="rounded-xl bg-[#0F1F15] text-emerald-100 border-2 site-ink-border p-4 text-xs font-mono overflow-x-auto leading-relaxed select-all">
+              <code>{pluginYamlSnippet}</code>
+            </pre>
+          </div>
+        )}
+
+        {snippetTab === 'node' && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs opacity-75">
+                Reference HMAC-SHA256 signer matching <code className="font-mono">/api/plugin/*</code>.
+              </p>
+              <button
+                type="button"
+                onClick={() => void copyText('node-hmac', nodeHmacSnippet)}
+                className="site-deep-btn cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase"
+              >
+                {copiedKey === 'node-hmac' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedKey === 'node-hmac' ? 'Copied!' : 'Copy Code'}
+              </button>
+            </div>
+            <pre className="rounded-xl bg-[#0F1F15] text-emerald-100 border-2 site-ink-border p-4 text-xs font-mono overflow-x-auto leading-relaxed select-all">
+              <code>{nodeHmacSnippet}</code>
+            </pre>
+          </div>
+        )}
+
+        {snippetTab === 'java' && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs opacity-75">
+                Java 17+ HMAC-SHA256 helper for your Paper plugin.
+              </p>
+              <button
+                type="button"
+                onClick={() => void copyText('java-hmac', javaHmacSnippet)}
+                className="site-deep-btn cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase"
+              >
+                {copiedKey === 'java-hmac' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedKey === 'java-hmac' ? 'Copied!' : 'Copy Code'}
+              </button>
+            </div>
+            <pre className="rounded-xl bg-[#0F1F15] text-emerald-100 border-2 site-ink-border p-4 text-xs font-mono overflow-x-auto leading-relaxed select-all">
+              <code>{javaHmacSnippet}</code>
+            </pre>
+          </div>
+        )}
+
+        {snippetTab === 'endpoints' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {apiEndpoints.map((ep) => (
+              <div
+                key={ep.url}
+                className="rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-900/50 px-3 py-2.5 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-[#052E16] text-white text-[9px] font-bold uppercase">
+                      {ep.method}
+                    </span>
+                    <span className="text-[11px] font-bold truncate">{ep.label}</span>
+                  </div>
+                  <p className="font-mono text-[11px] opacity-80 truncate mt-0.5">{ep.url}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyText(`ep:${ep.url}`, ep.url)}
+                  className="cursor-pointer shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-400 dark:border-zinc-600 text-[10px] font-bold uppercase"
+                >
+                  {copiedKey === `ep:${ep.url}` ? (
+                    <Check className="w-3 h-3 text-[#15803D]" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  {copiedKey === `ep:${ep.url}` ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3">

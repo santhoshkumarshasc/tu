@@ -34,6 +34,7 @@ export interface TuRuntimeSettings {
   gatewayQrImageUrl: string;
   gatewayInstructions: string;
   gatewaySupportNote: string;
+  externalCheckoutUrl: string;
   baseApiUrl: string;
   livePollSeconds: number;
   liveStaleSeconds: number;
@@ -76,6 +77,7 @@ export interface TuPublicConfig {
   gatewayQrImageUrl: string;
   gatewayInstructions: string;
   gatewaySupportNote: string;
+  externalCheckoutUrl: string;
   livePollSeconds: number;
   liveStaleSeconds: number;
   storePageTitle: string;
@@ -101,6 +103,7 @@ export const DEFAULT_TU_RUNTIME_SETTINGS: TuRuntimeSettings = {
   gatewayInstructions:
     'Scan the QR code or pay using the UPI ID with the exact amount shown. Enter your 12-digit UTR / Transaction ID below so staff can verify and activate your cosmetic rank.',
   gatewaySupportNote: 'Need help with a payment? Share your Order ID with staff on Discord.',
+  externalCheckoutUrl: 'https://tamilulagamsmpranks.vercel.app/checkout',
   baseApiUrl: 'https://tamilulagamsmp.fun',
   livePollSeconds: 10,
   liveStaleSeconds: 30,
@@ -386,7 +389,11 @@ export class TuPluginStore {
   isCheckoutConfigured(): boolean {
     const s = this.getSettings();
     if (s.paymentProvider === 'tu_pay') {
-      return Boolean(s.gatewayUpiId.trim() || s.gatewayQrImageUrl.trim());
+      return Boolean(
+        s.gatewayUpiId.trim() ||
+          s.gatewayQrImageUrl.trim() ||
+          s.externalCheckoutUrl.trim()
+      );
     }
     return (
       s.paymentProvider !== 'none' &&
@@ -409,6 +416,7 @@ export class TuPluginStore {
       gatewayQrImageUrl: s.gatewayQrImageUrl,
       gatewayInstructions: s.gatewayInstructions,
       gatewaySupportNote: s.gatewaySupportNote,
+      externalCheckoutUrl: s.externalCheckoutUrl,
       livePollSeconds: s.livePollSeconds,
       liveStaleSeconds: s.liveStaleSeconds,
       storePageTitle: s.storePageTitle,
@@ -558,6 +566,30 @@ export class TuPluginStore {
       detail: `Cleared admin panel override for ${key}`,
     });
     return this.getAdminConfigView();
+  }
+
+  revealEffectiveSecret(
+    key: 'pluginSigningSecret' | 'idCodePepper' | 'adminSessionSecret' | 'paymentWebhookSecret',
+    actor: string
+  ): string | null {
+    const value =
+      key === 'pluginSigningSecret'
+        ? this.getEffectivePluginSigningSecret()
+        : key === 'idCodePepper'
+          ? this.getEffectiveIdCodePepper()
+          : key === 'adminSessionSecret'
+            ? this.getEffectiveAdminSessionSecret()
+            : this.getEffectivePaymentWebhookSecret();
+    const clean = value.trim();
+    if (!clean) return null;
+    this.appendAudit({
+      actor,
+      action: 'config.secret_revealed',
+      targetType: 'config',
+      targetId: key,
+      detail: `Admin copied secret value for ${key}`,
+    });
+    return clean;
   }
 
   private save(): void {
