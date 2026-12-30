@@ -43,7 +43,7 @@
     },
     "AdminEnvConfig": {
       "title": "AdminEnvConfig",
-      "description": "Admin-only persisted runtime integration environment values (Discord OAuth Client ID/Secret, Bot Token, Guild ID, Webhook URL, Minecraft Plugin Secret, App URL).",
+      "description": "Admin-only persisted runtime integration environment values (Discord OAuth Client ID/Secret, Bot Token, Guild ID, Webhook URL, Minecraft Plugin Secret, TU Plugin Signing Secret, ID Code Pepper, Admin Password Hash, Admin Session Secret, Payment Webhook Secret, App URL).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "enum": ["env_config"] },

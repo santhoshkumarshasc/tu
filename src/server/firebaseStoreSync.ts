@@ -319,6 +319,81 @@ export async function listStoreSnapshotsFromFirebaseFirestore(
   }
 }
 
+export async function fetchStoreSnapshotFromFirebaseFirestore(
+  params: {
+    projectId: string;
+    databaseId: string;
+    idToken: string;
+    storeId: string;
+  },
+  fetchImpl: typeof fetch = fetch
+): Promise<{
+  ok: boolean;
+  exists: boolean;
+  snapshot: FirebaseStoreSnapshotMeta | null;
+  error?: string;
+}> {
+  if (!params.projectId || !params.idToken || !/^[a-zA-Z0-9_-]{1,64}$/.test(params.storeId)) {
+    return { ok: false, exists: false, snapshot: null, error: 'Missing Firebase credentials or invalid store ID.' };
+  }
+  try {
+    const dbId = params.databaseId || '(default)';
+    const url = `${buildCollectionUrl(params.projectId, dbId, 'portal_store_snapshots')}/${encodeURIComponent(params.storeId)}`;
+    const resp = await fetchImpl(url, {
+      headers: { Authorization: `Bearer ${params.idToken}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (resp.status === 404) {
+      return { ok: true, exists: false, snapshot: null };
+    }
+    if (!resp.ok) {
+      return { ok: false, exists: false, snapshot: null, error: `Firestore read failed (${resp.status})` };
+    }
+    const docItem = (await resp.json()) as { fields?: Record<string, FirestoreRestValue> };
+    const f = docItem.fields;
+    if (!f) {
+      return { ok: true, exists: false, snapshot: null };
+    }
+    const storeId = String(fromFirestoreValue(f.storeId) || params.storeId);
+    const sha256 = String(fromFirestoreValue(f.sha256) || '');
+    const payloadRaw = fromFirestoreValue(f.payload);
+    const payload =
+      payloadRaw && typeof payloadRaw === 'object' && !Array.isArray(payloadRaw)
+        ? (payloadRaw as Record<string, unknown>)
+        : {};
+    const actualSha = computeCanonicalPayloadSha256(payload);
+    return {
+      ok: true,
+      exists: true,
+      snapshot: {
+        storeId,
+        schemaVersion: Number(fromFirestoreValue(f.schemaVersion) || 1),
+        sha256,
+        byteSize: Number(fromFirestoreValue(f.byteSize) || 0),
+        recordCount: Number(fromFirestoreValue(f.recordCount) || 0),
+        source:
+          fromFirestoreValue(f.source) === 'admin_manual_sync'
+            ? 'admin_manual_sync'
+            : 'server_resilient_store',
+        updatedBy: String(fromFirestoreValue(f.updatedBy) || ''),
+        updatedAt:
+          typeof fromFirestoreValue(f.updatedAt) === 'string'
+            ? String(fromFirestoreValue(f.updatedAt))
+            : null,
+        checksumValid: Boolean(sha256 && sha256 === actualSha),
+        payload,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      exists: false,
+      snapshot: null,
+      error: err instanceof Error ? err.message : 'Unable to read Firebase store snapshot.',
+    };
+  }
+}
+
 export async function fetchPublicLeaderboardFromFirebaseFirestore(
   params: {
     projectId: string;

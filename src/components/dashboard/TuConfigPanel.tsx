@@ -74,6 +74,10 @@ interface AdminConfigPayload {
   settings: RuntimeSettings;
   checkoutConfigured: boolean;
   secrets: Record<SecretKeyName, SecretStatus>;
+  localSaved?: boolean;
+  cloudSaved?: boolean;
+  cloudWarning?: string;
+  savedAt?: string;
 }
 
 const SECRET_META: Array<{
@@ -150,10 +154,10 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [snippetTab, setSnippetTab] = useState<'yaml' | 'node' | 'java' | 'endpoints'>('yaml');
 
-  const loadConfig = useCallback(async () => {
+  const loadConfig = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const res = await adminFetch('/api/admin/tu/config');
+      const res = await adminFetch(`/api/admin/tu/config${forceRefresh ? '?refresh=1' : ''}`);
       const data = (await res.json()) as AdminConfigPayload & { error?: string };
       if (!res.ok) {
         setNotice({ kind: 'err', text: data.error || 'Failed to load configuration.' });
@@ -284,8 +288,52 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
   const handleSaveSettingsAndSecrets = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
-    setSaving(true);
     setNotice(null);
+
+    const normalizedBaseUrl = settings.baseApiUrl.trim().replace(/\/+$/, '');
+    const normalizedCheckoutUrl = settings.externalCheckoutUrl.trim();
+    const normalizedCurrency = (settings.defaultCurrency.trim() || 'INR').toUpperCase();
+    const normalizedDisplayName = settings.gatewayDisplayName.trim() || 'Tamil Ulagam Direct Pay';
+    const normalizedCosmeticNotice = settings.cosmeticNoticeText.trim();
+
+    if (!/^https?:\/\/[^\s/]+/i.test(normalizedBaseUrl)) {
+      setNotice({ kind: 'err', text: 'Public Base URL must start with https:// or http://.' });
+      return;
+    }
+    if (normalizedCheckoutUrl && !/^https:\/\/[^\s]+$/i.test(normalizedCheckoutUrl)) {
+      setNotice({ kind: 'err', text: 'External Ranks Checkout URL must start with https://.' });
+      return;
+    }
+    if (!normalizedCosmeticNotice) {
+      setNotice({ kind: 'err', text: 'Cosmetic-Only Notice Text cannot be empty.' });
+      return;
+    }
+    if (normalizedCurrency.length < 3 || normalizedCurrency.length > 8) {
+      setNotice({ kind: 'err', text: 'Default Currency must be 3 to 8 characters (e.g. INR, USD).' });
+      return;
+    }
+
+    const sanitizedSettings: RuntimeSettings = {
+      ...settings,
+      baseApiUrl: normalizedBaseUrl,
+      externalCheckoutUrl: normalizedCheckoutUrl,
+      defaultCurrency: normalizedCurrency,
+      gatewayDisplayName: normalizedDisplayName,
+      gatewayUpiId: settings.gatewayUpiId.trim(),
+      gatewayPayeeName: settings.gatewayPayeeName.trim(),
+      gatewayQrImageUrl: settings.gatewayQrImageUrl.trim(),
+      gatewayInstructions: settings.gatewayInstructions.trim(),
+      gatewaySupportNote: settings.gatewaySupportNote.trim(),
+      cosmeticNoticeText: normalizedCosmeticNotice,
+      storePageTitle: settings.storePageTitle.trim() || 'Cosmetic Rank Store',
+      idPageTitle: settings.idPageTitle.trim() || 'Player ID Verification',
+      cardPageTitle: settings.cardPageTitle.trim() || 'Public Player Card',
+      livePollSeconds: Math.min(60, Math.max(3, Math.round(settings.livePollSeconds || 10))),
+      liveStaleSeconds: Math.min(300, Math.max(10, Math.round(settings.liveStaleSeconds || 30))),
+      idVerifyRateLimitPerMin: Math.min(120, Math.max(3, Math.round(settings.idVerifyRateLimitPerMin || 15))),
+      playerCardRateLimitPerMin: Math.min(300, Math.max(5, Math.round(settings.playerCardRateLimitPerMin || 30))),
+      maxFailureAttempts: Math.min(20, Math.max(1, Math.round(settings.maxFailureAttempts || 5))),
+    };
 
     const secretUpdates: Record<string, string> = {};
     for (const meta of SECRET_META) {
@@ -295,11 +343,12 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
       }
     }
 
+    setSaving(true);
     try {
       const res = await adminFetch('/api/admin/tu/config', {
         method: 'PUT',
         body: JSON.stringify({
-          settings,
+          settings: sanitizedSettings,
           secrets: Object.keys(secretUpdates).length > 0 ? secretUpdates : undefined,
         }),
       });
@@ -312,10 +361,20 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
       setSecrets(data.secrets);
       setCheckoutConfigured(Boolean(data.checkoutConfigured));
       setSecretInputs({});
-      setNotice({
-        kind: 'ok',
-        text: 'All settings saved and applied live immediately (no server restart needed).',
-      });
+      window.dispatchEvent(new Event('tu-config-updated'));
+      if (data.cloudWarning) {
+        setNotice({
+          kind: 'err',
+          text: `Saved locally, but Cloud Firestore sync failed: ${data.cloudWarning}`,
+        });
+      } else {
+        setNotice({
+          kind: 'ok',
+          text: data.cloudSaved
+            ? 'All settings saved to server & Cloud Firestore and applied live immediately.'
+            : 'All settings saved to server and applied live immediately.',
+        });
+      }
       onSaved?.();
     } catch {
       setNotice({ kind: 'err', text: 'Network error while saving configuration.' });
@@ -342,10 +401,20 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
       setSecrets(data.secrets);
       setCheckoutConfigured(Boolean(data.checkoutConfigured));
       setRevealedOnce({ label, value: data.secret });
-      setNotice({
-        kind: 'ok',
-        text: `Generated new ${label}. Copy it now — it will not be shown again.`,
-      });
+      window.dispatchEvent(new Event('tu-config-updated'));
+      if (data.cloudWarning) {
+        setNotice({
+          kind: 'err',
+          text: `Generated new ${label} locally, but Cloud Firestore sync failed: ${data.cloudWarning}`,
+        });
+      } else {
+        setNotice({
+          kind: 'ok',
+          text: data.cloudSaved
+            ? `Generated and synced new ${label} to Cloud Firestore. Copy it now.`
+            : `Generated new ${label}. Copy it now.`,
+        });
+      }
       onSaved?.();
     } catch {
       setNotice({ kind: 'err', text: 'Network error generating secret.' });
@@ -370,7 +439,13 @@ export const TuConfigPanel: React.FC<{ onSaved?: () => void }> = ({ onSaved }) =
       setSettings(data.settings);
       setSecrets(data.secrets);
       setCheckoutConfigured(Boolean(data.checkoutConfigured));
-      setNotice({ kind: 'ok', text: `Cleared Admin Panel override for ${label}.` });
+      window.dispatchEvent(new Event('tu-config-updated'));
+      setNotice({
+        kind: data.cloudWarning ? 'err' : 'ok',
+        text: data.cloudWarning
+          ? `Cleared local override for ${label}, but Cloud Firestore sync failed: ${data.cloudWarning}`
+          : `Cleared Admin Panel override for ${label}.`,
+      });
       onSaved?.();
     } catch {
       setNotice({ kind: 'err', text: 'Network error clearing secret.' });
@@ -498,7 +573,7 @@ public static String[] sign(String secret, String method, String pathAndQuery, S
   ];
 
   return (
-    <form onSubmit={(e) => void handleSaveSettingsAndSecrets(e)} className="space-y-6">
+    <form onSubmit={(e) => void handleSaveSettingsAndSecrets(e)} noValidate className="space-y-6">
       {notice && (
         <div
           role="alert"
@@ -551,7 +626,7 @@ public static String[] sign(String secret, String method, String pathAndQuery, S
           </h3>
           <button
             type="button"
-            onClick={() => void loadConfig()}
+            onClick={() => void loadConfig(true)}
             className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-400 dark:border-zinc-600 text-[11px] font-bold uppercase"
           >
             <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
@@ -724,7 +799,7 @@ public static String[] sign(String secret, String method, String pathAndQuery, S
                 type="url"
                 value={settings.externalCheckoutUrl}
                 onChange={(e) =>
-                  setSettings({ ...settings, externalCheckoutUrl: e.target.value.trim() })
+                  setSettings({ ...settings, externalCheckoutUrl: e.target.value })
                 }
                 placeholder="https://tamilulagamsmpranks.vercel.app/checkout"
                 className="flex-1 min-w-[220px] rounded-lg border-2 border-zinc-300 dark:border-zinc-600 bg-transparent px-3 py-2 text-sm font-mono"

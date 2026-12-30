@@ -319,10 +319,15 @@ function sanitizeSafeUrl(rawUrl: string): string | null {
 export class TuPluginStore {
   private readonly filePath: string;
   private data: TuPluginStoreData;
+  private lastLocalSaveOk = true;
 
   constructor(customFilePath?: string) {
     this.filePath = customFilePath || DEFAULT_STORE_PATH();
     this.data = this.load();
+  }
+
+  wasLastSaveSuccessful(): boolean {
+    return this.lastLocalSaveOk;
   }
 
   private load(): TuPluginStoreData {
@@ -491,7 +496,13 @@ export class TuPluginStore {
       const next: TuRuntimeSettings = { ...this.getSettings() };
       for (const [k, v] of Object.entries(input.settings)) {
         if (v !== undefined && k in DEFAULT_TU_RUNTIME_SETTINGS) {
-          (next as unknown as Record<string, unknown>)[k] = v;
+          const normalized =
+            k === 'baseApiUrl' && typeof v === 'string'
+              ? v.trim().replace(/\/+$/, '')
+              : k === 'defaultCurrency' && typeof v === 'string'
+                ? v.trim().toUpperCase()
+                : v;
+          (next as unknown as Record<string, unknown>)[k] = normalized;
           changed.push(k);
         }
       }
@@ -592,9 +603,86 @@ export class TuPluginStore {
     return clean;
   }
 
+  getCloudSyncPayload(): {
+    settings: TuRuntimeSettings;
+    ranks: TuRankRecord[];
+  } {
+    return {
+      settings: this.getSettings(),
+      ranks: this.data.ranks.filter((r) => !r.deleted),
+    };
+  }
+
+  getStoredAdminPasswordHash(): string | null {
+    const val = (this.data.secrets.adminPasswordHash || '').trim();
+    return val || null;
+  }
+
+  hydrateFromCloudSnapshot(
+    payload: { settings?: unknown; ranks?: unknown },
+    options?: { overwriteLocalSettings?: boolean; overwriteLocalRanks?: boolean }
+  ): boolean {
+    let changed = false;
+    if (payload.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings)) {
+      const rawSettings = payload.settings as Partial<TuRuntimeSettings>;
+      const hasLocalCustomSettings =
+        JSON.stringify(this.getSettings()) !== JSON.stringify(DEFAULT_TU_RUNTIME_SETTINGS);
+      if (options?.overwriteLocalSettings || !hasLocalCustomSettings) {
+        const next: TuRuntimeSettings = { ...DEFAULT_TU_RUNTIME_SETTINGS };
+        for (const [k, v] of Object.entries(rawSettings)) {
+          if (v !== undefined && k in DEFAULT_TU_RUNTIME_SETTINGS) {
+            (next as unknown as Record<string, unknown>)[k] = v;
+          }
+        }
+        if (JSON.stringify(next) !== JSON.stringify(this.getSettings())) {
+          this.data.settings = next;
+          changed = true;
+        }
+      }
+    }
+    if (Array.isArray(payload.ranks) && (options?.overwriteLocalRanks || this.data.ranks.length === 0)) {
+      const validRanks = payload.ranks.filter(
+        (r): r is TuRankRecord =>
+          Boolean(r && typeof r === 'object' && typeof (r as TuRankRecord).id === 'string' && typeof (r as TuRankRecord).name === 'string')
+      );
+      if (validRanks.length > 0) {
+        this.data.ranks = validRanks;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.save();
+    }
+    return changed;
+  }
+
+  hydrateSecretsFromEnvStore(values: Partial<Record<string, string>>): boolean {
+    const mapping: Array<[string, keyof TuStoredSecrets]> = [
+      ['TU_PLUGIN_SIGNING_SECRET', 'pluginSigningSecret'],
+      ['TU_ID_CODE_PEPPER', 'idCodePepper'],
+      ['TU_ADMIN_PASSWORD_HASH', 'adminPasswordHash'],
+      ['TU_ADMIN_SESSION_SECRET', 'adminSessionSecret'],
+      ['TU_PAYMENT_WEBHOOK_SECRET', 'paymentWebhookSecret'],
+    ];
+    let changed = false;
+    for (const [envKey, storeKey] of mapping) {
+      const raw = values[envKey];
+      if (typeof raw !== 'string' || !raw.trim()) continue;
+      if (!this.data.secrets[storeKey]) {
+        this.data.secrets[storeKey] = raw.trim();
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.save();
+    }
+    return changed;
+  }
+
   private save(): void {
     this.pruneNonces(Date.now());
-    writeResilientJson(this.filePath, this.data);
+    const mtime = writeResilientJson(this.filePath, this.data);
+    this.lastLocalSaveOk = mtime > 0;
   }
 
   private pruneNonces(nowMs: number): void {

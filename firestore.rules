@@ -185,7 +185,7 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'values', 'updatedBy', 'updatedAt']) &&
         data.id == 'env_config' &&
         data.values is map &&
-        data.values.size() <= 10 &&
+        data.values.size() <= 12 &&
         data.values.keys().hasOnly([
           'DISCORD_BOT_TOKEN',
           'DISCORD_CLIENT_ID',
@@ -193,6 +193,11 @@ service cloud.firestore {
           'DISCORD_GUILD_ID',
           'DISCORD_WEBHOOK_URL',
           'MINECRAFT_PLUGIN_SECRET',
+          'TU_PLUGIN_SIGNING_SECRET',
+          'TU_ID_CODE_PEPPER',
+          'TU_ADMIN_PASSWORD_HASH',
+          'TU_ADMIN_SESSION_SECRET',
+          'TU_PAYMENT_WEBHOOK_SECRET',
           'APP_URL'
         ]) &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&

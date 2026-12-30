@@ -42,17 +42,22 @@ export function useTuPublicConfig(): TuPublicConfigClient {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/tu-config', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: Partial<TuPublicConfigClient> | null) => {
-        if (!active || !json) return;
-        setCfg({ ...DEFAULT_TU_PUBLIC_CONFIG, ...json });
-      })
-      .catch(() => {
-        // Keep safe defaults
-      });
+    const load = () => {
+      fetch('/api/public/tu-config', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json: Partial<TuPublicConfigClient> | null) => {
+          if (!active || !json) return;
+          setCfg({ ...DEFAULT_TU_PUBLIC_CONFIG, ...json });
+        })
+        .catch(() => {
+          // Keep safe defaults
+        });
+    };
+    load();
+    window.addEventListener('tu-config-updated', load);
     return () => {
       active = false;
+      window.removeEventListener('tu-config-updated', load);
     };
   }, []);
 

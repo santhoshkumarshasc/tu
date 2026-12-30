@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes.js';
 import { registerVotingRoutes } from '../src/server/votingRoutes.js';
 import { registerTuPluginRoutes } from '../src/server/tuPluginRoutes.js';
+import { getTuPluginStore } from '../src/server/tuPluginStore.js';
 import { getVotingStoreSnapshotForExport } from '../src/server/votingStore.js';
 import {
   discordBotPresence,
@@ -40,6 +41,7 @@ import {
 } from '../src/server/mcLeaderboardStore.js';
 import {
   fetchPublicLeaderboardFromFirebaseFirestore,
+  fetchStoreSnapshotFromFirebaseFirestore,
   listStoreSnapshotsFromFirebaseFirestore,
   pushStoreSnapshotsToFirebaseFirestore,
 } from '../src/server/firebaseStoreSync.js';
@@ -4905,8 +4907,106 @@ export function createApiApp(): express.Express {
     verifyAdminWithPermission,
   });
 
+  let lastTuCloudHydratedAt = 0;
+
   registerTuPluginRoutes(app, {
     verifyAdminWithPermission,
+    hydrateTuCloudState: async (idToken, force = false) => {
+      if (!force && lastTuCloudHydratedAt > 0 && Date.now() - lastTuCloudHydratedAt < 30_000) {
+        return null;
+      }
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const [snapRes, envRes] = await Promise.all([
+        fetchStoreSnapshotFromFirebaseFirestore({
+          projectId: firebaseConfig.projectId,
+          databaseId: dbId,
+          idToken,
+          storeId: 'tu-plugin-store',
+        }),
+        readEnvConfigFromFirestore(idToken),
+      ]);
+      if (snapRes.ok || envRes) {
+        lastTuCloudHydratedAt = Date.now();
+      }
+      const payload =
+        snapRes.ok && snapRes.exists && snapRes.snapshot?.checksumValid
+          ? snapRes.snapshot.payload
+          : undefined;
+      return {
+        settings: payload?.settings,
+        ranks: payload?.ranks,
+        envValues: envRes?.exists ? (envRes.values as Partial<Record<string, string>>) : undefined,
+      };
+    },
+    persistTuSettingsAndRanks: async (idToken, uid, payload) => {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const pushRes = await pushStoreSnapshotsToFirebaseFirestore({
+        projectId: firebaseConfig.projectId,
+        databaseId: dbId,
+        idToken,
+        uid,
+        snapshots: [
+          {
+            storeId: 'tu-plugin-store',
+            recordCount: Array.isArray(payload.ranks) ? payload.ranks.length : 0,
+            source: 'server_resilient_store',
+            payload: {
+              settings: payload.settings,
+              ranks: payload.ranks,
+            },
+          },
+        ],
+      });
+      if (!pushRes.ok) {
+        return { ok: false, error: pushRes.error || 'Failed to sync config to Cloud Firestore.' };
+      }
+      lastTuCloudHydratedAt = Date.now();
+      return { ok: true };
+    },
+    persistTuSecrets: async (idToken, uid, secretPatch) => {
+      const existing = await readEnvConfigFromFirestore(idToken);
+      if (!existing) {
+        return {
+          ok: false,
+          error: 'Could not read existing env config from Firestore so saved keys were not overwritten.',
+        };
+      }
+      const nextValues: Partial<Record<AllowedEnvKey, string>> = {
+        ...existing.values,
+      };
+      const runtimeUpdates: Partial<Record<AllowedEnvKey, string>> = {};
+      const clearedKeys: AllowedEnvKey[] = [];
+
+      for (const [k, v] of Object.entries(secretPatch)) {
+        if (!isAllowedEnvKey(k)) continue;
+        if (v === null) {
+          delete nextValues[k];
+          clearedKeys.push(k);
+        } else if (typeof v === 'string' && v.trim()) {
+          nextValues[k] = v.trim();
+          runtimeUpdates[k] = v.trim();
+        }
+      }
+
+      if (Object.keys(runtimeUpdates).length > 0) {
+        const applied = applyRuntimeEnvUpdates(runtimeUpdates);
+        if (!applied.ok) {
+          return { ok: false, error: applied.error };
+        }
+        markRuntimeEnvPersisted(applied.updatedKeys, false);
+      }
+      for (const ck of clearedKeys) {
+        clearRuntimeEnvKey(ck);
+      }
+
+      const writeRes = await writeEnvConfigToFirestore(idToken, uid, nextValues);
+      if (!writeRes.ok) {
+        return writeRes;
+      }
+      markRuntimeEnvPersisted(Object.keys(runtimeUpdates) as AllowedEnvKey[], true);
+      lastTuCloudHydratedAt = Date.now();
+      return { ok: true };
+    },
   });
 
   function buildRedactedServerSnapshot() {
@@ -5145,6 +5245,18 @@ export function createApiApp(): express.Express {
             campaigns: snapshot.stores['voting-store'].campaigns,
           },
         },
+        (() => {
+          const tuCloud = getTuPluginStore().getCloudSyncPayload();
+          return {
+            storeId: 'tu-plugin-store',
+            recordCount: tuCloud.ranks.length,
+            source: 'server_resilient_store' as const,
+            payload: {
+              settings: tuCloud.settings,
+              ranks: tuCloud.ranks,
+            },
+          };
+        })(),
       ],
       publicLeaderboard:
         mcLeaderboard.entries.length > 0

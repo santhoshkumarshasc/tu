@@ -22,6 +22,13 @@ import {
   syncRanksFromRemoteStore,
 } from './rankStoreSync.js';
 
+export type TuEnvSecretKey =
+  | 'TU_PLUGIN_SIGNING_SECRET'
+  | 'TU_ID_CODE_PEPPER'
+  | 'TU_ADMIN_PASSWORD_HASH'
+  | 'TU_ADMIN_SESSION_SECRET'
+  | 'TU_PAYMENT_WEBHOOK_SECRET';
+
 export interface TuPluginRoutesDeps {
   store?: TuPluginStore;
   verifyAdminWithPermission: (
@@ -39,6 +46,24 @@ export interface TuPluginRoutesDeps {
     | { ok: true; caller: { uid: string; email: string; idToken?: string } }
     | { ok: false; status: 401 | 403; error: string }
   >;
+  hydrateTuCloudState?: (
+    idToken: string,
+    force?: boolean
+  ) => Promise<{
+    settings?: unknown;
+    ranks?: unknown;
+    envValues?: Partial<Record<string, string>>;
+  } | null>;
+  persistTuSettingsAndRanks?: (
+    idToken: string,
+    uid: string,
+    payload: { settings: Record<string, unknown>; ranks: unknown[] }
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  persistTuSecrets?: (
+    idToken: string,
+    uid: string,
+    secretPatch: Partial<Record<TuEnvSecretKey, string | null>>
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 const ADMIN_SESSION_COOKIE = 'tu_admin_session';
@@ -186,7 +211,16 @@ const adminConfigUpdateSchema = z.object({
           'External checkout URL must start with https://.'
         )
         .optional(),
-      baseApiUrl: z.string().trim().min(8).max(200).optional(),
+      baseApiUrl: z
+        .string()
+        .trim()
+        .min(8, 'Public Base URL must be a valid https:// or http:// URL.')
+        .max(200)
+        .refine(
+          (v) => /^https?:\/\/[^\s/]+/i.test(v),
+          'Public Base URL must start with https:// or http://.'
+        )
+        .optional(),
       livePollSeconds: z.number().int().min(3).max(60).optional(),
       liveStaleSeconds: z.number().int().min(10).max(300).optional(),
       idVerifyRateLimitPerMin: z.number().int().min(3).max(120).optional(),
@@ -356,7 +390,10 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
 
   async function resolveAdminActor(
     req: express.Request
-  ): Promise<{ ok: true; actor: string } | { ok: false; status: 401 | 403; error: string }> {
+  ): Promise<
+    | { ok: true; actor: string; uid?: string; idToken?: string }
+    | { ok: false; status: 401 | 403; error: string }
+  > {
     const cookieToken = (req.cookies as Record<string, string | undefined> | undefined)?.[
       ADMIN_SESSION_COOKIE
     ];
@@ -374,7 +411,75 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       'managePrograms',
     ]);
     if (!fbAuth.ok) return fbAuth;
-    return { ok: true, actor: fbAuth.caller.email || fbAuth.caller.uid };
+    return {
+      ok: true,
+      actor: fbAuth.caller.email || fbAuth.caller.uid,
+      uid: fbAuth.caller.uid,
+      idToken: fbAuth.caller.idToken,
+    };
+  }
+
+  async function maybeHydrateCloud(
+    auth: { uid?: string; idToken?: string },
+    force = false
+  ): Promise<void> {
+    if (!deps.hydrateTuCloudState || !auth.idToken) return;
+    try {
+      const cloud = await deps.hydrateTuCloudState(auth.idToken, force);
+      if (!cloud) return;
+      if (cloud.settings || cloud.ranks) {
+        store.hydrateFromCloudSnapshot({
+          settings: cloud.settings,
+          ranks: cloud.ranks,
+        });
+      }
+      if (cloud.envValues) {
+        store.hydrateSecretsFromEnvStore(cloud.envValues);
+      }
+    } catch {
+      // Keep local state if cloud hydration fails transiently
+    }
+  }
+
+  async function persistSettingsAndRanksCloud(auth: {
+    uid?: string;
+    idToken?: string;
+  }): Promise<{ cloudSaved: boolean; cloudWarning?: string }> {
+    if (!deps.persistTuSettingsAndRanks || !auth.idToken || !auth.uid) {
+      return { cloudSaved: false };
+    }
+    const payload = store.getCloudSyncPayload();
+    const res = await deps.persistTuSettingsAndRanks(auth.idToken, auth.uid, {
+      settings: payload.settings as unknown as Record<string, unknown>,
+      ranks: payload.ranks as unknown[],
+    });
+    if (!res.ok) {
+      return { cloudSaved: false, cloudWarning: res.error };
+    }
+    return { cloudSaved: true };
+  }
+
+  const SECRET_FIELD_TO_ENV: Record<keyof TuStoredSecrets, TuEnvSecretKey> = {
+    pluginSigningSecret: 'TU_PLUGIN_SIGNING_SECRET',
+    idCodePepper: 'TU_ID_CODE_PEPPER',
+    adminPasswordHash: 'TU_ADMIN_PASSWORD_HASH',
+    adminSessionSecret: 'TU_ADMIN_SESSION_SECRET',
+    paymentWebhookSecret: 'TU_PAYMENT_WEBHOOK_SECRET',
+  };
+
+  async function persistSecretsCloud(
+    auth: { uid?: string; idToken?: string },
+    secretPatch: Partial<Record<TuEnvSecretKey, string | null>>
+  ): Promise<{ cloudSaved: boolean; cloudWarning?: string }> {
+    if (Object.keys(secretPatch).length === 0) return { cloudSaved: true };
+    if (!deps.persistTuSecrets || !auth.idToken || !auth.uid) {
+      return { cloudSaved: false };
+    }
+    const res = await deps.persistTuSecrets(auth.idToken, auth.uid, secretPatch);
+    if (!res.ok) {
+      return { cloudSaved: false, cloudWarning: res.error };
+    }
+    return { cloudSaved: true };
   }
 
   // ==================== PLUGIN ENDPOINTS (/api/plugin/*) ====================
@@ -880,6 +985,7 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(auth.status).json({ error: auth.error });
       return;
     }
+    await maybeHydrateCloud(auth, req.query.refresh === '1');
     res.json({ ok: true, ...store.getAdminConfigView() });
   });
 
@@ -908,7 +1014,54 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       return;
     }
     const view = store.updateAdminConfig(parsed.data, auth.actor);
-    res.json({ ok: true, ...view });
+    const localSaved = store.wasLastSaveSuccessful();
+
+    const secretPatch: Partial<Record<TuEnvSecretKey, string | null>> = {};
+    if (parsed.data.secrets?.pluginSigningSecret?.trim()) {
+      secretPatch.TU_PLUGIN_SIGNING_SECRET = parsed.data.secrets.pluginSigningSecret.trim();
+    }
+    if (parsed.data.secrets?.idCodePepper?.trim()) {
+      secretPatch.TU_ID_CODE_PEPPER = parsed.data.secrets.idCodePepper.trim();
+    }
+    if (parsed.data.secrets?.adminSessionSecret?.trim()) {
+      secretPatch.TU_ADMIN_SESSION_SECRET = parsed.data.secrets.adminSessionSecret.trim();
+    }
+    if (parsed.data.secrets?.paymentWebhookSecret?.trim()) {
+      secretPatch.TU_PAYMENT_WEBHOOK_SECRET = parsed.data.secrets.paymentWebhookSecret.trim();
+    }
+    if (parsed.data.secrets?.adminPassword?.trim()) {
+      const hash = store.getStoredAdminPasswordHash();
+      if (hash) secretPatch.TU_ADMIN_PASSWORD_HASH = hash;
+    }
+
+    const [settingsCloud, secretsCloud] = await Promise.all([
+      parsed.data.settings
+        ? persistSettingsAndRanksCloud(auth)
+        : Promise.resolve({ cloudSaved: true as boolean, cloudWarning: undefined as string | undefined }),
+      persistSecretsCloud(auth, secretPatch),
+    ]);
+
+    const warnings = [settingsCloud.cloudWarning, secretsCloud.cloudWarning].filter(
+      (w): w is string => Boolean(w)
+    );
+    const hasCloudTarget = Boolean(deps.persistTuSettingsAndRanks && auth.idToken && auth.uid);
+    const cloudSaved = hasCloudTarget ? settingsCloud.cloudSaved && secretsCloud.cloudSaved : false;
+
+    if (!localSaved && !cloudSaved) {
+      res.status(500).json({
+        error: warnings[0] || 'Failed to save configuration to both server disk and Cloud Firestore.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      localSaved,
+      cloudSaved,
+      cloudWarning: warnings.length > 0 ? warnings.join(' · ') : undefined,
+      savedAt: new Date().toISOString(),
+      ...view,
+    });
   });
 
   app.post('/api/admin/tu/config/generate-secret', async (req, res) => {
@@ -924,7 +1077,18 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       return;
     }
     const generated = store.generateAndStoreSecret(parsed.data.key, auth.actor);
-    res.json({ ok: true, key: parsed.data.key, secret: generated.secret, ...generated.config });
+    const localSaved = store.wasLastSaveSuccessful();
+    const envKey = SECRET_FIELD_TO_ENV[parsed.data.key];
+    const cloud = await persistSecretsCloud(auth, { [envKey]: generated.secret });
+    res.json({
+      ok: true,
+      key: parsed.data.key,
+      secret: generated.secret,
+      localSaved,
+      cloudSaved: cloud.cloudSaved,
+      cloudWarning: cloud.cloudWarning,
+      ...generated.config,
+    });
   });
 
   app.post('/api/admin/tu/config/clear-secret', async (req, res) => {
@@ -939,8 +1103,18 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(400).json({ error: 'Invalid secret key identifier.' });
       return;
     }
-    const view = store.clearStoredSecret(parsed.data.key as keyof TuStoredSecrets, auth.actor);
-    res.json({ ok: true, ...view });
+    const key = parsed.data.key as keyof TuStoredSecrets;
+    const view = store.clearStoredSecret(key, auth.actor);
+    const localSaved = store.wasLastSaveSuccessful();
+    const envKey = SECRET_FIELD_TO_ENV[key];
+    const cloud = await persistSecretsCloud(auth, { [envKey]: null });
+    res.json({
+      ok: true,
+      localSaved,
+      cloudSaved: cloud.cloudSaved,
+      cloudWarning: cloud.cloudWarning,
+      ...view,
+    });
   });
 
   app.post('/api/admin/tu/config/reveal-secret', async (req, res) => {
@@ -950,6 +1124,7 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(auth.status).json({ error: auth.error });
       return;
     }
+    await maybeHydrateCloud(auth, false);
     const parsed = generateSecretSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'This key cannot be revealed or copied.' });
@@ -975,7 +1150,8 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(502).json({ error: result.error });
       return;
     }
-    res.json(result);
+    const cloud = await persistSettingsAndRanksCloud(auth);
+    res.json({ ...result, cloudSaved: cloud.cloudSaved, cloudWarning: cloud.cloudWarning });
   });
 
   app.get('/api/admin/tu/ranks', async (req, res) => {
@@ -985,6 +1161,7 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(auth.status).json({ error: auth.error });
       return;
     }
+    await maybeHydrateCloud(auth, false);
     res.json({ ranks: store.listAdminRanks() });
   });
 
@@ -1004,7 +1181,8 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.status(201).json({ ok: true, rank: result.rank });
+    const cloud = await persistSettingsAndRanksCloud(auth);
+    res.status(201).json({ ok: true, rank: result.rank, cloudSaved: cloud.cloudSaved, cloudWarning: cloud.cloudWarning });
   });
 
   app.put('/api/admin/tu/ranks/:id', async (req, res) => {
@@ -1023,7 +1201,8 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json({ ok: true, rank: result.rank });
+    const cloud = await persistSettingsAndRanksCloud(auth);
+    res.json({ ok: true, rank: result.rank, cloudSaved: cloud.cloudSaved, cloudWarning: cloud.cloudWarning });
   });
 
   app.post('/api/admin/tu/ranks/reorder', async (req, res) => {
@@ -1038,7 +1217,8 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       return;
     }
     const ranks = store.reorderRanks(parsed.data.orderedIds, auth.actor);
-    res.json({ ok: true, ranks });
+    const cloud = await persistSettingsAndRanksCloud(auth);
+    res.json({ ok: true, ranks, cloudSaved: cloud.cloudSaved, cloudWarning: cloud.cloudWarning });
   });
 
   app.delete('/api/admin/tu/ranks/:id', async (req, res) => {
@@ -1052,7 +1232,8 @@ export function registerTuPluginRoutes(app: express.Express, deps: TuPluginRoute
       res.status(404).json({ error: 'Rank not found.' });
       return;
     }
-    res.json({ ok: true });
+    const cloud = await persistSettingsAndRanksCloud(auth);
+    res.json({ ok: true, cloudSaved: cloud.cloudSaved, cloudWarning: cloud.cloudWarning });
   });
 
   app.get('/api/admin/tu/orders', async (req, res) => {

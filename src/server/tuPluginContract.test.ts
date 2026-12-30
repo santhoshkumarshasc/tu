@@ -673,3 +673,63 @@ test('remote rank store sync decodes Firestore storeConfig/storeRanks and filter
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('cloud sync payload excludes secrets, normalizes baseApiUrl, and hydrates cold stores cleanly', () => {
+  const first = createTempStore();
+  const second = createTempStore();
+  try {
+    first.store.updateAdminConfig(
+      {
+        settings: {
+          baseApiUrl: 'https://tamilulagamsmp.fun///',
+          gatewayUpiId: 'tamilulagam@upi',
+          defaultCurrency: 'usd',
+          showStoreNav: false,
+        },
+        secrets: {
+          pluginSigningSecret: 'super-secret-plugin-signing-key-1234',
+        },
+      },
+      'admin@example.com'
+    );
+    assert.equal(first.store.wasLastSaveSuccessful(), true);
+    assert.equal(first.store.getSettings().baseApiUrl, 'https://tamilulagamsmp.fun');
+    assert.equal(first.store.getSettings().defaultCurrency, 'USD');
+    first.store.upsertRank(
+      {
+        id: 'legend',
+        name: 'Legend',
+        price: 15,
+        currency: 'USD',
+        perks: ['Cosmetic tag'],
+        icon: 'tu:rank_3',
+        luckpermsGroup: 'legend',
+        prefix: '[Legend]',
+        active: true,
+      },
+      'admin@example.com'
+    );
+
+    const cloudPayload = first.store.getCloudSyncPayload();
+    assert.equal('secrets' in (cloudPayload as Record<string, unknown>), false);
+    assert.equal(cloudPayload.ranks.length, 1);
+
+    const hydrated = second.store.hydrateFromCloudSnapshot(cloudPayload);
+    assert.equal(hydrated, true);
+    assert.equal(second.store.getSettings().gatewayUpiId, 'tamilulagam@upi');
+    assert.equal(second.store.getSettings().showStoreNav, false);
+    assert.equal(second.store.listAdminRanks().length, 1);
+
+    const secretHydrated = second.store.hydrateSecretsFromEnvStore({
+      TU_PLUGIN_SIGNING_SECRET: 'super-secret-plugin-signing-key-1234',
+    });
+    assert.equal(secretHydrated, true);
+    assert.equal(
+      second.store.getEffectivePluginSigningSecret(),
+      'super-secret-plugin-signing-key-1234'
+    );
+  } finally {
+    first.cleanup();
+    second.cleanup();
+  }
+});
