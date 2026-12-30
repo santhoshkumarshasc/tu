@@ -278,10 +278,10 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
     rank === 1
       ? {
           wrap: 'md:-mt-4 site-header-bg text-white shadow-[0_18px_40px_rgba(0,0,0,0.22)]',
-          pedestal: 'lb-pedestal-1 h-20 sm:h-24 site-ink-text',
-          avatarSize: 'w-16 h-16 sm:w-20 sm:h-20 rounded-2xl',
+          pedestal: 'lb-pedestal-1 h-12 sm:h-20 md:h-24 site-ink-text',
+          avatarSize: 'w-11 h-11 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-xl sm:rounded-2xl',
           avatarBorder: 'ring-2 ring-amber-300 bg-white shadow-md',
-          minH: 'min-h-[285px] sm:min-h-[315px]',
+          minH: 'min-h-[196px] sm:min-h-[285px] md:min-h-[315px]',
           nameColor: 'text-white',
           subColor: 'site-on-dark-muted',
           valColor: 'text-amber-300',
@@ -290,10 +290,10 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
       : rank === 2
         ? {
             wrap: 'bg-white site-ink-text border site-ink-soft-border shadow-[0_12px_30px_rgba(0,0,0,0.08)]',
-            pedestal: 'lb-pedestal-2 h-16 sm:h-20 site-ink-text',
-            avatarSize: 'w-14 h-14 sm:w-16 sm:h-16 rounded-2xl',
+            pedestal: 'lb-pedestal-2 h-10 sm:h-16 md:h-20 site-ink-text',
+            avatarSize: 'w-9 h-9 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-xl sm:rounded-2xl',
             avatarBorder: 'ring-2 ring-slate-200 shadow-sm',
-            minH: 'min-h-[245px] sm:min-h-[268px]',
+            minH: 'min-h-[168px] sm:min-h-[245px] md:min-h-[268px]',
             nameColor: 'site-ink-text',
             subColor: 'site-ink-muted',
             valColor: 'site-ink-text',
@@ -301,10 +301,10 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
           }
         : {
             wrap: 'bg-white site-ink-text border site-ink-soft-border shadow-[0_12px_30px_rgba(0,0,0,0.08)]',
-            pedestal: 'lb-pedestal-3 h-14 sm:h-16 site-ink-text',
-            avatarSize: 'w-14 h-14 sm:w-16 sm:h-16 rounded-2xl',
+            pedestal: 'lb-pedestal-3 h-9 sm:h-14 md:h-16 site-ink-text',
+            avatarSize: 'w-9 h-9 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-xl sm:rounded-2xl',
             avatarBorder: 'ring-2 ring-orange-200 shadow-sm',
-            minH: 'min-h-[228px] sm:min-h-[248px]',
+            minH: 'min-h-[154px] sm:min-h-[228px] md:min-h-[248px]',
             nameColor: 'site-ink-text',
             subColor: 'site-ink-muted',
             valColor: 'site-ink-text',
@@ -313,12 +313,12 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
 
   return (
     <div
-      className={`relative rounded-3xl overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-1 ${styles.wrap} ${styles.minH}`}
+      className={`relative rounded-2xl sm:rounded-3xl overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-1 ${styles.wrap} ${styles.minH}`}
     >
-      <div className="px-4 pt-6 pb-4 flex flex-col items-center text-center gap-2.5 flex-1 justify-center">
+      <div className="px-2 sm:px-4 pt-3 sm:pt-6 pb-2 sm:pb-4 flex flex-col items-center text-center gap-1.5 sm:gap-2.5 flex-1 justify-center">
         {rank === 1 && (
           <Crown
-            className="w-7 h-7 text-amber-300 fill-amber-400 -mb-1 admin-float-slow"
+            className="w-5 h-5 sm:w-7 sm:h-7 text-amber-300 fill-amber-400 -mb-0.5 sm:-mb-1 admin-float-slow"
             aria-label="First place crown"
           />
         )}
@@ -329,13 +329,13 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
           sizeClass={styles.avatarSize}
           borderClass={styles.avatarBorder}
         />
-        <div className="space-y-1 max-w-full">
+        <div className="space-y-0.5 sm:space-y-1 max-w-full w-full">
           <h3
-            className={`font-poster font-extrabold uppercase ${styles.nameColor} text-xl sm:text-2xl tracking-wide leading-none truncate px-1`}
+            className={`font-poster font-extrabold uppercase ${styles.nameColor} text-sm sm:text-xl md:text-2xl tracking-wide leading-none truncate px-0.5 sm:px-1`}
           >
             {player.ign}
           </h3>
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
+          <div className="hidden sm:flex flex-wrap items-center justify-center gap-1.5">
             <EditionBadge edition={edition} tone={rank === 1 ? 'dark' : 'light'} />
             {player.clan && (
               <span className={`text-[10px] font-bold uppercase tracking-wider ${styles.subColor} truncate`}>
@@ -344,9 +344,9 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
             )}
           </div>
         </div>
-        <div className="pt-1">
+        <div className="pt-0.5 sm:pt-1">
           <p
-            className={`font-poster font-extrabold text-3xl sm:text-4xl leading-none ${styles.valColor} tabular-nums`}
+            className={`font-poster font-extrabold text-lg sm:text-3xl md:text-4xl leading-none ${styles.valColor} tabular-nums`}
           >
             <AnimatedLeaderboardValue
               key={leaderboardEntryKey(player)}
@@ -358,7 +358,7 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
             />
           </p>
           <p
-            className={`text-[10px] font-extrabold uppercase tracking-[0.16em] ${styles.unitColor} mt-1`}
+            className={`text-[8px] sm:text-[10px] font-extrabold uppercase tracking-[0.1em] sm:tracking-[0.16em] ${styles.unitColor} mt-0.5 sm:mt-1 truncate`}
           >
             {player.unit || player.category}
           </p>
@@ -366,7 +366,9 @@ const PodiumCard: React.FC<PodiumCardProps> = ({ player, rank, previousValue }) 
       </div>
 
       <div className={`${styles.pedestal} flex items-center justify-center select-none`}>
-        <span className="font-poster text-4xl sm:text-5xl font-extrabold leading-none">{rank}</span>
+        <span className="font-poster text-2xl sm:text-4xl md:text-5xl font-extrabold leading-none">
+          {rank}
+        </span>
       </div>
     </div>
   );
@@ -645,7 +647,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
   const seasonLabel =
     custom.leaderboardSeasonLabel || syncedSeasonLabel || smp.seasonName || 'Season 1 — Reborn';
 
-  const showPodium = page === 1 && !search.trim() && ranked.length >= 3;
+  const showPodium = page === 1 && !search.trim() && ranked.length > 0;
   const first = showPodium ? ranked[0] || null : null;
   const second = showPodium ? ranked[1] || null : null;
   const third = showPodium ? ranked[2] || null : null;
@@ -934,25 +936,10 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
             </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-              {!isOnline ? (
+              {!isOnline && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-300 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
                   <WifiOff className="w-3 h-3 shrink-0" />
                   Offline · Cached Data
-                </span>
-              ) : isStale ? (
-                <span
-                  title="Plugin updates have not been received for over 5 minutes"
-                  className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-300 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-900"
-                >
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                  Stale Data · {lastUpdatedLabel}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  {syncedAt
-                    ? `Live Sync${syncedServerName ? ` · ${syncedServerName}` : ''} · Updated ${lastUpdatedLabel}`
-                    : `Live Polling (1s) · ${lastUpdatedLabel}`}
                 </span>
               )}
 
@@ -977,18 +964,6 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                 <RefreshCw className="w-3 h-3" />
                 Retry
               </button>
-            </div>
-          )}
-
-          {/* Stale warning callout when plugin hasn't pushed in > 5 minutes */}
-          {isStale && isOnline && entries.length > 0 && (
-            <div className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-2.5 flex items-center gap-2.5 text-xs font-bold text-amber-900">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
-              <span>
-                Last plugin sync was <strong>{lastUpdatedLabel}</strong> (at{' '}
-                {new Date(syncedAt!).toLocaleTimeString()}). Rankings may be outdated until the
-                Minecraft server plugin pushes a fresh update.
-              </span>
             </div>
           )}
 
@@ -1112,15 +1087,14 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
             </div>
           ) : (
             <>
-              {/* Stepped Top 3 Podium (2 | 1 | 3 on desktop, 1 -> 2 -> 3 on mobile) */}
+              {/* Stepped Top 3 Podium — classic 2 | 1 | 3 order on mobile and desktop */}
               {showPodium && first && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 items-end max-w-4xl mx-auto pt-2 md:pt-4">
+                <div className="grid grid-cols-3 gap-2 sm:gap-4 md:gap-5 items-end max-w-4xl mx-auto pt-2 md:pt-4">
                   <motion.div
                     initial={{ opacity: 0, y: 24 }}
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.15 }}
                     transition={{ duration: 0.4, delay: 0.08, ease: 'easeOut' }}
-                    className="order-2 md:order-1"
                   >
                     {second ? (
                       <PodiumCard
@@ -1129,7 +1103,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         previousValue={previousEntryValuesRef.current.get(leaderboardEntryKey(second))}
                       />
                     ) : (
-                      <div className="hidden md:block" />
+                      <div className="rounded-2xl sm:rounded-3xl border site-ink-soft-border bg-white/80 overflow-hidden flex flex-col justify-end min-h-[168px] sm:min-h-[245px] md:min-h-[268px] opacity-65">
+                        <div className="lb-pedestal-2 h-10 sm:h-16 md:h-20 flex items-center justify-center font-poster font-extrabold text-2xl sm:text-4xl site-ink-text">
+                          2
+                        </div>
+                      </div>
                     )}
                   </motion.div>
                   <motion.div
@@ -1137,7 +1115,6 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.15 }}
                     transition={{ duration: 0.42, ease: 'easeOut' }}
-                    className="order-1 md:order-2"
                   >
                     <PodiumCard
                       player={first}
@@ -1150,7 +1127,6 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.15 }}
                     transition={{ duration: 0.4, delay: 0.14, ease: 'easeOut' }}
-                    className="order-3 md:order-3"
                   >
                     {third ? (
                       <PodiumCard
@@ -1159,7 +1135,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
                         previousValue={previousEntryValuesRef.current.get(leaderboardEntryKey(third))}
                       />
                     ) : (
-                      <div className="hidden md:block" />
+                      <div className="rounded-2xl sm:rounded-3xl border site-ink-soft-border bg-white/80 overflow-hidden flex flex-col justify-end min-h-[154px] sm:min-h-[228px] md:min-h-[248px] opacity-65">
+                        <div className="lb-pedestal-3 h-9 sm:h-14 md:h-16 flex items-center justify-center font-poster font-extrabold text-2xl sm:text-4xl site-ink-text">
+                          3
+                        </div>
+                      </div>
                     )}
                   </motion.div>
                 </div>
@@ -1328,9 +1308,8 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ config, onNavi
         <div className="site-surface-bg rounded-2xl p-4 sm:p-5 flex items-center gap-3 text-xs sm:text-sm site-ink-text">
           <ShieldCheck className="w-5 h-5 site-accent-text shrink-0" />
           <span>
-            {syncedAt
-              ? `Live Minecraft server stats last synced on ${new Date(syncedAt).toLocaleString()} and protected by server secret verification on ${config.channelName}. Any player using x-ray, dupes, or exploits is disqualified.`
-              : `Rankings are protected by authenticated plugin sync on ${config.channelName}. Any player using x-ray, dupes, or exploits is disqualified from Season 1 standings.`}
+            Rankings are protected by authenticated plugin sync on {config.channelName}. Any player
+            using x-ray, dupes, or exploits is disqualified from Season 1 standings.
           </span>
         </div>
       </div>

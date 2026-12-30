@@ -106,16 +106,6 @@ export const LiveServerStatusStrip: React.FC<{
               />
               {isLive ? 'Live' : 'Offline'}
             </span>
-            {data?.updatedAt && (
-              <span className="hidden sm:inline text-[11px] font-mono site-on-dark-muted tabular-nums">
-                Updated{' '}
-                {new Date(data.updatedAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                })}
-              </span>
-            )}
           </div>
         </div>
 
