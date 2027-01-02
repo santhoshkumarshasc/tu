@@ -195,6 +195,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                 {custom.navLeaderboardLabel || 'LEADERBOARD'}
               </button>
             )}
+            {showLeaderboardNav && <a href="/tu-live/index.html" className="uppercase hover:opacity-80 transition-opacity">LIVE STATS</a>}
             {showTeamNav && (
               <button type="button" onClick={() => handleNav('team')} className={navLinkClass('team')}>
                 {custom.navTeamLabel || 'TEAM'}
@@ -337,6 +338,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({
                   {custom.navLeaderboardLabel || 'LEADERBOARD'}
                 </button>
               )}
+              {showLeaderboardNav && <a href="/tu-live/index.html" className="w-full text-center py-2.5 uppercase hover:opacity-80 transition-opacity">LIVE STATS</a>}
               {showTeamNav && (
                 <button
                   type="button"

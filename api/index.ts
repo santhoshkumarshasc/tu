@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { registerVerificationAndOAuthRoutes } from '../src/server/verificationRoutes.js';
 import { registerVotingRoutes } from '../src/server/votingRoutes.js';
 import { registerTuPluginRoutes } from '../src/server/tuPluginRoutes.js';
+import { registerTuSuiteRoutes } from '../src/server/tuSuiteRoutes.js';
 import { getTuPluginStore } from '../src/server/tuPluginStore.js';
 import { getVotingStoreSnapshotForExport } from '../src/server/votingStore.js';
 import {
@@ -4906,6 +4907,8 @@ export function createApiApp(): express.Express {
     verifyGoogleIdToken: verifyGoogleIdTokenHelper,
     verifyAdminWithPermission,
   });
+
+  registerTuSuiteRoutes(app);
 
   let lastTuCloudHydratedAt = 0;
 
