@@ -20,3 +20,8 @@ Older or duplicate timestamps return HTTP 409 rather than replacing newer record
 Native mode remains available for older website installations. Do not enable native-player-cards unless the suite owns those card records (existing social/warps/Discord metadata may otherwise be overwritten). Native leaderboard merge preserves prior records; for authoritative category replacement enable native-leaderboard-authoritative only after coordinating other leaderboard producers. Use the dedicated suite mode for reliable privacy removal.
 
 Run npm run lint and npm run build after applying. To test the validator: node --import tsx --test src/server/tuSuiteSchema.test.ts src/server/tuSuiteRoutes.test.ts.
+
+## Modular suite 1.1.0
+Build 278 API target. Install every upgraded TU JAR together; never mix 1.0 and 1.1. The shared Core menu API is now public across isolated plugin classloaders.
+The versioned downloadable pack is hosted at /minecraft/packs/TU-COMPLETE-MEDIEVAL-v1.1.zip and its SHA-1 is in /minecraft/packs/manifest.json. TUPack uses this release URL and hash by default. Custom pack URLs remain supported. Set send-on-join: true to offer it automatically.
+TUWebSync now requests a snapshot on startup, join/leave, regular intervals and clean shutdown (bounded best-effort final offline snapshot). On a crash no final push is guaranteed. /tuwebsync push, status, reload accept console or authorized staff. Existing settings are preserved: manually change mode to suite if wanted, and enable the sync and configure the matching secret.
